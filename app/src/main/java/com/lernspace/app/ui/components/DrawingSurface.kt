@@ -69,33 +69,53 @@ private fun isHighlighterStroke(stroke: Stroke): Boolean {
 
 private const val CHUNK_WORLD_SIZE = 512f
 
-private class StrokeBoundsIndex {
-    val boundsCache = WeakHashMap<Stroke, FloatArray>()
-    val reusableInput = StrokeInput()
+object SharedStrokeBoundsCache {
+    private val lock = Any()
+    private val boundsCache = WeakHashMap<Stroke, FloatArray>()
 
-    fun getStrokeBounds(stroke: Stroke): FloatArray? {
-        boundsCache[stroke]?.let { return it }
+    fun getOrCompute(stroke: Stroke, scratchInput: StrokeInput = StrokeInput()): FloatArray? {
+        synchronized(lock) {
+            boundsCache[stroke]?.let { return it }
+        }
         val inputs = stroke.inputs
         val count = inputs.size
         if (count == 0) return null
-        inputs.populate(0, reusableInput)
-        var minX = reusableInput.x
-        var maxX = reusableInput.x
-        var minY = reusableInput.y
-        var maxY = reusableInput.y
+        inputs.populate(0, scratchInput)
+        var minX = scratchInput.x
+        var maxX = scratchInput.x
+        var minY = scratchInput.y
+        var maxY = scratchInput.y
         for (i in 1 until count) {
-            inputs.populate(i, reusableInput)
-            val x = reusableInput.x
-            val y = reusableInput.y
+            inputs.populate(i, scratchInput)
+            val x = scratchInput.x
+            val y = scratchInput.y
             if (x < minX) minX = x
             if (x > maxX) maxX = x
             if (y < minY) minY = y
             if (y > maxY) maxY = y
         }
         val pad = stroke.brush.size * 0.75f + 6f
-        return floatArrayOf(minX - pad, minY - pad, maxX + pad, maxY + pad).also {
-            boundsCache[stroke] = it
+        val computed = floatArrayOf(minX - pad, minY - pad, maxX + pad, maxY + pad)
+        synchronized(lock) {
+            boundsCache[stroke] = computed
         }
+        return computed
+    }
+
+    fun precomputeBounds(strokes: List<Stroke>) {
+        if (strokes.isEmpty()) return
+        val scratch = StrokeInput()
+        for (i in 0 until strokes.size) {
+            getOrCompute(strokes[i], scratch)
+        }
+    }
+}
+
+private class StrokeBoundsIndex {
+    val reusableInput = StrokeInput()
+
+    fun getStrokeBounds(stroke: Stroke): FloatArray? {
+        return SharedStrokeBoundsCache.getOrCompute(stroke, reusableInput)
     }
 
     fun intersects(bounds: FloatArray, left: Float, top: Float, right: Float, bottom: Float): Boolean {
@@ -246,6 +266,15 @@ private class WorldStrokeChunk(
     fun intersects(left: Float, top: Float, right: Float, bottom: Float): Boolean {
         if (strokes.isEmpty() || minX == Float.POSITIVE_INFINITY) return true
         return maxX >= left && minX <= right && maxY >= top && minY <= bottom
+    }
+
+    fun isReady(isDarkPaper: Boolean, desiredLodScale: Float): Boolean {
+        val baseW = if (maxX > minX) (maxX - minX) else 512f
+        val baseH = if (maxY > minY) (maxY - minY) else 512f
+        val maxDim = maxOf(baseW, baseH).coerceAtLeast(1f)
+        val maxSafeScale = (2048f / maxDim).coerceAtLeast(1f)
+        val targetScale = desiredLodScale.coerceAtMost(maxSafeScale)
+        return recorded && recordedDarkPaper == isDarkPaper && recordedScale == targetScale && renderNode.hasDisplayList()
     }
 
     fun ensureRecorded(
@@ -679,11 +708,23 @@ fun DrawingSurface(
         }
     }
 
+    var chunkWarmupTick by remember { mutableIntStateOf(0) }
+    var hasPendingChunks by remember { mutableStateOf(false) }
+
+    LaunchedEffect(hasPendingChunks, chunkWarmupTick) {
+        if (hasPendingChunks) {
+            withFrameNanos { }
+            chunkWarmupTick++
+        }
+    }
+
     Box(
         modifier = modifier.clipToBounds()
     ) {
         // ─── Layer 1: Pure Native Vector Rendering (Razor-Sharp at Any Zoom Level!) ───
         Canvas(modifier = Modifier.fillMaxSize()) {
+            // Read warmup tick so deferred chunks progressively stream in across frames without freezing UI
+            val warmupTick = chunkWarmupTick
             if (strokes.isEmpty()) return@Canvas
 
             val s = currentScaleProvider().coerceAtLeast(0.05f)
@@ -695,7 +736,8 @@ fun DrawingSurface(
             val visBottom = (size.height - py) / s
             val nativeCanvas = drawContext.canvas.nativeCanvas
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated) {
+            // At extreme zoom (> 4x), bypass RenderNode chunk cap (2048px) and render pure culled vectors directly
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated && s <= 4f) {
                 gpuChunkCache.syncStrokes(strokes, hiddenStrokes, isDarkPaper)
                 val desiredLodScale = when {
                     s <= 1.25f -> 1f
@@ -703,6 +745,10 @@ fun DrawingSurface(
                     s <= 5.0f -> 4f
                     else -> 8f
                 }
+                val frameStartNs = System.nanoTime()
+                var newlyRecordedInFrame = 0
+                var pendingMore = false
+
                 nativeCanvas.withSave {
                     nativeCanvas.clipRect(0f, 0f, size.width, size.height)
                     nativeCanvas.translate(px, py)
@@ -711,12 +757,19 @@ fun DrawingSurface(
                     for (i in 0 until chunks.size) {
                         val chunk = chunks[i]
                         if (!chunk.intersects(visLeft, visTop, visRight, visBottom)) continue
-                        chunk.ensureRecorded(
-                            isDarkPaper = isDarkPaper,
-                            darkStrokePaint = darkStrokePaint,
-                            renderer = canvasStrokeRenderer,
-                            desiredLodScale = desiredLodScale
-                        )
+                        if (!chunk.isReady(isDarkPaper, desiredLodScale)) {
+                            if (newlyRecordedInFrame >= 1 && (System.nanoTime() - frameStartNs) > 4_000_000L) {
+                                pendingMore = true
+                                continue
+                            }
+                            chunk.ensureRecorded(
+                                isDarkPaper = isDarkPaper,
+                                darkStrokePaint = darkStrokePaint,
+                                renderer = canvasStrokeRenderer,
+                                desiredLodScale = desiredLodScale
+                            )
+                            newlyRecordedInFrame++
+                        }
                         val ox = if (chunk.minX.isFinite()) chunk.minX else 0f
                         val oy = if (chunk.minY.isFinite()) chunk.minY else 0f
                         val invScale = 1f / chunk.recordedScale
@@ -725,6 +778,9 @@ fun DrawingSurface(
                             nativeCanvas.scale(invScale, invScale)
                             nativeCanvas.drawRenderNode(chunk.renderNode)
                         }
+                    }
+                    if (hasPendingChunks != pendingMore) {
+                        hasPendingChunks = pendingMore
                     }
 
                     if (movingStrokes.isNotEmpty() && movingStrokesCache != null) {

@@ -114,6 +114,7 @@ import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.components.DrawingSurface
+import com.lernspace.app.ui.components.SharedStrokeBoundsCache
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.components.DraggableImage
 import com.lernspace.app.ui.workspace.components.LockedImageBadge
@@ -123,7 +124,9 @@ import com.lernspace.app.ui.workspace.components.InteractiveGraphDialog
 import com.lernspace.app.ui.workspace.components.InteractiveGraphModule
 import com.lernspace.app.ui.math3d.Math3DLabScreen
 import com.lernspace.app.ui.workspace.components.MarkdownLatexContent
+import com.lernspace.app.ui.workspace.components.NoteContextualSubToolbar
 import com.lernspace.app.ui.workspace.components.NoteFloatingToolbar
+import com.lernspace.app.ui.workspace.components.NotePrimaryToolsRow
 import com.lernspace.app.ui.workspace.components.PaperBackground
 import com.lernspace.app.ui.workspace.document.DocumentEditorViewport
 import com.lernspace.app.ui.workspace.ai.AiAssistantSidePanel
@@ -137,6 +140,7 @@ import com.lernspace.app.ui.workspace.model.*
 import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import com.lernspace.app.ui.workspace.shape.ShapeRecognizer
 import com.lernspace.app.ui.workspace.gesture.ScribbleEraseRecognizer
+import com.lernspace.app.ui.workspace.gesture.StrokeSmoother
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.EraserMode
 import com.lernspace.app.data.local.Handedness
@@ -414,7 +418,14 @@ class NotePaneState(
                 }
             }
             note.isContentLoaded = true
-            loadActivePageData(currentPageIndex.coerceIn(0, (note.pages.size - 1).coerceAtLeast(0)))
+            val targetIdx = currentPageIndex.coerceIn(0, (note.pages.size - 1).coerceAtLeast(0))
+            val targetStrokes = note.pages.getOrNull(targetIdx)?.strokes?.toList().orEmpty()
+            if (targetStrokes.isNotEmpty()) {
+                withContext(Dispatchers.Default) {
+                    SharedStrokeBoundsCache.precomputeBounds(targetStrokes)
+                }
+            }
+            loadActivePageData(targetIdx)
         } finally {
             isLoadingFromDisk = false
         }
@@ -1032,15 +1043,22 @@ fun NoteEditorScreen(
         else -> penThickness
     }
 
+    // Quantized adaptive epsilon so high-zoom strokes tessellate smoothly without recreating InProgressStrokes mid-pinch
+    val adaptiveBrushEpsilon = when {
+        activeState.scale > 4f -> 0.02f
+        activeState.scale > 2f -> 0.035f
+        else -> 0.05f
+    }
+
     // Brush calculation reacting immediately to independent tool presets
-    val currentBrush = remember(activeTool, penColor, penThickness, penBrushType, highlighterColor, highlighterThickness) {
+    val currentBrush = remember(activeTool, penColor, penThickness, penBrushType, highlighterColor, highlighterThickness, adaptiveBrushEpsilon) {
         when (activeTool) {
             NoteTool.HIGHLIGHTER -> {
                 Brush.createWithComposeColor(
                     family = StockBrushes.highlighter(),
                     color = highlighterColor.copy(alpha = 0.40f),
                     size = highlighterThickness,
-                    epsilon = 0.1f
+                    epsilon = adaptiveBrushEpsilon
                 )
             }
             else -> {
@@ -1052,7 +1070,7 @@ fun NoteEditorScreen(
                     family = family,
                     color = penColor,
                     size = penThickness,
-                    epsilon = 0.1f
+                    epsilon = adaptiveBrushEpsilon
                 )
             }
         }
@@ -3052,10 +3070,10 @@ private fun NotePaneViewport(
                                     } catch (e: Exception) {}
                                     strokesToAdd.add(refined)
                                 } else {
-                                    strokesToAdd.add(stroke)
+                                    strokesToAdd.add(StrokeSmoother.smoothStroke(stroke, state.scale))
                                 }
                             } else {
-                                strokesToAdd.add(stroke)
+                                strokesToAdd.add(StrokeSmoother.smoothStroke(stroke, state.scale))
                             }
                         }
                         if (strokesToAdd.isNotEmpty()) {
@@ -3398,6 +3416,7 @@ private fun NotePaneViewport(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
+                        .zIndex(16f)
                         .pointerInput(state.note.id, activeTool, state.lassoSelection == null, isFingerDrawing) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -3762,6 +3781,7 @@ private fun NotePaneViewport(
                     // Floating Action Menu (Follows selection bounds dynamically)
                     Box(
                         modifier = Modifier
+                            .zIndex(18f)
                             .offset {
                                 val sel = state.lassoSelection
                                 if (sel != null && !sel.isEmpty) {
@@ -4843,40 +4863,6 @@ private fun NotePaneViewport(
         val zoomBoxWorldW = 420f
         val zoomBoxWorldH = 140f
 
-        if (isActive && !isZoomBoxEnabled) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = LernspaceSurfaceCard.copy(alpha = 0.94f),
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 16.dp, bottom = 16.dp)
-                    .zIndex(15f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-                    .clickable { isZoomBoxEnabled = true }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.ZoomIn,
-                        contentDescription = "Zoom Box",
-                        tint = AccentBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Zoom Box",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = LernspaceDark
-                    )
-                }
-            }
-        }
-
         if (isActive && isZoomBoxEnabled) {
             // Target frame indicator on the main canvas (draggable)
             val targetScreenLeft = zoomBoxWorldX * state.scale + state.panX
@@ -5088,24 +5074,63 @@ private fun NotePaneViewport(
             )
         }
 
-        // ── 3. Floating Zoom Percentage Indicator (Bottom-Start or Bottom-End for Left-Handed) ──
+        // ── 3. Floating Zoom Percentage Indicator + Zoom Box Toggle (Side-by-Side, No Overlap) ──
         val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
-        ZoomIndicator(
-            scaleProvider = { state.scale },
-            onReset = {
-                state.scale = 1f
-                state.panX = 0f
-                state.panY = 0f
-            },
+        Row(
             modifier = Modifier
                 .align(if (isLeftHanded) Alignment.BottomEnd else Alignment.BottomStart)
+                .navigationBarsPadding()
                 .padding(
                     start = if (isLeftHanded) 0.dp else 14.dp,
                     end = if (isLeftHanded) 14.dp else 0.dp,
-                    bottom = 16.dp
+                    bottom = 14.dp
                 )
-                .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-        )
+                .zIndex(15f)
+                .rejectPalmAfterStylus(shouldRejectFloatingTouch),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            ZoomIndicator(
+                scaleProvider = { state.scale },
+                onReset = {
+                    state.scale = 1f
+                    state.panX = 0f
+                    state.panY = 0f
+                }
+            )
+            if (isActive && !isZoomBoxEnabled) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = LernspaceSurfaceCard.copy(alpha = 0.94f),
+                    shadowElevation = 4.dp,
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { isZoomBoxEnabled = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ZoomIn,
+                            contentDescription = "Zoom Box",
+                            tint = AccentBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Zoom Box",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -5236,64 +5261,96 @@ private fun UnifiedNoteTopBar(
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = modifier
-            .statusBarsPadding()
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = if (isDocMode) Alignment.CenterVertically else Alignment.Top
-    ) {
-        val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
+    var openConfigTool by remember { mutableStateOf<NoteTool?>(null) }
+    val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
 
-        if (!isLeftHanded) {
-            NoteTitleCapsule(
-                isSplitMode = isSplitMode,
-                activeNoteId = activeNoteId,
-                leftNoteId = leftNoteId,
-                leftTitle = leftTitle,
-                onLeftTitleChange = onLeftTitleChange,
-                leftSubject = leftSubject,
-                leftCanvasType = leftCanvasType,
-                leftPaperStyle = leftPaperStyle,
-                leftCurrentPage = leftCurrentPage,
-                leftTotalPages = leftTotalPages,
-                onLeftChangePaperStyle = onLeftChangePaperStyle,
-                onLeftEditLink = onLeftEditLink,
-                rightNoteId = rightNoteId,
-                rightTitle = rightTitle,
-                onSelectActiveNote = onSelectActiveNote,
-                onToggleSplitMode = onToggleSplitMode,
-                onBack = onBack
-            )
-        } else {
-            NoteActionsCapsule(
-                isDocMode = isDocMode,
-                isSplitMode = isSplitMode,
-                onCloseSplit = onCloseSplit,
-                isExporting = isExporting,
-                onExportPdf = onExportPdf,
-                isDarkPaper = isDarkPaper,
-                onToggleDarkPaper = onToggleDarkPaper,
-                onOpenGraph = onOpenGraph,
-                isAiAssistantOpen = isAiAssistantOpen,
-                onToggleAiAssistant = onToggleAiAssistant,
-                onTriggerCheatSheet = onTriggerCheatSheet,
-                canUndo = canUndo,
-                onUndo = onUndo,
-                canRedo = canRedo,
-                onRedo = onRedo,
-                onClearAll = onClearAll,
-                hasAudioRecording = hasAudioRecording,
-                isAudioBarOpen = isAudioBarOpen,
-                onToggleAudioBar = onToggleAudioBar
-            )
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        // ── LAYER 1: GoodNotes-Inspired Unified #3462A2 Header (Dead-Center Tools) ──
+        Surface(
+            color = Color(0xFF3462A2),
+            shadowElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                ) {
+                    NoteTitleCapsule(
+                        isSplitMode = isSplitMode,
+                        activeNoteId = activeNoteId,
+                        leftNoteId = leftNoteId,
+                        leftTitle = leftTitle,
+                        onLeftTitleChange = onLeftTitleChange,
+                        leftSubject = leftSubject,
+                        leftCanvasType = leftCanvasType,
+                        leftPaperStyle = leftPaperStyle,
+                        leftCurrentPage = leftCurrentPage,
+                        leftTotalPages = leftTotalPages,
+                        onLeftChangePaperStyle = onLeftChangePaperStyle,
+                        onLeftEditLink = onLeftEditLink,
+                        rightNoteId = rightNoteId,
+                        rightTitle = rightTitle,
+                        onSelectActiveNote = onSelectActiveNote,
+                        onBack = onBack,
+                        modifier = Modifier.align(if (isLeftHanded) Alignment.CenterEnd else Alignment.CenterStart)
+                    )
+
+                    // ── CENTER: Guaranteed Dead-Center Primary Tools Row ──
+                    if (!isDocMode) {
+                        NotePrimaryToolsRow(
+                            activeTool = activeTool,
+                            onSelectTool = onSelectTool,
+                            penColor = penColor,
+                            highlighterColor = highlighterColor,
+                            onPickImage = onPickImage,
+                            openConfigTool = openConfigTool,
+                            onToggleConfigTool = { openConfigTool = it },
+                            onBlueHeader = true,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+
+                    NoteActionsCapsule(
+                        isDocMode = isDocMode,
+                        isSplitMode = isSplitMode,
+                        onToggleSplitMode = onToggleSplitMode,
+                        onCloseSplit = onCloseSplit,
+                        onEditNoteInfo = onLeftEditLink,
+                        leftCanvasType = leftCanvasType,
+                        leftPaperStyle = leftPaperStyle,
+                        onLeftChangePaperStyle = onLeftChangePaperStyle,
+                        isExporting = isExporting,
+                        onExportPdf = onExportPdf,
+                        isDarkPaper = isDarkPaper,
+                        onToggleDarkPaper = onToggleDarkPaper,
+                        onOpenGraph = onOpenGraph,
+                        isAiAssistantOpen = isAiAssistantOpen,
+                        onToggleAiAssistant = onToggleAiAssistant,
+                        onTriggerCheatSheet = onTriggerCheatSheet,
+                        canUndo = canUndo,
+                        onUndo = onUndo,
+                        canRedo = canRedo,
+                        onRedo = onRedo,
+                        onClearAll = onClearAll,
+                        hasAudioRecording = hasAudioRecording,
+                        isAudioBarOpen = isAudioBarOpen,
+                        onToggleAudioBar = onToggleAudioBar,
+                        modifier = Modifier.align(if (isLeftHanded) Alignment.CenterStart else Alignment.CenterEnd)
+                    )
+                }
+            }
         }
 
-        // ── 2. CENTER: Single Unified NoteFloatingToolbar (Hidden in Document Mode) ──
+        // ── LAYER 2: Contextual Floating Pill Sub-Toolbar ──
         if (!isDocMode) {
-            NoteFloatingToolbar(
+            NoteContextualSubToolbar(
                 activeTool = activeTool,
-                onSelectTool = onSelectTool,
                 selectedShapeType = selectedShapeType,
                 onSelectShapeType = onSelectShapeType,
                 penColor = penColor,
@@ -5310,51 +5367,9 @@ private fun UnifiedNoteTopBar(
                 onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
                 eraserMode = AppSettingsManager.eraserMode,
                 onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
-                onPickImage = onPickImage
-            )
-        }
-
-        if (!isLeftHanded) {
-            NoteActionsCapsule(
-                isDocMode = isDocMode,
-                isSplitMode = isSplitMode,
-                onCloseSplit = onCloseSplit,
-                isExporting = isExporting,
-                onExportPdf = onExportPdf,
-                isDarkPaper = isDarkPaper,
-                onToggleDarkPaper = onToggleDarkPaper,
-                onOpenGraph = onOpenGraph,
-                isAiAssistantOpen = isAiAssistantOpen,
-                onToggleAiAssistant = onToggleAiAssistant,
-                onTriggerCheatSheet = onTriggerCheatSheet,
-                canUndo = canUndo,
-                onUndo = onUndo,
-                canRedo = canRedo,
-                onRedo = onRedo,
-                onClearAll = onClearAll,
-                hasAudioRecording = hasAudioRecording,
-                isAudioBarOpen = isAudioBarOpen,
-                onToggleAudioBar = onToggleAudioBar
-            )
-        } else {
-            NoteTitleCapsule(
-                isSplitMode = isSplitMode,
-                activeNoteId = activeNoteId,
-                leftNoteId = leftNoteId,
-                leftTitle = leftTitle,
-                onLeftTitleChange = onLeftTitleChange,
-                leftSubject = leftSubject,
-                leftCanvasType = leftCanvasType,
-                leftPaperStyle = leftPaperStyle,
-                leftCurrentPage = leftCurrentPage,
-                leftTotalPages = leftTotalPages,
-                onLeftChangePaperStyle = onLeftChangePaperStyle,
-                onLeftEditLink = onLeftEditLink,
-                rightNoteId = rightNoteId,
-                rightTitle = rightTitle,
-                onSelectActiveNote = onSelectActiveNote,
-                onToggleSplitMode = onToggleSplitMode,
-                onBack = onBack
+                openConfigTool = openConfigTool,
+                onToggleConfigTool = { openConfigTool = it },
+                modifier = Modifier.padding(top = 5.dp)
             )
         }
     }
@@ -5377,161 +5392,65 @@ private fun NoteTitleCapsule(
     rightNoteId: String?,
     rightTitle: String?,
     onSelectActiveNote: (String) -> Unit,
-    onToggleSplitMode: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = LernspaceSurfaceCard.copy(alpha = 0.95f),
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, LernspaceBorder),
-        modifier = Modifier.widthIn(min = 180.dp, max = 340.dp)
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        modifier = modifier.widthIn(min = 140.dp, max = 290.dp)
     ) {
         if (!isSplitMode) {
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = LernspaceSurfaceLow,
+                    color = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
                         .clickable(onClick = onBack)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = LernspaceDark,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 4.dp)
-                ) {
-                    BasicTextField(
-                        value = leftTitle,
-                        onValueChange = onLeftTitleChange,
-                        textStyle = TextStyle(
-                            color = LernspaceDark,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold
-                        ),
-                        cursorBrush = SolidColor(LernspaceDark),
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    if (leftCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
-                        var showPaperMenu by remember { mutableStateOf(false) }
-                        Box {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                modifier = Modifier.clickable { showPaperMenu = true }
-                            ) {
-                                Text(
-                                    text = "$leftSubject · ${leftPaperStyle.displayName}",
-                                    fontSize = 11.sp,
-                                    color = AccentBlue,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.ArrowDropDown,
-                                    contentDescription = "Ganti Kertas",
-                                    tint = AccentBlue,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showPaperMenu,
-                                onDismissRequest = { showPaperMenu = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Tautkan ke Silabus / Edit Info", fontWeight = FontWeight.SemiBold, color = AccentBlue) },
-                                    leadingIcon = { Icon(Icons.Filled.Edit, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
-                                    onClick = {
-                                        showPaperMenu = false
-                                        onLeftEditLink()
-                                    }
-                                )
-                                HorizontalDivider()
-                                PaperStyle.values().forEach { style ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = style.displayName,
-                                                fontWeight = if (leftPaperStyle == style) FontWeight.Bold else FontWeight.Normal
-                                            )
-                                        },
-                                        onClick = {
-                                            onLeftChangePaperStyle(style)
-                                            showPaperMenu = false
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.clickable { onLeftEditLink() }
-                        ) {
-                            Text(
-                                text = when (leftCanvasType) {
-                                    NoteCanvasType.DOC_DOCUMENT -> "$leftSubject · Dokumen Teks (.doc)"
-                                    NoteCanvasType.PDF_DOCUMENT -> "$leftSubject · PDF Document (Hal $leftCurrentPage/$leftTotalPages)"
-                                    NoteCanvasType.PAGED_NOTE -> "$leftSubject · ${leftPaperStyle.displayName} (Hal $leftCurrentPage/$leftTotalPages)"
-                                    NoteCanvasType.INFINITE_SCRATCHPAD -> "$leftSubject · Scratchpad Bebas"
-                                },
-                                fontSize = 11.sp,
-                                color = AccentBlue,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.Edit,
-                                contentDescription = "Tautkan ke Silabus",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(11.dp)
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = leftTitle,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
 
-                // Split Screen Toggle Button
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = AccentBlueContainer.copy(alpha = 0.5f),
-                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.35f)),
-                    modifier = Modifier.clickable(onClick = onToggleSplitMode)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                if (leftSubject.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.White.copy(alpha = 0.16f),
+                        modifier = Modifier
+                            .widthIn(max = 96.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onLeftEditLink)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.VerticalSplit,
-                            contentDescription = "Buka Catatan Samping",
-                            tint = AccentBlue,
-                            modifier = Modifier.size(15.dp)
-                        )
                         Text(
-                            text = "Split",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentBlue
+                            text = leftSubject,
+                            color = Color.White.copy(alpha = 0.92f),
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
                 }
@@ -5539,22 +5458,23 @@ private fun NoteTitleCapsule(
         } else {
             // SPLIT SCREEN DUAL TABS
             Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     shape = CircleShape,
-                    color = LernspaceSurfaceLow,
+                    color = Color.White.copy(alpha = 0.16f),
                     modifier = Modifier
-                        .size(36.dp)
+                        .size(34.dp)
+                        .clip(CircleShape)
                         .clickable(onClick = onBack)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = LernspaceDark,
+                            tint = Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -5563,28 +5483,22 @@ private fun NoteTitleCapsule(
                 // Tab Left Note
                 val isLeftActive = activeNoteId == leftNoteId
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isLeftActive) AccentBlue.copy(alpha = 0.12f) else LernspaceSurfaceLow,
-                    border = BorderStroke(1.dp, if (isLeftActive) AccentBlue else LernspaceBorder),
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isLeftActive) Color.White else Color.White.copy(alpha = 0.16f),
                     modifier = Modifier
                         .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(10.dp))
                         .clickable { onSelectActiveNote(leftNoteId) }
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(if (isLeftActive) AccentBlue else Color(0xFF94A3B8), CircleShape)
-                        )
                         Text(
                             text = leftTitle,
                             fontSize = 11.sp,
                             fontWeight = if (isLeftActive) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isLeftActive) AccentBlue else LernspaceDark,
+                            color = if (isLeftActive) Color(0xFF1E293B) else Color.White,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -5595,28 +5509,22 @@ private fun NoteTitleCapsule(
                 if (rightNoteId != null) {
                     val isRightActive = activeNoteId == rightNoteId
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isRightActive) AccentBlue.copy(alpha = 0.12f) else LernspaceSurfaceLow,
-                        border = BorderStroke(1.dp, if (isRightActive) AccentBlue else LernspaceBorder),
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isRightActive) Color.White else Color.White.copy(alpha = 0.16f),
                         modifier = Modifier
                             .weight(1f, fill = false)
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { onSelectActiveNote(rightNoteId) }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(7.dp)
-                                    .background(if (isRightActive) AccentBlue else Color(0xFF94A3B8), CircleShape)
-                            )
                             Text(
                                 text = rightTitle ?: "Catatan 2",
                                 fontSize = 11.sp,
                                 fontWeight = if (isRightActive) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isRightActive) AccentBlue else LernspaceDark,
+                                color = if (isRightActive) Color(0xFF1E293B) else Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -5632,7 +5540,12 @@ private fun NoteTitleCapsule(
 private fun NoteActionsCapsule(
     isDocMode: Boolean = false,
     isSplitMode: Boolean,
+    onToggleSplitMode: () -> Unit,
     onCloseSplit: () -> Unit,
+    onEditNoteInfo: () -> Unit = {},
+    leftCanvasType: NoteCanvasType = NoteCanvasType.PAGED_NOTE,
+    leftPaperStyle: PaperStyle = PaperStyle.RULED,
+    onLeftChangePaperStyle: (PaperStyle) -> Unit = {},
     isExporting: Boolean,
     onExportPdf: () -> Unit,
     isDarkPaper: Boolean,
@@ -5648,232 +5561,257 @@ private fun NoteActionsCapsule(
     onClearAll: () -> Unit,
     hasAudioRecording: Boolean = false,
     isAudioBarOpen: Boolean = false,
-    onToggleAudioBar: () -> Unit = {}
+    onToggleAudioBar: () -> Unit = {},
+    modifier: Modifier = Modifier
 ) {
+    var showMoreMenu by remember { mutableStateOf(false) }
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
-        color = LernspaceSurfaceCard.copy(alpha = 0.96f),
-        shadowElevation = 4.dp,
-        border = BorderStroke(1.dp, LernspaceBorder)
+        shape = RoundedCornerShape(14.dp),
+        color = Color.Transparent,
+        modifier = modifier
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 2.dp, vertical = 1.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            if (isSplitMode) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFFFEE2E2),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clickable(onClick = onCloseSplit)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Tutup Split Screen",
-                            tint = Color(0xFFDC2626),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-                VerticalDivider(modifier = Modifier.height(18.dp), color = LernspaceBorder)
-            }
-
-            // ── GROUP 1: Unified Study Utility Cluster (Mic · Grafik · Bagikan) ──
-            Surface(
-                shape = RoundedCornerShape(17.dp),
-                color = LernspaceSurfaceLow.copy(alpha = 0.85f),
-                border = BorderStroke(0.5.dp, LernspaceBorder.copy(alpha = 0.7f))
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 3.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    // Audio Lecture Recording
-                    Surface(
-                        shape = CircleShape,
-                        color = when {
-                            isAudioBarOpen -> AccentRed.copy(alpha = 0.16f)
-                            hasAudioRecording -> AccentBlue.copy(alpha = 0.14f)
-                            else -> Color.Transparent
-                        },
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clickable(onClick = onToggleAudioBar)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (hasAudioRecording) Icons.Filled.Headphones else Icons.Filled.Mic,
-                                contentDescription = "Audio Kuliah / Rekaman Suara",
-                                tint = when {
-                                    isAudioBarOpen -> AccentRed
-                                    hasAudioRecording -> AccentBlue
-                                    else -> LernspaceTextPrimary
-                                },
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // GeoGebra Floating Graph
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clickable(onClick = onOpenGraph)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.ShowChart,
-                                contentDescription = "Buka Grafik Matematika (GeoNix)",
-                                tint = LernspaceTextPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
-
-                    // Export / Share PDF
-                    Surface(
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clickable(enabled = !isExporting, onClick = onExportPdf)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (isExporting) {
-                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp, color = AccentBlue)
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Filled.Share,
-                                    contentDescription = "Bagikan / Export PDF",
-                                    tint = LernspaceTextPrimary,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-
-            VerticalDivider(modifier = Modifier.height(18.dp), color = LernspaceBorder)
-
-            // ── GROUP 2: Mimo AI & Cheat Sheet ──
-            Surface(
-                shape = CircleShape,
-                color = if (isAiAssistantOpen) Color(0xFF8B5CF6) else Color(0xFF8B5CF6).copy(alpha = 0.14f),
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable(onClick = onToggleAiAssistant)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Mimo - AI Learning Companion",
-                        tint = if (isAiAssistantOpen) Color.White else Color(0xFF8B5CF6),
-                        modifier = Modifier.size(17.dp)
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(17.dp),
-                color = Color(0xFF8B5CF6).copy(alpha = 0.11f),
-                border = BorderStroke(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.30f)),
-                modifier = Modifier
-                    .height(34.dp)
-                    .clickable(onClick = onTriggerCheatSheet)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text(text = "⚡", fontSize = 11.5.sp)
-                    Text(
-                        text = "Cheat Sheet",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = Color(0xFF8B5CF6)
-                    )
-                }
-            }
-
-            VerticalDivider(modifier = Modifier.height(18.dp), color = LernspaceBorder)
-
-            // ── GROUP 3: Theme (+ Canvas History when not in Document Mode) ──
-            Surface(
-                shape = CircleShape,
-                color = if (isDarkPaper) Color(0xFF1E293B) else LernspaceSurfaceLow,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable(onClick = onToggleDarkPaper)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isDarkPaper) Icons.Filled.DarkMode else Icons.Filled.LightMode,
-                        contentDescription = if (isDarkPaper) "Mode Kertas Gelap (Aktif)" else "Mode Kertas Terang",
-                        tint = if (isDarkPaper) Color(0xFFFBBF24) else LernspaceTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
-
             if (!isDocMode) {
-                // Undo (Canvas/PDF)
+                // Undo
                 Surface(
                     shape = CircleShape,
-                    color = if (canUndo) LernspaceSurfaceLow else Color.Transparent,
+                    color = Color.Transparent,
                     modifier = Modifier
                         .size(34.dp)
+                        .clip(CircleShape)
                         .clickable(enabled = canUndo, onClick = onUndo)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Undo,
                             contentDescription = "Undo",
-                            tint = if (canUndo) LernspaceDark else LernspaceBorder,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (canUndo) Color.White else Color.White.copy(alpha = 0.35f),
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                // Redo (Canvas/PDF)
+                // Redo
                 Surface(
                     shape = CircleShape,
-                    color = if (canRedo) LernspaceSurfaceLow else Color.Transparent,
+                    color = Color.Transparent,
                     modifier = Modifier
                         .size(34.dp)
+                        .clip(CircleShape)
                         .clickable(enabled = canRedo, onClick = onRedo)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Redo,
                             contentDescription = "Redo",
-                            tint = if (canRedo) LernspaceDark else LernspaceBorder,
-                            modifier = Modifier.size(16.dp)
+                            tint = if (canRedo) Color.White else Color.White.copy(alpha = 0.35f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
+
+            // Split Screen Toggle / Close (moved to right side as requested)
+            Surface(
+                shape = CircleShape,
+                color = if (isSplitMode) Color(0xFFFEE2E2) else Color.White.copy(alpha = 0.16f),
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = if (isSplitMode) onCloseSplit else onToggleSplitMode)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isSplitMode) Icons.Filled.Close else Icons.Filled.VerticalSplit,
+                        contentDescription = if (isSplitMode) "Tutup Split Screen" else "Split Screen",
+                        tint = if (isSplitMode) Color(0xFFDC2626) else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Mimo AI
+            Surface(
+                shape = CircleShape,
+                color = if (isAiAssistantOpen) Color.White else Color(0xFFDDD6FE).copy(alpha = 0.92f),
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleAiAssistant)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = "Mimo - AI Learning Companion",
+                        tint = Color(0xFF7C3AED),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            // Share / Export PDF
+            Surface(
+                shape = CircleShape,
+                color = Color.Transparent,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .clickable(enabled = !isExporting, onClick = onExportPdf)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    if (isExporting) {
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Share,
+                            contentDescription = "Bagikan / Export PDF",
+                            tint = Color.White,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            // More Menu (...)
+            Box {
+                Surface(
+                    shape = CircleShape,
+                    color = if (showMoreMenu) Color.White.copy(alpha = 0.22f) else Color.Transparent,
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable { showMoreMenu = true }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "Menu Lainnya",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
                 }
 
-                // Clear Canvas
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFFFEE2E2),
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clickable(onClick = onClearAll)
+                DropdownMenu(
+                    expanded = showMoreMenu,
+                    onDismissRequest = { showMoreMenu = false }
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = "Clear all",
-                            tint = Color(0xFFDC2626),
-                            modifier = Modifier.size(16.dp)
+                    DropdownMenuItem(
+                        text = { Text("Info & Tautkan Silabus") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onEditNoteInfo()
+                        }
+                    )
+                    if (leftCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
+                        DropdownMenuItem(
+                            text = { Text("Kertas: ${leftPaperStyle.displayName}") },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.GridOn,
+                                    contentDescription = null,
+                                    tint = LernspaceDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                val allStyles = PaperStyle.values()
+                                val next = allStyles[(allStyles.indexOf(leftPaperStyle) + 1) % allStyles.size]
+                                onLeftChangePaperStyle(next)
+                                showMoreMenu = false
+                            }
+                        )
+                    }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text(if (isAudioBarOpen) "Tutup Audio Kuliah" else "Audio Kuliah / Rekam Suara") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (hasAudioRecording) Icons.Filled.Headphones else Icons.Filled.Mic,
+                                contentDescription = null,
+                                tint = if (isAudioBarOpen) AccentRed else AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onToggleAudioBar()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("⚡ Buat Cheat Sheet AI") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.AutoAwesome,
+                                contentDescription = null,
+                                tint = Color(0xFF8B5CF6),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onTriggerCheatSheet()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Grafik Matematika (GeoNix)") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Filled.ShowChart,
+                                contentDescription = null,
+                                tint = LernspaceDark,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onOpenGraph()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isDarkPaper) "Mode Kertas Terang" else "Mode Kertas Gelap") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (isDarkPaper) Icons.Filled.LightMode else Icons.Filled.DarkMode,
+                                contentDescription = null,
+                                tint = if (isDarkPaper) Color(0xFFF59E0B) else LernspaceDark,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        onClick = {
+                            showMoreMenu = false
+                            onToggleDarkPaper()
+                        }
+                    )
+                    if (!isDocMode) {
+                        HorizontalDivider()
+                        DropdownMenuItem(
+                            text = { Text("Hapus Semua Coretan", color = Color(0xFFDC2626), fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Filled.DeleteSweep,
+                                    contentDescription = null,
+                                    tint = Color(0xFFDC2626),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showMoreMenu = false
+                                onClearAll()
+                            }
                         )
                     }
                 }
@@ -7010,7 +6948,9 @@ private fun ZoomIndicator(
         color = Color.White.copy(alpha = 0.92f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, LernspaceBorder),
-        modifier = modifier.clickable(onClick = onReset)
+        modifier = modifier
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onReset)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
@@ -7027,7 +6967,9 @@ private fun ZoomIndicator(
                 text = "$percent%",
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Bold,
-                color = LernspaceDark
+                color = LernspaceDark,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

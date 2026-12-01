@@ -1,8 +1,11 @@
 package com.lernspace.app.ui.workspace.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -39,6 +42,660 @@ import com.lernspace.app.ui.workspace.model.GeometricShapeType
 import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.PenBrushType
 import kotlin.math.roundToInt
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun NotePrimaryToolsRow(
+    activeTool: NoteTool,
+    onSelectTool: (NoteTool) -> Unit,
+    penColor: Color,
+    highlighterColor: Color,
+    onPickImage: () -> Unit,
+    openConfigTool: NoteTool?,
+    onToggleConfigTool: (NoteTool?) -> Unit,
+    onBlueHeader: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        // 1. Lasso Tool
+        ToolIconButton(
+            icon = Icons.Filled.Gesture,
+            label = "Lasso (Seleksi & Geser)",
+            isSelected = activeTool == NoteTool.LASSO,
+            activeColor = if (onBlueHeader) Color.White else LernspaceDark,
+            selectedIconTint = if (onBlueHeader) Color(0xFF0284C7) else null,
+            onBlueHeader = onBlueHeader,
+            onClick = {
+                onToggleConfigTool(null)
+                onSelectTool(NoteTool.LASSO)
+            }
+        )
+
+        // 2. Pen Tool
+        ToolIconButton(
+            icon = Icons.Filled.Edit,
+            label = "Pen",
+            isSelected = activeTool == NoteTool.PEN,
+            activeColor = if (onBlueHeader) Color.White else penColor,
+            inactiveColorBadge = penColor,
+            selectedIconTint = if (onBlueHeader) penColor else null,
+            onBlueHeader = onBlueHeader,
+            isConfigOpen = openConfigTool == NoteTool.PEN,
+            onClick = {
+                if (activeTool == NoteTool.PEN) {
+                    onToggleConfigTool(if (openConfigTool == NoteTool.PEN) null else NoteTool.PEN)
+                } else {
+                    onSelectTool(NoteTool.PEN)
+                    onToggleConfigTool(null)
+                }
+            },
+            onLongClick = {
+                onSelectTool(NoteTool.PEN)
+                onToggleConfigTool(NoteTool.PEN)
+            }
+        )
+
+        // 3. Highlighter Tool
+        ToolIconButton(
+            icon = Icons.Filled.BorderColor,
+            label = "Highlighter",
+            isSelected = activeTool == NoteTool.HIGHLIGHTER,
+            activeColor = if (onBlueHeader) Color.White else highlighterColor,
+            inactiveColorBadge = highlighterColor,
+            selectedIconTint = if (onBlueHeader) Color(0xFFD97706) else null,
+            onBlueHeader = onBlueHeader,
+            isConfigOpen = openConfigTool == NoteTool.HIGHLIGHTER,
+            onClick = {
+                if (activeTool == NoteTool.HIGHLIGHTER) {
+                    onToggleConfigTool(if (openConfigTool == NoteTool.HIGHLIGHTER) null else NoteTool.HIGHLIGHTER)
+                } else {
+                    onSelectTool(NoteTool.HIGHLIGHTER)
+                    onToggleConfigTool(null)
+                }
+            },
+            onLongClick = {
+                onSelectTool(NoteTool.HIGHLIGHTER)
+                onToggleConfigTool(NoteTool.HIGHLIGHTER)
+            }
+        )
+
+        // 4. Eraser Tool
+        ToolIconButton(
+            icon = Icons.Filled.AutoFixNormal,
+            label = "Eraser",
+            isSelected = activeTool == NoteTool.ERASER,
+            activeColor = if (onBlueHeader) Color.White else LernspaceDark,
+            selectedIconTint = if (onBlueHeader) Color(0xFFEC4899) else null,
+            onBlueHeader = onBlueHeader,
+            isConfigOpen = openConfigTool == NoteTool.ERASER,
+            onClick = {
+                if (activeTool == NoteTool.ERASER) {
+                    onToggleConfigTool(if (openConfigTool == NoteTool.ERASER) null else NoteTool.ERASER)
+                } else {
+                    onSelectTool(NoteTool.ERASER)
+                    onToggleConfigTool(null)
+                }
+            },
+            onLongClick = {
+                onSelectTool(NoteTool.ERASER)
+                onToggleConfigTool(NoteTool.ERASER)
+            }
+        )
+
+        // 5. Text Box Tool
+        ToolIconButton(
+            icon = Icons.Filled.TextFields,
+            label = "Text Box",
+            isSelected = activeTool == NoteTool.TEXT,
+            activeColor = if (onBlueHeader) Color.White else LernspaceDark,
+            selectedIconTint = if (onBlueHeader) Color(0xFF2563EB) else null,
+            onBlueHeader = onBlueHeader,
+            onClick = {
+                onToggleConfigTool(null)
+                onSelectTool(NoteTool.TEXT)
+            }
+        )
+
+        // 6. Image Tool
+        ToolIconButton(
+            icon = Icons.Filled.Image,
+            label = "Add Image",
+            isSelected = activeTool == NoteTool.IMAGE,
+            activeColor = if (onBlueHeader) Color.White else LernspaceDark,
+            selectedIconTint = if (onBlueHeader) Color(0xFF10B981) else null,
+            onBlueHeader = onBlueHeader,
+            onClick = {
+                onToggleConfigTool(null)
+                onSelectTool(NoteTool.IMAGE)
+                onPickImage()
+            }
+        )
+
+        // 7. Shape Tool
+        ToolIconButton(
+            icon = Icons.Filled.Category,
+            label = "Bentuk Geometri",
+            isSelected = activeTool == NoteTool.SHAPE,
+            activeColor = if (onBlueHeader) Color.White else LernspaceDark,
+            selectedIconTint = if (onBlueHeader) Color(0xFF8B5CF6) else null,
+            onBlueHeader = onBlueHeader,
+            onClick = {
+                onToggleConfigTool(null)
+                onSelectTool(NoteTool.SHAPE)
+            }
+        )
+    }
+}
+
+/**
+ * GoodNotes-inspired Contextual Floating Pill Sub-Toolbar.
+ */
+@Composable
+fun NoteContextualSubToolbar(
+    activeTool: NoteTool,
+    selectedShapeType: GeometricShapeType,
+    onSelectShapeType: (GeometricShapeType) -> Unit,
+    penColor: Color,
+    onSelectPenColor: (Color) -> Unit,
+    penThickness: Float,
+    onSelectPenThickness: (Float) -> Unit,
+    penBrushType: PenBrushType,
+    onSelectPenBrushType: (PenBrushType) -> Unit,
+    highlighterColor: Color,
+    onSelectHighlighterColor: (Color) -> Unit,
+    highlighterThickness: Float,
+    onSelectHighlighterThickness: (Float) -> Unit,
+    eraserRadius: Float,
+    onSelectEraserRadius: (Float) -> Unit,
+    eraserMode: EraserMode,
+    onSelectEraserMode: (EraserMode) -> Unit,
+    openConfigTool: NoteTool?,
+    onToggleConfigTool: (NoteTool?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val penColorPresets = remember {
+        listOf(
+            Color(0xFF0F172A),
+            Color(0xFF2563EB),
+            Color(0xFFDC2626),
+            Color(0xFF16A34A),
+            Color(0xFF9333EA),
+            Color(0xFFEA580C)
+        )
+    }
+    val highlighterColorPresets = remember {
+        listOf(
+            Color(0xFFFDE047),
+            Color(0xFF86EFAC),
+            Color(0xFF7DD3FC),
+            Color(0xFFF472B6),
+            Color(0xFFFDBA74),
+            Color(0xFFC084FC)
+        )
+    }
+
+    val showContextualPill = activeTool == NoteTool.PEN ||
+        activeTool == NoteTool.HIGHLIGHTER ||
+        activeTool == NoteTool.ERASER ||
+        activeTool == NoteTool.SHAPE
+
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (showContextualPill) {
+            Surface(
+                shape = RoundedCornerShape(26.dp),
+                color = Color.White.copy(alpha = 0.97f),
+                shadowElevation = 5.dp,
+                border = BorderStroke(1.dp, Color(0xFFD8E4F8))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    when (activeTool) {
+                        NoteTool.PEN -> {
+                            // Pen Brush Variants (Fountain Pen Nib & Ballpoint Tip icons ala GoodNotes)
+                            PenBrushType.values().forEach { brush ->
+                                val isBrushSelected = penBrushType == brush
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isBrushSelected) Color(0xFFDCEBFF) else Color.Transparent,
+                                    border = if (isBrushSelected) BorderStroke(1.dp, AccentBlue.copy(alpha = 0.45f)) else null,
+                                    modifier = Modifier
+                                        .size(width = 30.dp, height = 26.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectPenBrushType(brush) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        PenVariantNibIcon(
+                                            brushType = brush,
+                                            tint = if (isBrushSelected) Color(0xFF0F172A) else Color(0xFF64748B),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color(0xFFE2E8F0))
+                            )
+
+                            // 3 quick stroke-thickness line presets
+                            val penPresets = listOf(2.5f to 1.5.dp, 5.5f to 2.5.dp, 10f to 4.5.dp)
+                            penPresets.forEach { (size, strokeDp) ->
+                                val isNear = kotlin.math.abs(penThickness - size) < 1.6f
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 26.dp, height = 24.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
+                                        .clickable { onSelectPenThickness(size) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(14.dp)
+                                            .height(strokeDp)
+                                            .clip(CircleShape)
+                                            .background(LernspaceDark)
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color(0xFFE2E8F0))
+                            )
+
+                            // 5 quick color swatches
+                            penColorPresets.take(5).forEach { color ->
+                                val isSelected = penColor == color
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) color.copy(alpha = 0.18f) else Color.Transparent)
+                                        .padding(2.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) LernspaceDark else Color(0x22000000),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onSelectPenColor(color) }
+                                )
+                            }
+
+                            val isConfigOpen = openConfigTool == NoteTool.PEN
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isConfigOpen) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isConfigOpen) AccentBlue else Color(0xFFE2E8F0)
+                                ),
+                                modifier = Modifier
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onToggleConfigTool(if (isConfigOpen) null else NoteTool.PEN)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${penThickness.roundToInt()}px",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isConfigOpen) AccentBlue else LernspaceDark
+                                    )
+                                }
+                            }
+                        }
+
+                        NoteTool.HIGHLIGHTER -> {
+                            val hiPresets = listOf(16f to 2.5.dp, 28f to 4.5.dp, 44f to 6.5.dp)
+                            hiPresets.forEach { (size, strokeDp) ->
+                                val isNear = kotlin.math.abs(highlighterThickness - size) < 6f
+                                Box(
+                                    modifier = Modifier
+                                        .size(width = 26.dp, height = 24.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
+                                        .clickable { onSelectHighlighterThickness(size) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(14.dp)
+                                            .height(strokeDp)
+                                            .clip(CircleShape)
+                                            .background(highlighterColor.copy(alpha = 0.85f))
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color(0xFFE2E8F0))
+                            )
+
+                            highlighterColorPresets.take(5).forEach { color ->
+                                val isSelected = highlighterColor == color
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(color)
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) LernspaceDark else Color(0x22000000),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onSelectHighlighterColor(color) }
+                                )
+                            }
+
+                            val isConfigOpen = openConfigTool == NoteTool.HIGHLIGHTER
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isConfigOpen) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isConfigOpen) AccentBlue else Color(0xFFE2E8F0)
+                                ),
+                                modifier = Modifier
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onToggleConfigTool(if (isConfigOpen) null else NoteTool.HIGHLIGHTER)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${highlighterThickness.roundToInt()}px",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isConfigOpen) AccentBlue else LernspaceDark
+                                    )
+                                }
+                            }
+                        }
+
+                        NoteTool.ERASER -> {
+                            listOf(
+                                Triple(EraserMode.PIXEL, "Pixel", Icons.Filled.AutoFixNormal),
+                                Triple(EraserMode.STROKE, "Utuh", Icons.Filled.LayersClear)
+                            ).forEach { (mode, label, modeIcon) ->
+                                val isModeSelected = eraserMode == mode
+                                val contentTint = if (isModeSelected) Color.White else Color(0xFF475569)
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isModeSelected) LernspaceDark else Color(0xFFF1F5F9),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectEraserMode(mode) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = modeIcon,
+                                            contentDescription = label,
+                                            tint = contentTint,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = contentTint
+                                        )
+                                    }
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(14.dp)
+                                    .background(Color(0xFFE2E8F0))
+                            )
+
+                            listOf(18f to 6.dp, 32f to 10.dp, 54f to 14.dp).forEach { (size, dotSize) ->
+                                val isNear = kotlin.math.abs(eraserRadius - size) < 8f
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isNear) AccentBlue.copy(alpha = 0.15f) else Color(0xFFF8FAFC),
+                                    border = BorderStroke(1.dp, if (isNear) AccentBlue else Color(0xFFE2E8F0)),
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onSelectEraserRadius(size) }
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(dotSize)
+                                                .clip(CircleShape)
+                                                .background(if (isNear) AccentBlue else Color(0xFF475569))
+                                        )
+                                    }
+                                }
+                            }
+
+                            val isConfigOpen = openConfigTool == NoteTool.ERASER
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isConfigOpen) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isConfigOpen) AccentBlue else Color(0xFFE2E8F0)
+                                ),
+                                modifier = Modifier
+                                    .height(22.dp)
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        onToggleConfigTool(if (isConfigOpen) null else NoteTool.ERASER)
+                                    }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${eraserRadius.roundToInt()}px",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isConfigOpen) AccentBlue else LernspaceDark
+                                    )
+                                }
+                            }
+                        }
+
+                        NoteTool.SHAPE -> {
+                            GeometricShapeType.values().forEach { shape ->
+                                val isSelected = selectedShapeType == shape
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = if (isSelected) LernspaceDark else Color(0xFFF8FAFC),
+                                    border = if (isSelected) null else BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onSelectShapeType(shape) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = when (shape) {
+                                                GeometricShapeType.LINE -> Icons.Filled.HorizontalRule
+                                                GeometricShapeType.RECTANGLE -> Icons.Filled.CropSquare
+                                                GeometricShapeType.CIRCLE -> Icons.Filled.RadioButtonUnchecked
+                                                GeometricShapeType.TRIANGLE -> Icons.Filled.ChangeHistory
+                                                GeometricShapeType.ARROW -> Icons.AutoMirrored.Filled.TrendingFlat
+                                            },
+                                            contentDescription = shape.label,
+                                            tint = if (isSelected) Color.White else LernspaceDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = shape.label,
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isSelected) Color.White else LernspaceDark
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        else -> Unit
+                    }
+                }
+            }
+        }
+
+        if (openConfigTool != null) {
+            when (openConfigTool) {
+                NoteTool.PEN -> {
+                    ToolConfigCard(
+                        title = "Pengaturan Pen",
+                        icon = Icons.Filled.Edit,
+                        iconTint = penColor,
+                        colorPresets = penColorPresets,
+                        selectedColor = penColor,
+                        onSelectColor = onSelectPenColor,
+                        thickness = penThickness,
+                        minThickness = 1f,
+                        maxThickness = 20f,
+                        onSelectThickness = onSelectPenThickness,
+                        presetSizes = listOf(2f, 4f, 7f, 12f, 18f),
+                        isHighlighter = false,
+                        penBrushType = penBrushType,
+                        onSelectPenBrushType = onSelectPenBrushType,
+                        onClose = { onToggleConfigTool(null) }
+                    )
+                }
+                NoteTool.HIGHLIGHTER -> {
+                    ToolConfigCard(
+                        title = "Pengaturan Highlighter",
+                        icon = Icons.Filled.BorderColor,
+                        iconTint = Color(0xFFCA8A04),
+                        colorPresets = highlighterColorPresets,
+                        selectedColor = highlighterColor,
+                        onSelectColor = onSelectHighlighterColor,
+                        thickness = highlighterThickness,
+                        minThickness = 10f,
+                        maxThickness = 60f,
+                        onSelectThickness = onSelectHighlighterThickness,
+                        presetSizes = listOf(16f, 24f, 36f, 48f),
+                        isHighlighter = true,
+                        onClose = { onToggleConfigTool(null) }
+                    )
+                }
+                NoteTool.ERASER -> {
+                    EraserConfigCard(
+                        eraserMode = eraserMode,
+                        onSelectEraserMode = onSelectEraserMode,
+                        eraserRadius = eraserRadius,
+                        onSelectEraserRadius = onSelectEraserRadius,
+                        onClose = { onToggleConfigTool(null) }
+                    )
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun PenVariantNibIcon(
+    brushType: PenBrushType,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokeStyle = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.5.dp.toPx(),
+            cap = StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+
+        if (brushType == PenBrushType.PRESSURE_PEN) {
+            // Classic tilted Fountain Pen Nib (with slit & breather dot)
+            val nibPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.22f, h * 0.80f) // nib tip bottom-left
+                lineTo(w * 0.34f, h * 0.42f) // left shoulder
+                lineTo(w * 0.62f, h * 0.18f) // collar top-left
+                lineTo(w * 0.84f, h * 0.40f) // collar bottom-right
+                lineTo(w * 0.60f, h * 0.68f) // right shoulder
+                close()
+            }
+            drawPath(path = nibPath, color = tint, style = strokeStyle)
+            // Nib slit from tip to breather hole
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.22f, h * 0.80f),
+                end = Offset(w * 0.50f, h * 0.52f),
+                strokeWidth = 1.3.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+            // Breather hole
+            drawCircle(
+                color = tint,
+                radius = 1.3.dp.toPx(),
+                center = Offset(w * 0.52f, h * 0.50f)
+            )
+        } else {
+            // Sleek Ballpoint / Fineliner Pen Tip
+            val bodyPath = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w * 0.22f, h * 0.80f) // ballpoint tip
+                lineTo(w * 0.42f, h * 0.44f) // cone left
+                lineTo(w * 0.66f, h * 0.20f) // barrel top-left
+                lineTo(w * 0.82f, h * 0.36f) // barrel bottom-right
+                lineTo(w * 0.58f, h * 0.60f) // cone right
+                close()
+            }
+            drawPath(path = bodyPath, color = tint, style = strokeStyle)
+            // Collar ring separating cone and barrel
+            drawLine(
+                color = tint,
+                start = Offset(w * 0.42f, h * 0.44f),
+                end = Offset(w * 0.58f, h * 0.60f),
+                strokeWidth = 1.4.dp.toPx(),
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -648,6 +1305,9 @@ private fun ToolIconButton(
     isSelected: Boolean,
     activeColor: Color = LernspaceDark,
     inactiveColorBadge: Color? = null,
+    selectedIconTint: Color? = null,
+    unselectedIconTint: Color? = null,
+    onBlueHeader: Boolean = false,
     isConfigOpen: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {}
@@ -658,18 +1318,25 @@ private fun ToolIconButton(
     }
 
     val iconColor = when {
+        isSelected && selectedIconTint != null -> selectedIconTint
+        isSelected && onBlueHeader -> Color(0xFF3462A2)
         isSelected -> getContrastingIconColor(activeColor)
+        !isSelected && unselectedIconTint != null -> unselectedIconTint
+        onBlueHeader -> Color.White.copy(alpha = 0.94f)
         else -> Color(0xFF475569)
     }
 
+    val btnShape = if (onBlueHeader) RoundedCornerShape(10.dp) else CircleShape
     Surface(
-        shape = CircleShape,
+        shape = btnShape,
         color = backgroundColor,
-        border = if (isSelected) {
+        shadowElevation = if (isSelected && onBlueHeader) 4.dp else 0.dp,
+        border = if (isSelected && !onBlueHeader) {
             BorderStroke(1.5.dp, if (isConfigOpen) AccentBlue else Color(0x33000000))
         } else null,
         modifier = Modifier
-            .size(34.dp)
+            .size(36.dp)
+            .clip(btnShape)
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick
@@ -680,7 +1347,7 @@ private fun ToolIconButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = iconColor,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(20.dp)
             )
 
             // When inactive, show a tiny dot below the tool to indicate its configured color
@@ -689,9 +1356,9 @@ private fun ToolIconButton(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
                         .padding(bottom = 2.5.dp)
-                        .size(4.dp)
+                        .size(4.5.dp)
                         .background(inactiveColorBadge, CircleShape)
-                        .border(0.5.dp, Color(0x33000000), CircleShape)
+                        .border(0.5.dp, if (onBlueHeader) Color.White else Color(0x33000000), CircleShape)
                 )
             }
         }
@@ -716,12 +1383,11 @@ private fun EraserConfigCard(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        modifier = modifier
-            .widthIn(max = 330.dp)
-            .shadow(elevation = 10.dp, shape = RoundedCornerShape(20.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(20.dp)),
+        modifier = modifier.widthIn(max = 330.dp),
         shape = RoundedCornerShape(20.dp),
-        color = Color.White
+        color = Color.White,
+        shadowElevation = 8.dp,
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
