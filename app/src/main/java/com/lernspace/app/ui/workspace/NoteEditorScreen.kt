@@ -1124,7 +1124,7 @@ fun NoteEditorScreen(
                                     isSelected = true
                                 )
                             )
-                            activeState.saveActivePageData()
+                            activeState.saveActivePageData(immediate = true)
                         }
                     }
                 } catch (e: Exception) {
@@ -1561,7 +1561,7 @@ fun NoteEditorScreen(
                                 isSelected = true
                             )
                         )
-                        activeState.saveActivePageData()
+                        activeState.saveActivePageData(immediate = true)
                         activeState.lassoSelection = null
                         Toast.makeText(context, "Grafik kartesius disisipkan ke catatan", Toast.LENGTH_SHORT).show()
                     }
@@ -1588,7 +1588,7 @@ fun NoteEditorScreen(
                                 isSelected = true
                             )
                         )
-                        activeState.saveActivePageData()
+                        activeState.saveActivePageData(immediate = true)
                         activeState.lassoSelection = null
                         showInteractiveGraphDialog = false
                         interactiveGraphFunction = null
@@ -1648,7 +1648,7 @@ fun NoteEditorScreen(
                                         isSelected = true
                                     )
                                 )
-                                activeState.saveActivePageData()
+                                activeState.saveActivePageData(immediate = true)
                                 Toast.makeText(context, "Snapshot 3D disisipkan ke catatan", Toast.LENGTH_SHORT).show()
                             }
                             showMath3DDialog = false
@@ -1698,7 +1698,7 @@ fun NoteEditorScreen(
                                 isSelected = true
                             )
                         )
-                        activeState.saveActivePageData()
+                        activeState.saveActivePageData(immediate = true)
                         Toast.makeText(context, "Snapshot simulasi disisipkan ke catatan", Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -1900,7 +1900,7 @@ fun NoteEditorScreen(
                                 isSelected = false
                             )
                         )
-                        activeState.saveActivePageData()
+                        activeState.saveActivePageData(immediate = true)
                         android.widget.Toast.makeText(context, "Materi AI berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -2882,6 +2882,7 @@ private fun NotePaneViewport(
                     if (isVisible) {
                         DraggableImage(
                             image = img,
+                            isDarkTheme = state.isDarkPaper,
                             scaleProvider = { state.scale },
                             panXProvider = { state.panX },
                             panYProvider = { state.panY },
@@ -2955,7 +2956,7 @@ private fun NotePaneViewport(
                                         x = newWorldX,
                                         y = newWorldY
                                     )
-                                    state.saveActivePageData()
+                                    state.saveActivePageData(immediate = true)
                                 }
                             },
                             onCommitResize = { newWorldW, newWorldH ->
@@ -2965,7 +2966,7 @@ private fun NotePaneViewport(
                                         width = newWorldW,
                                         height = newWorldH
                                     )
-                                    state.saveActivePageData()
+                                    state.saveActivePageData(immediate = true)
                                 }
                             },
                             onUpdateModuleState = { eq, params ->
@@ -2991,13 +2992,13 @@ private fun NotePaneViewport(
                                         isLocked = nowLocked,
                                         isSelected = !nowLocked
                                     )
-                                    state.saveActivePageData()
+                                    state.saveActivePageData(immediate = true)
                                 }
                             },
                             onDelete = {
                                 state.pushUndoSnapshot()
                                 state.interactiveModules.remove(mod)
-                                state.saveActivePageData()
+                                state.saveActivePageData(immediate = true)
                             },
                             modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
                         )
@@ -3129,6 +3130,7 @@ private fun NotePaneViewport(
                             scaleProvider = { state.scale },
                             panXProvider = { state.panX },
                             panYProvider = { state.panY },
+                            isDarkTheme = state.isDarkPaper,
                             onUnlock = {
                                 state.pushUndoSnapshot()
                                 state.deselectAll()
@@ -3258,50 +3260,52 @@ private fun NotePaneViewport(
 
             // Placed Draggable Text Boxes Layer (Rendered inside pane with viewport culling)
             state.textBoxes.forEachIndexed { index, boxElement ->
-                val isVisible = boxElement.isSelected || (
-                    boxElement.x + boxElement.width >= cullingBounds[0] && boxElement.x <= cullingBounds[2] &&
-                    boxElement.y + boxElement.height >= cullingBounds[1] && boxElement.y <= cullingBounds[3]
-                )
-                if (isVisible) {
-                    DraggableTextBox(
-                        box = boxElement,
-                        scale = state.scale,
-                        panXProvider = { state.panX },
-                        panYProvider = { state.panY },
-                        isDarkPaper = state.isDarkPaper,
-                        onCommitMove = { newWorldX, newWorldY ->
-                            if (index < state.textBoxes.size) {
-                                state.pushUndoSnapshot()
-                                state.textBoxes[index] = state.textBoxes[index].copy(x = newWorldX, y = newWorldY)
-                                state.saveActivePageData()
-                            }
-                        },
-                        onCommitResize = { newWorldW, newWorldH ->
-                            if (index < state.textBoxes.size) {
-                                state.pushUndoSnapshot()
-                                state.textBoxes[index] = state.textBoxes[index].copy(width = newWorldW, height = newWorldH)
-                                state.saveActivePageData()
-                            }
-                        },
-                        onTextChange = { newText ->
-                            if (index < state.textBoxes.size) {
-                                state.textBoxes[index] = state.textBoxes[index].copy(text = newText)
-                            }
-                        },
-                        onSelect = {
-                            state.deselectAll()
-                            if (index < state.textBoxes.size) {
-                                state.textBoxes[index] = state.textBoxes[index].copy(isSelected = true)
-                            }
-                            AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                        },
-                        onDelete = {
-                            state.pushUndoSnapshot()
-                            state.textBoxes.remove(boxElement)
-                            state.saveActivePageData()
-                        },
-                        modifier = Modifier.zIndex(if (boxElement.isSelected) 10f else 3f)
+                key(boxElement.id) {
+                    val isVisible = boxElement.isSelected || (
+                        boxElement.x + boxElement.width >= cullingBounds[0] && boxElement.x <= cullingBounds[2] &&
+                        boxElement.y + boxElement.height >= cullingBounds[1] && boxElement.y <= cullingBounds[3]
                     )
+                    if (isVisible) {
+                        DraggableTextBox(
+                            box = boxElement,
+                            scaleProvider = { state.scale },
+                            panXProvider = { state.panX },
+                            panYProvider = { state.panY },
+                            isDarkPaper = state.isDarkPaper,
+                            onCommitMove = { newWorldX, newWorldY ->
+                                if (index < state.textBoxes.size) {
+                                    state.pushUndoSnapshot()
+                                    state.textBoxes[index] = state.textBoxes[index].copy(x = newWorldX, y = newWorldY)
+                                    state.saveActivePageData()
+                                }
+                            },
+                            onCommitResize = { newWorldW, newWorldH ->
+                                if (index < state.textBoxes.size) {
+                                    state.pushUndoSnapshot()
+                                    state.textBoxes[index] = state.textBoxes[index].copy(width = newWorldW, height = newWorldH)
+                                    state.saveActivePageData()
+                                }
+                            },
+                            onTextChange = { newText ->
+                                if (index < state.textBoxes.size) {
+                                    state.textBoxes[index] = state.textBoxes[index].copy(text = newText)
+                                }
+                            },
+                            onSelect = {
+                                state.deselectAll()
+                                if (index < state.textBoxes.size) {
+                                    state.textBoxes[index] = state.textBoxes[index].copy(isSelected = true)
+                                }
+                                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                            },
+                            onDelete = {
+                                state.pushUndoSnapshot()
+                                state.textBoxes.remove(boxElement)
+                                state.saveActivePageData()
+                            },
+                            modifier = Modifier.zIndex(if (boxElement.isSelected) 10f else 3f)
+                        )
+                    }
                 }
             }
 

@@ -22,6 +22,7 @@ import androidx.lifecycle.lifecycleScope
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
+import com.lernspace.app.data.local.BackupRestoreManager
 import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.navigation.LernspaceTabHost
@@ -41,7 +42,9 @@ import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperStyle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
@@ -268,6 +271,14 @@ class MainActivity : ComponentActivity() {
             windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
         } else {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val appCtx = applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            BackupRestoreManager.maybeCreateAutoRestorePoint(appCtx)
         }
     }
 

@@ -40,13 +40,19 @@ import com.lernspace.app.core.updater.AppReleaseInfo
 import com.lernspace.app.core.updater.UpdateManager
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
+import com.lernspace.app.data.local.BackupPreviewInfo
 import com.lernspace.app.data.local.BackupRestoreManager
 import com.lernspace.app.data.local.Handedness
+import com.lernspace.app.data.local.RestorePointInfo
+import com.lernspace.app.data.local.RestorePointType
 import com.lernspace.app.data.local.ShapeSnapSensitivity
 import com.lernspace.app.data.local.TouchInputMode
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private enum class SettingsCategory(val title: String, val subtitle: String, val icon: ImageVector) {
     STYLUS_ERGONOMICS("Stylus & Ergonomi", "Mode tangan, snap bentuk, scribble erase", Icons.Filled.Draw),
@@ -1387,6 +1393,16 @@ private fun BackupRestoreSection() {
     var showRestoreConfirmDialog by remember { mutableStateOf(false) }
     var showRestoreSuccessDialog by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingRestorePreview by remember { mutableStateOf<BackupPreviewInfo?>(null) }
+    var restorePoints by remember { mutableStateOf<List<RestorePointInfo>>(emptyList()) }
+
+    val dateTimeFormatter = remember {
+        SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault())
+    }
+
+    LaunchedEffect(Unit) {
+        restorePoints = BackupRestoreManager.listRestorePoints(context)
+    }
 
     // Backup Launcher (Save to file)
     val createBackupLauncher = rememberLauncherForActivityResult(
@@ -1411,7 +1427,11 @@ private fun BackupRestoreSection() {
     ) { uri: Uri? ->
         uri?.let { pickedUri ->
             pendingRestoreUri = pickedUri
+            pendingRestorePreview = null
             showRestoreConfirmDialog = true
+            coroutineScope.launch {
+                pendingRestorePreview = BackupRestoreManager.inspectBackup(context, pickedUri)
+            }
         }
     }
 
@@ -1564,24 +1584,257 @@ private fun BackupRestoreSection() {
                 }
             }
         }
+
+        // Card 3: Restore Point Otomatis & Snapshot Keamanan
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(CircleShape)
+                                .background(AccentAmber.copy(alpha = 0.15f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.History, null, tint = AccentAmber, modifier = Modifier.size(22.dp))
+                        }
+                        Column {
+                            Text("Restore Point Otomatis", fontWeight = FontWeight.Bold, color = LernspaceDark, fontSize = 15.sp)
+                            Text(
+                                "Snapshot otomatis dibuat berkala dan tepat sebelum setiap proses pemulihan.",
+                                fontSize = 12.sp,
+                                color = LernspaceTextSecondary
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        enabled = !isProcessing,
+                        onClick = {
+                            isProcessing = true
+                            statusMessage = "Membuat snapshot restore point..."
+                            isError = false
+                            coroutineScope.launch {
+                                val created = BackupRestoreManager.createInternalRestorePoint(context, RestorePointType.AUTO)
+                                restorePoints = BackupRestoreManager.listRestorePoints(context)
+                                isProcessing = false
+                                isError = created == null
+                                statusMessage = if (created != null) {
+                                    "Restore point tersimpan (${created.noteCount} catatan)."
+                                } else {
+                                    "Gagal membuat restore point."
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Buat Snapshot", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+
+                if (restorePoints.isEmpty()) {
+                    Text(
+                        text = "Belum ada restore point tersimpan. Snapshot akan otomatis dibuat saat aplikasi dijeda atau sebelum restore.",
+                        fontSize = 12.sp,
+                        color = LernspaceTextSecondary
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        restorePoints.forEach { rp ->
+                            val isPreRestore = rp.type == RestorePointType.PRE_RESTORE
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(4.dp),
+                                                color = if (isPreRestore) AccentAmber.copy(alpha = 0.16f) else AccentBlue.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = if (isPreRestore) "Sebelum Restore" else "Otomatis",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = if (isPreRestore) AccentAmber else AccentBlue,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                            Text(
+                                                text = dateTimeFormatter.format(Date(rp.createdAt)),
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = LernspaceDark
+                                            )
+                                        }
+                                        Text(
+                                            text = "${rp.noteCount} catatan • ${(rp.sizeBytes / 1024).coerceAtLeast(1)} KB",
+                                            fontSize = 11.5.sp,
+                                            color = LernspaceTextSecondary
+                                        )
+                                    }
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        TextButton(
+                                            enabled = !isProcessing,
+                                            onClick = {
+                                                val rpUri = Uri.fromFile(rp.file)
+                                                pendingRestoreUri = rpUri
+                                                pendingRestorePreview = null
+                                                showRestoreConfirmDialog = true
+                                                coroutineScope.launch {
+                                                    pendingRestorePreview = BackupRestoreManager.inspectBackup(context, rpUri)
+                                                }
+                                            }
+                                        ) {
+                                            Text("Pulihkan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                                        }
+                                        IconButton(
+                                            enabled = !isProcessing,
+                                            onClick = {
+                                                coroutineScope.launch {
+                                                    BackupRestoreManager.deleteRestorePoint(rp.file)
+                                                    restorePoints = BackupRestoreManager.listRestorePoints(context)
+                                                }
+                                            },
+                                            modifier = Modifier.size(32.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = "Hapus Restore Point",
+                                                tint = LernspaceTextSecondary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
-    // Confirmation Dialog before restore (since restore overwrites active database)
+    // Confirmation Dialog before restore (with metadata comparison & safety snapshot info)
     if (showRestoreConfirmDialog && pendingRestoreUri != null) {
+        val preview = pendingRestorePreview
+        val isBackupOlder = preview != null &&
+            preview.valid &&
+            preview.createdAt > 0L &&
+            preview.currentLatestNoteModified > preview.createdAt
+
         AlertDialog(
             onDismissRequest = {
                 showRestoreConfirmDialog = false
                 pendingRestoreUri = null
+                pendingRestorePreview = null
             },
             title = {
                 Text("Konfirmasi Pemulihan Data", fontWeight = FontWeight.Bold, color = LernspaceDark)
             },
             text = {
-                Text(
-                    "Memulihkan cadangan akan menimpa data dan catatan saat ini dengan data dari file cadangan tersebut. Apakah kamu yakin ingin melanjutkan?",
-                    fontSize = 13.sp,
-                    color = LernspaceTextPrimary
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Memulihkan cadangan akan mengganti data dan catatan saat ini dengan isi file cadangan tersebut.",
+                        fontSize = 13.sp,
+                        color = LernspaceTextPrimary
+                    )
+
+                    if (preview != null && preview.valid) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text(
+                                    text = "File Backup: ${preview.noteCount} catatan (${if (preview.createdAt > 0L) dateTimeFormatter.format(Date(preview.createdAt)) else "-"})",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceDark
+                                )
+                                Text(
+                                    text = "Data Saat Ini: ${preview.currentNoteCount} catatan (${if (preview.currentLatestNoteModified > 0L) "diubah ${dateTimeFormatter.format(Date(preview.currentLatestNoteModified))}" else "belum ada catatan"})",
+                                    fontSize = 12.sp,
+                                    color = LernspaceTextSecondary
+                                )
+                            }
+                        }
+                    }
+
+                    if (isBackupOlder) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = AccentRed.copy(alpha = 0.1f),
+                            border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.45f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Warning, null, tint = AccentRed, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Perhatian: file backup ini lebih lama daripada perubahan terakhirmu!",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = AccentRed
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Snapshot keamanan kondisi saat ini akan dibuat otomatis sebelum memulihkan.",
+                        fontSize = 11.5.sp,
+                        color = AccentTeal,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
             },
             confirmButton = {
                 Button(
@@ -1589,12 +1842,14 @@ private fun BackupRestoreSection() {
                         val uriToRestore = pendingRestoreUri
                         showRestoreConfirmDialog = false
                         pendingRestoreUri = null
+                        pendingRestorePreview = null
                         if (uriToRestore != null) {
                             isProcessing = true
-                            statusMessage = "Memulihkan seluruh catatan dan basis data..."
+                            statusMessage = "Membuat snapshot keamanan & memulihkan data..."
                             isError = false
                             coroutineScope.launch {
                                 val res = BackupRestoreManager.restoreBackup(context, uriToRestore)
+                                restorePoints = BackupRestoreManager.listRestorePoints(context)
                                 isProcessing = false
                                 isError = !res.success
                                 statusMessage = res.message
@@ -1613,6 +1868,7 @@ private fun BackupRestoreSection() {
                 TextButton(onClick = {
                     showRestoreConfirmDialog = false
                     pendingRestoreUri = null
+                    pendingRestorePreview = null
                 }) {
                     Text("Batal", color = LernspaceDark)
                 }

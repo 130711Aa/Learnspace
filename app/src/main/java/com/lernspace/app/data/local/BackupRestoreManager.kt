@@ -30,7 +30,31 @@ data class BackupResult(
 data class RestoreResult(
     val success: Boolean,
     val message: String,
-    val restoredNotesCount: Int = 0
+    val restoredNotesCount: Int = 0,
+    val safetySnapshotCreated: Boolean = false
+)
+
+enum class RestorePointType {
+    PRE_RESTORE,
+    AUTO
+}
+
+data class RestorePointInfo(
+    val file: File,
+    val fileName: String,
+    val type: RestorePointType,
+    val createdAt: Long,
+    val noteCount: Int,
+    val sizeBytes: Long
+)
+
+data class BackupPreviewInfo(
+    val valid: Boolean,
+    val createdAt: Long = 0L,
+    val noteCount: Int = 0,
+    val currentNoteCount: Int = 0,
+    val currentLatestNoteModified: Long = 0L,
+    val errorMessage: String? = null
 )
 
 /**
@@ -45,6 +69,12 @@ object BackupRestoreManager {
     private const val DB_DIR_NAME = "database"
     private const val NOTES_DIR_NAME = "notes"
     private const val PREFS_DIR_NAME = "preferences"
+    private const val RESTORE_POINTS_DIR_NAME = "restore_points"
+    private const val PRE_RESTORE_PREFIX = "pre_restore_"
+    private const val AUTO_BACKUP_PREFIX = "auto_"
+    private const val MAX_PRE_RESTORE_POINTS = 5
+    private const val MAX_AUTO_RESTORE_POINTS = 5
+    private const val MIN_AUTO_COOLDOWN_MS = 30 * 60 * 1000L // 30 minutes minimum between auto snapshots
 
     fun generateDefaultBackupFileName(): String {
         val sdf = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
@@ -59,20 +89,31 @@ object BackupRestoreManager {
         outputUri: Uri
     ): BackupResult = withContext(Dispatchers.IO) {
         try {
+            val appCtx = context.applicationContext
+            val outputStream = appCtx.contentResolver.openOutputStream(outputUri)
+                ?: return@withContext BackupResult(false, "Tidak dapat membuka output storage.")
+            writeBackupToStream(appCtx, outputStream)
+        } catch (e: Exception) {
+            BackupResult(false, "Gagal membuat cadangan: ${e.localizedMessage ?: e.message}")
+        }
+    }
+
+    private suspend fun writeBackupToStream(
+        appCtx: Context,
+        outputStream: OutputStream
+    ): BackupResult {
+        return try {
+            // 0. Flush any debounced note saves so the latest strokes/modules are on disk
+            AcademicDatabaseManager.awaitAllPendingSaves()
+
             // 1. Flush any pending SQLite WAL checkpoint
-            val db = LernspaceDatabase.getInstance(context)
+            val db = LernspaceDatabase.getInstance(appCtx)
             try {
                 val dbHelper = db.openHelper.writableDatabase
                 dbHelper.query("PRAGMA wal_checkpoint(FULL)").close()
             } catch (_: Exception) {
                 // Ignore if in-memory or already checkpointed
             }
-
-            val appCtx = context.applicationContext
-            val contentResolver = appCtx.contentResolver
-
-            val outputStream = contentResolver.openOutputStream(outputUri)
-                ?: return@withContext BackupResult(false, "Tidak dapat membuka output storage.")
 
             var writtenBytes = 0L
 
@@ -138,12 +179,212 @@ object BackupRestoreManager {
         }
     }
 
+    private fun getRestorePointsDir(context: Context): File {
+        return File(context.applicationContext.filesDir, RESTORE_POINTS_DIR_NAME).apply {
+            if (!exists()) mkdirs()
+        }
+    }
+
+    /**
+     * Creates an internal safety snapshot or automatic restore point using atomic temp-file write.
+     */
+    suspend fun createInternalRestorePoint(
+        context: Context,
+        type: RestorePointType
+    ): RestorePointInfo? = withContext(Dispatchers.IO) {
+        try {
+            val appCtx = context.applicationContext
+            val dir = getRestorePointsDir(appCtx)
+            val sdf = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault())
+            val prefix = if (type == RestorePointType.PRE_RESTORE) PRE_RESTORE_PREFIX else AUTO_BACKUP_PREFIX
+            val fileName = "$prefix${sdf.format(Date())}$BACKUP_EXTENSION"
+            val tempFile = File(dir, "$fileName.tmp")
+            val targetFile = File(dir, fileName)
+            tempFile.delete()
+
+            val res = FileOutputStream(tempFile).use { fos ->
+                writeBackupToStream(appCtx, fos)
+            }
+
+            if (res.success && tempFile.exists() && tempFile.length() > 0L) {
+                if (targetFile.exists()) targetFile.delete()
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
+                }
+                pruneRestorePoints(dir, prefix, if (type == RestorePointType.PRE_RESTORE) MAX_PRE_RESTORE_POINTS else MAX_AUTO_RESTORE_POINTS)
+                parseRestorePointInfo(targetFile)
+            } else {
+                tempFile.delete()
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun pruneRestorePoints(dir: File, prefix: String, maxKeep: Int) {
+        val matching = dir.listFiles { f ->
+            f.isFile && f.name.startsWith(prefix) && f.name.endsWith(BACKUP_EXTENSION)
+        }?.sortedByDescending { it.lastModified() } ?: return
+        if (matching.size > maxKeep) {
+            matching.drop(maxKeep).forEach { it.delete() }
+        }
+    }
+
+    suspend fun listRestorePoints(context: Context): List<RestorePointInfo> = withContext(Dispatchers.IO) {
+        val dir = getRestorePointsDir(context)
+        val files = dir.listFiles { f ->
+            f.isFile && f.name.endsWith(BACKUP_EXTENSION)
+        } ?: return@withContext emptyList()
+        files.mapNotNull { parseRestorePointInfo(it) }
+            .sortedByDescending { it.createdAt }
+    }
+
+    suspend fun deleteRestorePoint(file: File): Boolean = withContext(Dispatchers.IO) {
+        try {
+            file.exists() && file.delete()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Automatically creates a rolling restore point when there are notes and enough time/changes have elapsed.
+     */
+    suspend fun maybeCreateAutoRestorePoint(
+        context: Context,
+        minIntervalMs: Long = 6 * 60 * 60 * 1000L
+    ): RestorePointInfo? = withContext(Dispatchers.IO) {
+        try {
+            val appCtx = context.applicationContext
+            val notesDir = File(appCtx.filesDir, "notes")
+            val noteFiles = notesDir.listFiles { f -> f.isFile && f.extension == "json" } ?: emptyArray()
+            if (noteFiles.isEmpty()) return@withContext null
+
+            val latestNoteModified = noteFiles.maxOfOrNull { it.lastModified() } ?: 0L
+            val existingAuto = listRestorePoints(appCtx).firstOrNull { it.type == RestorePointType.AUTO }
+            val now = System.currentTimeMillis()
+
+            val shouldCreate = if (existingAuto == null) {
+                true
+            } else {
+                val ageMs = now - existingAuto.createdAt
+                val hasNewChanges = latestNoteModified > existingAuto.createdAt
+                ageMs >= minIntervalMs || (hasNewChanges && ageMs >= MIN_AUTO_COOLDOWN_MS)
+            }
+
+            if (shouldCreate) {
+                createInternalRestorePoint(appCtx, RestorePointType.AUTO)
+            } else {
+                null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Reads metadata from a user-selected `.lernspace` archive without modifying any local data.
+     */
+    suspend fun inspectBackup(
+        context: Context,
+        uri: Uri
+    ): BackupPreviewInfo = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val notesDir = File(appCtx.filesDir, "notes")
+        val currentFiles = notesDir.listFiles { f -> f.isFile && f.extension == "json" } ?: emptyArray()
+        val currentCount = currentFiles.size
+        val currentLatest = currentFiles.maxOfOrNull { it.lastModified() } ?: 0L
+
+        try {
+            val inputStream = appCtx.contentResolver.openInputStream(uri)
+                ?: return@withContext BackupPreviewInfo(
+                    valid = false,
+                    currentNoteCount = currentCount,
+                    currentLatestNoteModified = currentLatest,
+                    errorMessage = "Tidak dapat membaca file cadangan."
+                )
+
+            ZipInputStream(BufferedInputStream(inputStream)).use { zipIn ->
+                var entry: ZipEntry? = zipIn.nextEntry
+                while (entry != null) {
+                    if (entry.name == METADATA_FILENAME) {
+                        val jsonStr = zipIn.bufferedReader(Charsets.UTF_8).readText()
+                        val obj = JSONObject(jsonStr)
+                        return@withContext BackupPreviewInfo(
+                            valid = true,
+                            createdAt = obj.optLong("created_at", 0L),
+                            noteCount = obj.optInt("note_count", 0),
+                            currentNoteCount = currentCount,
+                            currentLatestNoteModified = currentLatest
+                        )
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+
+            BackupPreviewInfo(
+                valid = false,
+                currentNoteCount = currentCount,
+                currentLatestNoteModified = currentLatest,
+                errorMessage = "Metadata cadangan tidak ditemukan."
+            )
+        } catch (e: Exception) {
+            BackupPreviewInfo(
+                valid = false,
+                currentNoteCount = currentCount,
+                currentLatestNoteModified = currentLatest,
+                errorMessage = e.localizedMessage ?: "File cadangan tidak valid."
+            )
+        }
+    }
+
+    private fun parseRestorePointInfo(file: File): RestorePointInfo? {
+        if (!file.exists()) return null
+        val type = if (file.name.startsWith(PRE_RESTORE_PREFIX)) {
+            RestorePointType.PRE_RESTORE
+        } else {
+            RestorePointType.AUTO
+        }
+        var createdAt = file.lastModified()
+        var noteCount = 0
+        try {
+            ZipInputStream(BufferedInputStream(FileInputStream(file))).use { zipIn ->
+                var entry: ZipEntry? = zipIn.nextEntry
+                while (entry != null) {
+                    if (entry.name == METADATA_FILENAME) {
+                        val obj = JSONObject(zipIn.bufferedReader(Charsets.UTF_8).readText())
+                        createdAt = obj.optLong("created_at", createdAt)
+                        noteCount = obj.optInt("note_count", 0)
+                        break
+                    }
+                    zipIn.closeEntry()
+                    entry = zipIn.nextEntry
+                }
+            }
+        } catch (_: Exception) {
+            // Fall back to file timestamp
+        }
+        return RestorePointInfo(
+            file = file,
+            fileName = file.name,
+            type = type,
+            createdAt = createdAt,
+            noteCount = noteCount,
+            sizeBytes = file.length()
+        )
+    }
+
     /**
      * Restores entire workspace from a user-selected `.lernspace` (ZIP) Uri.
+     * Automatically creates a pre-restore safety snapshot before overwriting local data.
      */
     suspend fun restoreBackup(
         context: Context,
-        inputUri: Uri
+        inputUri: Uri,
+        createSafetySnapshot: Boolean = true
     ): RestoreResult = withContext(Dispatchers.IO) {
         try {
             val appCtx = context.applicationContext
@@ -190,6 +431,13 @@ object BackupRestoreManager {
                 val metaFile = File(tempExtractDir, METADATA_FILENAME)
                 if (!metaFile.exists()) {
                     return@withContext RestoreResult(false, "File cadangan tidak valid (metadata hilang).")
+                }
+
+                // 2.5. Create pre-restore safety snapshot BEFORE overwriting any local data!
+                val snapshotCreated = if (createSafetySnapshot) {
+                    createInternalRestorePoint(appCtx, RestorePointType.PRE_RESTORE) != null
+                } else {
+                    false
                 }
 
                 // 3. Close active Room DB connection and reset singleton instance before replacing files
@@ -248,8 +496,13 @@ object BackupRestoreManager {
 
                 RestoreResult(
                     success = true,
-                    message = "Restorasi berhasil! $noteCount catatan telah dipulihkan.",
-                    restoredNotesCount = noteCount
+                    message = if (snapshotCreated) {
+                        "Restorasi berhasil! $noteCount catatan dipulihkan (snapshot keamanan sebelum restore tersimpan)."
+                    } else {
+                        "Restorasi berhasil! $noteCount catatan telah dipulihkan."
+                    },
+                    restoredNotesCount = noteCount,
+                    safetySnapshotCreated = snapshotCreated
                 )
             } finally {
                 tempExtractDir.deleteRecursively()

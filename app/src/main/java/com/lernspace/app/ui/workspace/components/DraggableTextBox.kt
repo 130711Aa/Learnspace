@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
 @Composable
 fun DraggableTextBox(
     box: TextBoxElement,
-    scale: Float = 1f,
+    scaleProvider: () -> Float = { 1f },
     panXProvider: () -> Float = { 0f },
     panYProvider: () -> Float = { 0f },
     isDarkPaper: Boolean = false,
@@ -126,15 +126,18 @@ fun DraggableTextBox(
         TextBoxAlign.RIGHT -> TextAlign.End
     }
 
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+
     Box(
         modifier = modifier
             .wrapContentSize(Alignment.TopStart, unbounded = true)
             .graphicsLayer {
+                val s = currentScaleProvider()
                 transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = scale
-                scaleY = scale
-                translationX = worldX * scale + panXProvider()
-                translationY = worldY * scale + panYProvider()
+                scaleX = s
+                scaleY = s
+                translationX = worldX * s + panXProvider()
+                translationY = worldY * s + panYProvider()
             }
             .requiredSize(width = worldWidthDp, height = worldHeightDp)
     ) {

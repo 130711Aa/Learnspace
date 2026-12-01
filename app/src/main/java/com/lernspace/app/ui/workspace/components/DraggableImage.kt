@@ -36,6 +36,7 @@ import com.lernspace.app.ui.workspace.model.ImageElement
 @Composable
 fun DraggableImage(
     image: ImageElement,
+    isDarkTheme: Boolean = false,
     scaleProvider: () -> Float = { 1f },
     panXProvider: () -> Float = { 0f },
     panYProvider: () -> Float = { 0f },
@@ -101,7 +102,7 @@ fun DraggableImage(
                         if (image.isLocked) {
                             Modifier
                                 .shadow(6.dp, RoundedCornerShape(10.dp))
-                                .border(2.5.dp, Color(0xFFF59E0B), RoundedCornerShape(10.dp))
+                                .border(2.5.dp, Color(0xFF64748B), RoundedCornerShape(10.dp))
                         } else {
                             Modifier
                                 .shadow(6.dp, RoundedCornerShape(10.dp))
@@ -182,10 +183,19 @@ fun DraggableImage(
             }
 
             // Action Pill (Top-Start): Move Indicator + Lock/Unlock Toggle Button
+            val pillBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
+            val pillBorder = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE4E4E7)
+            val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF09090B)
+            val pillDivider = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+            val lockActionColor = if (image.isLocked) {
+                Color(0xFF2563EB)
+            } else {
+                if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF52525B)
+            }
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = Color(0xFF0F172A),
-                border = BorderStroke(1.dp, Color(0xFF334155)),
+                color = pillBg,
+                border = BorderStroke(1.dp, pillBorder),
                 shadowElevation = 4.dp,
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -204,13 +214,13 @@ fun DraggableImage(
                             Icon(
                                 imageVector = Icons.Filled.OpenWith,
                                 contentDescription = "Move",
-                                tint = Color.White,
+                                tint = pillText,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = "Geser",
                                 fontSize = 11.sp,
-                                color = Color.White,
+                                color = pillText,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -219,7 +229,7 @@ fun DraggableImage(
                             modifier = Modifier
                                 .width(1.dp)
                                 .height(14.dp)
-                                .background(Color(0xFF475569))
+                                .background(pillDivider)
                         )
                     }
 
@@ -234,13 +244,13 @@ fun DraggableImage(
                         Icon(
                             imageVector = if (image.isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                             contentDescription = if (image.isLocked) "Buka Kunci" else "Kunci Posisi",
-                            tint = if (image.isLocked) Color(0xFFFBBF24) else Color(0xFF38BDF8),
+                            tint = lockActionColor,
                             modifier = Modifier.size(12.dp)
                         )
                         Text(
                             text = if (image.isLocked) "Buka Kunci" else "Kunci",
                             fontSize = 11.sp,
-                            color = if (image.isLocked) Color(0xFFFBBF24) else Color(0xFF38BDF8),
+                            color = lockActionColor,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -298,20 +308,32 @@ fun LockedImageBadge(
     scaleProvider: () -> Float,
     panXProvider: () -> Float,
     panYProvider: () -> Float,
+    isDarkTheme: Boolean = false,
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
     val currentOnUnlock by rememberUpdatedState(onUnlock)
 
+    val badgeBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.90f) else Color.White.copy(alpha = 0.92f)
+    val badgeBorder = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+    val badgeTint = if (isDarkTheme) Color(0xFFE4E4E7) else Color(0xFF52525B)
+
     Box(
         modifier = modifier
             .graphicsLayer {
                 val s = currentScaleProvider()
-                translationX = (image.x + image.width) * s + panXProvider() - 36.dp.toPx()
-                translationY = image.y * s + panYProvider() + 2.dp.toPx()
+                val boxSizePx = 32.dp.toPx()
+                val insetPx = 4.dp.toPx()
+                val worldBadgeX = (image.x + image.width - boxSizePx - insetPx).coerceAtLeast(image.x)
+                val worldBadgeY = image.y + insetPx
+                scaleX = s
+                scaleY = s
+                transformOrigin = TransformOrigin(0f, 0f)
+                translationX = worldBadgeX * s + panXProvider()
+                translationY = worldBadgeY * s + panYProvider()
             }
-            .size(40.dp)
+            .size(32.dp)
             .clickable { currentOnUnlock() },
         contentAlignment = Alignment.Center
     ) {
@@ -320,14 +342,14 @@ fun LockedImageBadge(
                 .size(24.dp)
                 .shadow(2.dp, CircleShape)
                 .clip(CircleShape)
-                .background(Color(0xDD0F172A))
-                .border(BorderStroke(1.dp, Color(0x66FFFFFF)), CircleShape),
+                .background(badgeBg)
+                .border(BorderStroke(1.dp, badgeBorder), CircleShape),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = Icons.Filled.Lock,
                 contentDescription = "Buka Kunci Gambar",
-                tint = Color(0xFFFBBF24),
+                tint = badgeTint,
                 modifier = Modifier.size(12.dp)
             )
         }

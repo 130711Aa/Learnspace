@@ -152,7 +152,7 @@ fun InteractiveGraphModule(
     val headerBg = if (isDarkTheme) Color(0xFF262B36) else Color(0xFFF3F6FC)
     val inputBg = if (isDarkTheme) Color(0xFF14171D) else Color(0xFFFFFFFF)
     val borderColor = if (module.isSelected) {
-        if (module.isLocked) Color(0xFFF59E0B) else Color(0xFF2563EB)
+        if (module.isLocked) Color(0xFF64748B) else Color(0xFF2563EB)
     } else {
         if (isDarkTheme) Color(0xFF333A48) else Color(0xFFD6DCE8)
     }
@@ -287,13 +287,13 @@ fun InteractiveGraphModule(
                         // Lock / Unlock
                         ModuleSmallIconButton(
                             onClick = { currentOnToggleLock() },
-                            bg = if (module.isLocked) Color(0xFFF59E0B).copy(alpha = 0.16f) else inputBg,
-                            border = if (module.isLocked) Color(0xFFF59E0B) else borderColor
+                            bg = if (module.isLocked) Color(0xFF2563EB).copy(alpha = 0.12f) else inputBg,
+                            border = if (module.isLocked) Color(0xFF2563EB) else borderColor
                         ) {
                             Icon(
                                 imageVector = if (module.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
                                 contentDescription = "Kunci Posisi",
-                                tint = if (module.isLocked) Color(0xFFF59E0B) else textSecondary,
+                                tint = if (module.isLocked) Color(0xFF2563EB) else textSecondary,
                                 modifier = Modifier.size(13.dp)
                             )
                         }
@@ -310,7 +310,7 @@ fun InteractiveGraphModule(
                     }
                 }
 
-                // ── Equation Input Bar ──
+                // ── Equation Display Bar (Read-only rendered LaTeX) ──
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -331,31 +331,29 @@ fun InteractiveGraphModule(
                             .clip(RoundedCornerShape(8.dp))
                             .background(inputBg)
                             .border(1.dp, borderColor.copy(alpha = 0.7f), RoundedCornerShape(8.dp))
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        if (equationText.isEmpty()) {
+                        val latexMarkdown = remember(equationText) {
+                            formatEquationForLatexDisplay(equationText)
+                        }
+                        if (latexMarkdown.isBlank()) {
                             Text(
-                                text = "Contoh: y = mx + c atau y = ax^2 + bx + c",
-                                fontSize = 11.5.sp,
+                                text = "-",
+                                fontSize = 12.sp,
                                 color = textSecondary.copy(alpha = 0.6f)
                             )
+                        } else {
+                            MarkdownLatexContent(
+                                markdown = latexMarkdown,
+                                baseFontSize = 13.5.sp,
+                                lineHeight = 18.sp,
+                                textColor = textPrimary,
+                                accentColor = curveColor,
+                                isDarkSurface = isDarkTheme,
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
-                        BasicTextField(
-                            value = equationText,
-                            onValueChange = { newText ->
-                                equationText = newText
-                                currentOnUpdateState(newText, paramValues.toMap())
-                            },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = textPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                fontFamily = FontFamily.Monospace
-                            ),
-                            cursorBrush = SolidColor(curveColor),
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
                 }
 
@@ -579,6 +577,28 @@ private fun ModuleSmallIconButton(
             content()
         }
     }
+}
+
+private fun formatEquationForLatexDisplay(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return ""
+    if (trimmed.startsWith("$") && trimmed.endsWith("$")) return trimmed
+
+    var s = trimmed
+        .replace("²", "^{2}")
+        .replace("³", "^{3}")
+        .replace(Regex("""\^\(([^)]+)\)"""), "^{\$1}")
+    if (!s.contains("^{") && s.contains("^")) {
+        s = s.replace(Regex("""\^([A-Za-z0-9]+)"""), "^{\$1}")
+    }
+    if (!s.contains("\\sqrt") && s.contains("sqrt(")) {
+        s = s.replace(Regex("""sqrt\(([^)]+)\)"""), """\\sqrt{\$1}""")
+    }
+    if (!s.contains("\\frac") && s.contains("/")) {
+        s = s.replace(Regex("""(\d+)\s*/\s*(\d+)"""), """\\frac{\$1}{\$2}""")
+    }
+    s = s.replace("*", " \\cdot ")
+    return "$$s$"
 }
 
 private fun formatCompact(v: Float): String {

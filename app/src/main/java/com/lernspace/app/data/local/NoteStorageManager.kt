@@ -46,6 +46,7 @@ data class LoadedNoteContent(
 class NoteStorageManager(private val context: Context) {
 
     private val noteLocks = ConcurrentHashMap<String, Any>()
+    private val lastThumbnailSavedAt = ConcurrentHashMap<String, Long>()
     private fun lockFor(noteId: String): Any = noteLocks.getOrPut(noteId) { Any() }
 
     private val notesDir: File
@@ -414,9 +415,15 @@ class NoteStorageManager(private val context: Context) {
                     tempFile.delete()
                 }
             }
-            // Generate lightweight Page-1 thumbnail for Workspace cards
+            // Generate lightweight Page-1 thumbnail for Workspace cards (throttled to avoid PNG re-encode on every stroke)
             pages.firstOrNull()?.let { firstPage ->
-                savePageThumbnail(noteId, firstPage, isDarkPaper)
+                val thumbFile = getThumbnailFile(context, noteId)
+                val now = System.currentTimeMillis()
+                val lastSaved = lastThumbnailSavedAt[noteId] ?: 0L
+                if (!thumbFile.exists() || now - lastSaved >= 12_000L) {
+                    savePageThumbnail(noteId, firstPage, isDarkPaper)
+                    lastThumbnailSavedAt[noteId] = now
+                }
             }
         } catch (e: Exception) {
             e.printStackTrace()

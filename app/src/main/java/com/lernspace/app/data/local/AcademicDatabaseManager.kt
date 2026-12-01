@@ -376,6 +376,15 @@ object AcademicDatabaseManager {
         pendingNoteSaves[noteId]?.join()
     }
 
+    suspend fun awaitAllPendingSaves() {
+        val jobs = pendingNoteSaves.values.toList()
+        for (job in jobs) {
+            try {
+                job.join()
+            } catch (_: Exception) {}
+        }
+    }
+
     fun loadPagesForNote(noteId: String): List<NotePageData>? {
         return storageManager?.loadNotePages(noteId)
     }
