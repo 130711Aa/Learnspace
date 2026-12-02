@@ -15,8 +15,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -286,44 +288,90 @@ fun DraggableTextBox(
                 )
             }
 
-            // Controls & Edge Resize Handles (Shown only when selected, strictly attached to this card)
+            // Controls & Edge Resize Handles (Goodnotes Universal Object Menu + Blue Circle Edge Handles)
             if (box.isSelected) {
-                // Drag Button centered above top border
-                Box(
+                // Universal Object Menu Pill centered above the TextBox
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isDarkPaper) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f),
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(1.dp, if (isDarkPaper) Color(0xFF27272A) else Color(0xFFE2E8F0)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-18).dp)
-                        .size(56.dp, 36.dp)
-                        .pointerInput(box.id) {
-                            detectDragGestures(
-                                onDragEnd = { onCommitMove(worldX, worldY) },
-                                onDragCancel = { onCommitMove(worldX, worldY) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    worldX += dragAmount.x
-                                    worldY += dragAmount.y
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
+                        .offset(y = (-44).dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .shadow(2.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(Color.White)
-                            .border(1.5.dp, selectionColor, CircleShape),
-                        contentAlignment = Alignment.Center
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.OpenWith,
-                            contentDescription = "Geser TextBox",
-                            tint = selectionColor,
-                            modifier = Modifier.size(13.dp)
+                        // Drag Handle
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .pointerInput(box.id) {
+                                    detectDragGestures(
+                                        onDragEnd = { onCommitMove(worldX, worldY) },
+                                        onDragCancel = { onCommitMove(worldX, worldY) },
+                                        onDrag = { change, dragAmount ->
+                                            change.consume()
+                                            worldX += dragAmount.x
+                                            worldY += dragAmount.y
+                                        }
+                                    )
+                                }
+                                .padding(horizontal = 4.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenWith,
+                                contentDescription = "Geser TextBox",
+                                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Geser",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(15.dp)
+                                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
                         )
+
+                        // Red Trash Delete Button
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { onDelete() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus TextBox",
+                                tint = Color(0xFFEF4444),
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
                 }
+
+                // Left-Edge Solid Blue Circle Handle (matches Goodnotes TextBox selection frame)
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-5).dp)
+                        .size(10.dp)
+                        .clip(CircleShape)
+                        .background(selectionColor)
+                        .border(1.5.dp, Color.White, CircleShape)
+                )
 
                 // Left Border Drag Zone (drag along the left border edge to move)
                 Box(
@@ -344,34 +392,7 @@ fun DraggableTextBox(
                         }
                 )
 
-                // Small Top-Right Delete Circle
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 10.dp, y = (-12).dp)
-                        .size(36.dp, 36.dp)
-                        .clickable { onDelete() },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(22.dp)
-                            .shadow(2.dp, CircleShape)
-                            .clip(CircleShape)
-                            .background(Color(0xFFEF4444))
-                            .border(1.5.dp, Color.White, CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Delete",
-                            tint = Color.White,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
-
-                // Right-Edge Horizontal Resize Handle
+                // Right-Edge Horizontal Resize Handle (Solid Blue Circle Handle)
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -391,11 +412,10 @@ fun DraggableTextBox(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 8.dp, height = 24.dp)
-                            .shadow(2.dp, RoundedCornerShape(4.dp))
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White)
-                            .border(1.5.dp, selectionColor, RoundedCornerShape(4.dp))
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
                     )
                 }
 

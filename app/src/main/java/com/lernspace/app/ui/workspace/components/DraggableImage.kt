@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.OpenWith
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -83,6 +85,7 @@ fun DraggableImage(
 
     Box(
         modifier = modifier
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
             .graphicsLayer {
                 val s = currentScaleProvider()
                 scaleX = s
@@ -91,28 +94,23 @@ fun DraggableImage(
                 translationX = worldX * s + panXProvider()
                 translationY = worldY * s + panYProvider()
             }
-            .size(width = worldWidthDp, height = worldHeightDp)
+            .requiredSize(width = worldWidthDp, height = worldHeightDp)
     ) {
-        // Image Body with clean surface and no intrusive colored borders
+        // Image Body with crisp Goodnotes-style rectangular selection frame when selected
         Surface(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (image.isSelected) {
-                        if (image.isLocked) {
-                            Modifier
-                                .shadow(6.dp, RoundedCornerShape(10.dp))
-                                .border(2.5.dp, Color(0xFF64748B), RoundedCornerShape(10.dp))
-                        } else {
-                            Modifier
-                                .shadow(6.dp, RoundedCornerShape(10.dp))
-                                .border(2.5.dp, selectionColor, RoundedCornerShape(10.dp))
-                        }
+                        val borderColor = if (image.isLocked) Color(0xFF64748B) else selectionColor
+                        Modifier
+                            .shadow(6.dp, RoundedCornerShape(0.dp))
+                            .border(2.dp, borderColor, RoundedCornerShape(0.dp))
                     } else {
                         Modifier.shadow(2.dp, RoundedCornerShape(8.dp))
                     }
                 ),
-            shape = RoundedCornerShape(if (image.isSelected) 10.dp else 8.dp),
+            shape = RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp),
             color = Color.White
         ) {
             Image(
@@ -120,7 +118,7 @@ fun DraggableImage(
                 contentDescription = "Imported Note Image",
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(8.dp)),
+                    .clip(RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp)),
                 contentScale = ContentScale.FillBounds
             )
         }
@@ -149,9 +147,9 @@ fun DraggableImage(
                             },
                             onDrag = { change, dragAmount ->
                                 change.consume()
-                                val curScale = currentScaleProvider().coerceAtLeast(0.05f)
-                                worldX += dragAmount.x / curScale
-                                worldY += dragAmount.y / curScale
+                                // Inside graphicsLayer(scaleX = scale, scaleY = scale), dragAmount is already in world units.
+                                worldX += dragAmount.x
+                                worldY += dragAmount.y
                             }
                         )
                     }
@@ -160,66 +158,52 @@ fun DraggableImage(
 
 
 
-        // Overlay Controls when Image is Selected
+        // Overlay Controls when Image is Selected (Goodnotes Universal Object Menu + Corner/Edge Handles)
         if (image.isSelected) {
-            // Delete Button (Top-Right Circular Action)
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = 10.dp, y = (-10).dp)
-                    .size(32.dp)
-                    .shadow(4.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(Color(0xFFEF4444))
-                    .clickable { currentOnDelete() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = "Delete Image",
-                    tint = Color.White,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
-            // Action Pill (Top-Start): Move Indicator + Lock/Unlock Toggle Button
-            val pillBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.96f)
-            val pillBorder = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE4E4E7)
-            val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF09090B)
-            val pillDivider = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE4E4E7)
+            val pillBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f)
+            val pillBorder = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE2E8F0)
+            val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0F172A)
+            val pillDivider = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE2E8F0)
             val lockActionColor = if (image.isLocked) {
                 Color(0xFF2563EB)
             } else {
-                if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF52525B)
+                if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF475569)
             }
+
+            // Universal Object Menu Pill centered above the selected image (counter-scaled so it stays crisp & tappable)
             Surface(
-                shape = RoundedCornerShape(14.dp),
+                shape = RoundedCornerShape(10.dp),
                 color = pillBg,
                 border = BorderStroke(1.dp, pillBorder),
-                shadowElevation = 4.dp,
+                shadowElevation = 6.dp,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .offset(x = (-6).dp, y = (-14).dp)
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer {
+                        val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                        scaleX = inv
+                        scaleY = inv
+                        translationY = -44.dp.toPx() * inv
+                    }
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (!image.isLocked) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.OpenWith,
-                                contentDescription = "Move",
+                                contentDescription = "Geser",
                                 tint = pillText,
-                                modifier = Modifier.size(12.dp)
+                                modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = "Geser",
-                                fontSize = 11.sp,
+                                fontSize = 11.5.sp,
                                 color = pillText,
                                 fontWeight = FontWeight.Medium
                             )
@@ -228,53 +212,345 @@ fun DraggableImage(
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(14.dp)
+                                .height(16.dp)
                                 .background(pillDivider)
                         )
                     }
 
+                    // Lock / Unlock
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable { currentOnToggleLock() }
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
                             imageVector = if (image.isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
                             contentDescription = if (image.isLocked) "Buka Kunci" else "Kunci Posisi",
                             tint = lockActionColor,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = if (image.isLocked) "Buka Kunci" else "Kunci",
-                            fontSize = 11.sp,
+                            text = if (image.isLocked) "Buka" else "Kunci",
+                            fontSize = 11.5.sp,
                             color = lockActionColor,
                             fontWeight = FontWeight.SemiBold
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(16.dp)
+                            .background(pillDivider)
+                    )
+
+                    // Red Trash Delete Icon (Goodnotes style)
+                    Box(
+                        modifier = Modifier
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { currentOnDelete() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Hapus Gambar",
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
             }
 
-            // Proportional Resize Handle (Bottom-Right Corner) - Only active when unlocked
             if (!image.isLocked) {
+                // 4 Edge Circle Handles (Top, Bottom, Left, Right) for width/height adjustment
+                // Left Edge
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 12.dp, y = 12.dp)
-                        .size(44.dp)
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-16).dp)
+                        .size(32.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newW = (worldWidth - dragAmount.x).coerceIn(80f, 2500f)
+                                    val actualDelta = worldWidth - newW
+                                    worldX += actualDelta
+                                    worldWidth = newW
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // Right Edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .offset(x = 16.dp)
+                        .size(32.dp)
                         .pointerInput(image.id) {
                             detectDragGestures(
                                 onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
                                 onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
-                                    val curScale = currentScaleProvider().coerceAtLeast(0.05f)
-                                    val deltaWorldX = dragAmount.x / curScale
-                                    val deltaWorldY = dragAmount.y / curScale
-                                    val delta = (deltaWorldX + deltaWorldY * aspectRatio) / 2f
-                                    val newWidth = (worldWidth + delta).coerceIn(120f, 2500f)
+                                    worldWidth = (worldWidth + dragAmount.x).coerceIn(80f, 2500f)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // Top Edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-16).dp)
+                        .size(32.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newH = (worldHeight - dragAmount.y).coerceIn(80f, 2500f)
+                                    val actualDelta = worldHeight - newH
+                                    worldY += actualDelta
+                                    worldHeight = newH
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // Bottom Edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .offset(y = 16.dp)
+                        .size(32.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    worldHeight = (worldHeight + dragAmount.y).coerceIn(80f, 2500f)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // 4 Corner White Square Handles (Proportional Scaling)
+                // Top-Left Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-18).dp, y = (-18).dp)
+                        .size(36.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = -(dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                                    val newHeight = newWidth / aspectRatio
+                                    worldX += (worldWidth - newWidth)
+                                    worldY += (worldHeight - newHeight)
+                                    worldWidth = newWidth
+                                    worldHeight = newHeight
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Top-Right Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 18.dp, y = (-18).dp)
+                        .size(36.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = (dragAmount.x - dragAmount.y * aspectRatio) / 2f
+                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                                    val newHeight = newWidth / aspectRatio
+                                    worldY += (worldHeight - newHeight)
+                                    worldWidth = newWidth
+                                    worldHeight = newHeight
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Bottom-Left Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-18).dp, y = 18.dp)
+                        .size(36.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = (-dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                                    val newHeight = newWidth / aspectRatio
+                                    worldX += (worldWidth - newWidth)
+                                    worldWidth = newWidth
+                                    worldHeight = newHeight
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Bottom-Right Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .offset(x = 18.dp, y = 18.dp)
+                        .size(36.dp)
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val delta = (dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
                                     worldWidth = newWidth
                                     worldHeight = newWidth / aspectRatio
                                 }
@@ -284,11 +560,14 @@ fun DraggableImage(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(20.dp)
-                            .shadow(4.dp, CircleShape)
-                            .clip(CircleShape)
+                            .graphicsLayer {
+                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                scaleX = inv; scaleY = inv
+                            }
+                            .size(12.dp)
+                            .shadow(2.dp)
                             .background(Color.White)
-                            .border(3.dp, selectionColor, CircleShape)
+                            .border(1.8.dp, selectionColor)
                     )
                 }
             }

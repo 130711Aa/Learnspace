@@ -127,6 +127,9 @@ import com.lernspace.app.ui.workspace.components.MarkdownLatexContent
 import com.lernspace.app.ui.workspace.components.NoteContextualSubToolbar
 import com.lernspace.app.ui.workspace.components.NoteFloatingToolbar
 import com.lernspace.app.ui.workspace.components.NotePrimaryToolsRow
+import com.lernspace.app.ui.workspace.components.GoodnotesDocumentTabsBar
+import com.lernspace.app.ui.workspace.components.GoodnotesNavigationBar
+import com.lernspace.app.ui.workspace.components.GoodnotesFloatingToolOverlay
 import com.lernspace.app.ui.workspace.components.PaperBackground
 import com.lernspace.app.ui.workspace.document.DocumentEditorViewport
 import com.lernspace.app.ui.workspace.ai.AiAssistantSidePanel
@@ -393,6 +396,13 @@ class NotePaneState(
         }
         if (alreadyInRam || AcademicDatabaseManager.hasPendingSave(note.id)) {
             note.isContentLoaded = true
+            val targetIdx = currentPageIndex.coerceIn(0, (note.pages.size - 1).coerceAtLeast(0))
+            val targetStrokes = note.pages.getOrNull(targetIdx)?.strokes?.toList().orEmpty()
+            if (targetStrokes.isNotEmpty()) {
+                withContext(Dispatchers.Default) {
+                    SharedStrokeBoundsCache.precomputeBounds(targetStrokes)
+                }
+            }
             return
         }
 
@@ -981,8 +991,13 @@ fun NoteEditorScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
+    // Browser-style Open Document Tabs for fast note switching
+    val openTabs = remember(note.id) { mutableStateListOf(note) }
+    var activeTabNoteId by remember(note.id) { mutableStateOf(note.id) }
+    val currentTabNote = openTabs.firstOrNull { it.id == activeTabNoteId } ?: note
+
     // Primary state (never reallocated, survives split and swap!)
-    val primaryState = rememberNotePaneState(note)
+    val primaryState = rememberNotePaneState(currentTabNote)
 
     // Secondary note and state
     var secondaryNote by remember { mutableStateOf<NoteUiModel?>(null) }
@@ -992,7 +1007,7 @@ fun NoteEditorScreen(
     var isSwapped by remember { mutableStateOf(false) }
 
     // Active Note Tracking by Note ID
-    var activeNoteId by remember(note.id) { mutableStateOf(note.id) }
+    var activeNoteId by remember(currentTabNote.id) { mutableStateOf(currentTabNote.id) }
 
     // Current active state connected to the top toolbar
     val activeState = if (secondaryState != null && activeNoteId == secondaryState.note.id) secondaryState else primaryState
@@ -1000,6 +1015,7 @@ fun NoteEditorScreen(
     // Split ratio: 0.20f to 0.80f (Default 50:50)
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
     var showSplitNoteDialog by remember { mutableStateOf(false) }
+    var showNewTabDialog by remember { mutableStateOf(false) }
 
     // Resolved Left and Right Pane States
     val leftState = if (isSwapped && secondaryState != null) secondaryState else primaryState
@@ -1100,6 +1116,10 @@ fun NoteEditorScreen(
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
+    var isPageSidebarOpen by remember { mutableStateOf(false) }
+    var isReadOnlyMode by remember { mutableStateOf(false) }
+    var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
+    var showSearchNoteDialog by remember { mutableStateOf(false) }
 
     BackHandler {
         if (showAiAssistantPanel) {
@@ -1249,6 +1269,10 @@ fun NoteEditorScreen(
                         selectedColor = activeColor,
                         selectedThickness = activeThickness,
                         selectedShapeType = selectedShapeType,
+                        isPageSidebarOpen = isPageSidebarOpen,
+                        onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                        zoomBoxToggleCount = zoomBoxToggleCount,
+                        isReadOnlyMode = isReadOnlyMode,
                         onActivate = { activeNoteId = primaryState.note.id },
                         onOpenGraph = { eq ->
                             interactiveGraphFunction = eq
@@ -1322,6 +1346,10 @@ fun NoteEditorScreen(
                                     selectedColor = activeColor,
                                     selectedThickness = activeThickness,
                                     selectedShapeType = selectedShapeType,
+                                    isPageSidebarOpen = isPageSidebarOpen,
+                                    onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                                    zoomBoxToggleCount = zoomBoxToggleCount,
+                                    isReadOnlyMode = isReadOnlyMode,
                                     onActivate = { activeNoteId = leftState.note.id },
                                     onOpenGraph = { eq ->
                                         interactiveGraphFunction = eq
@@ -1403,6 +1431,10 @@ fun NoteEditorScreen(
                                     selectedColor = activeColor,
                                     selectedThickness = activeThickness,
                                     selectedShapeType = selectedShapeType,
+                                    isPageSidebarOpen = isPageSidebarOpen,
+                                    onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                                    zoomBoxToggleCount = zoomBoxToggleCount,
+                                    isReadOnlyMode = isReadOnlyMode,
                                     onActivate = { activeNoteId = rightState.note.id },
                                     onOpenGraph = { eq ->
                                         interactiveGraphFunction = eq
@@ -1506,12 +1538,80 @@ fun NoteEditorScreen(
             onToggleAudioBar = {
                 showAudioBar = !showAudioBar
             },
+            isPageSidebarOpen = isPageSidebarOpen,
+            onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+            isReadOnlyMode = isReadOnlyMode,
+            onToggleReadOnlyMode = { isReadOnlyMode = !isReadOnlyMode },
+            canAddPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE,
+            onAddPage = { activeState.addNewPage() },
+            onToggleZoomBox = { zoomBoxToggleCount++ },
+            onOpenSearch = { showSearchNoteDialog = true },
+            openTabs = openTabs,
+            activeTabNoteId = activeTabNoteId,
+            onSelectTab = { tabNote ->
+                primaryState.saveActivePageData(immediate = false)
+                activeTabNoteId = tabNote.id
+                activeNoteId = tabNote.id
+            },
+            onCloseTab = { tabNote ->
+                if (openTabs.size <= 1) {
+                    handleBack()
+                } else {
+                    val idx = openTabs.indexOfFirst { it.id == tabNote.id }
+                    openTabs.removeAll { it.id == tabNote.id }
+                    if (activeTabNoteId == tabNote.id) {
+                        val nextTab = openTabs.getOrElse((idx - 1).coerceAtLeast(0)) { openTabs.first() }
+                        activeTabNoteId = nextTab.id
+                        activeNoteId = nextTab.id
+                    }
+                }
+            },
+            onAddTab = { showNewTabDialog = true },
             onBack = { handleBack() },
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .zIndex(10f)
         )
+
+        // ── 2b. GOODNOTES FLOATING UNDO/REDO + DRAGGABLE ACTIVE TOOL MENU ──
+        if (activeState.canvasType != NoteCanvasType.DOC_DOCUMENT && !isReadOnlyMode) {
+            GoodnotesFloatingToolOverlay(
+                activeTool = activeTool,
+                onSelectTool = { tool ->
+                    AppSettingsManager.updateActiveTool(tool)
+                    if (tool != NoteTool.TEXT) {
+                        activeState.deselectAll()
+                    }
+                },
+                selectedShapeType = selectedShapeType,
+                onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
+                penColor = penColor,
+                onSelectPenColor = { AppSettingsManager.updatePenColor(it) },
+                penThickness = penThickness,
+                onSelectPenThickness = { AppSettingsManager.updatePenThickness(it) },
+                penBrushType = AppSettingsManager.penBrushType,
+                onSelectPenBrushType = { AppSettingsManager.updatePenBrushType(it) },
+                highlighterColor = highlighterColor,
+                onSelectHighlighterColor = { AppSettingsManager.updateHighlighterColor(it) },
+                highlighterThickness = highlighterThickness,
+                onSelectHighlighterThickness = { AppSettingsManager.updateHighlighterThickness(it) },
+                eraserRadius = AppSettingsManager.eraserRadius,
+                onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
+                eraserMode = AppSettingsManager.eraserMode,
+                onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
+                canUndo = activeState.undoStack.isNotEmpty(),
+                onUndo = { activeState.undo() },
+                canRedo = activeState.redoStack.isNotEmpty(),
+                onRedo = { activeState.redo() },
+                isPageSidebarOpen = isPageSidebarOpen,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(top = 86.dp)
+                    .zIndex(9f)
+            )
+        }
 
         // Floating Audio Lecture Bar (Positioned gracefully below topbar)
         AnimatedVisibility(
@@ -1824,6 +1924,134 @@ fun NoteEditorScreen(
             )
         }
 
+        // ── 3c. MODAL DIALOG: Search in Note / Jump to Page ──
+        if (showSearchNoteDialog) {
+            var searchText by remember { mutableStateOf("") }
+            val queryTrimmed = searchText.trim()
+            val pageMatches = remember(queryTrimmed, activeState.note.pages.size, activeState.textBoxes.size) {
+                if (queryTrimmed.isBlank()) {
+                    activeState.note.pages.mapIndexed { idx, page ->
+                        Triple(idx, "Halaman ${idx + 1}", "${page.textBoxes.size} teks • ${page.strokes.size} coretan")
+                    }
+                } else {
+                    buildList {
+                        activeState.note.pages.forEachIndexed { idx, page ->
+                            val matchingText = page.textBoxes.firstOrNull {
+                                it.text.contains(queryTrimmed, ignoreCase = true)
+                            }?.text
+                            val pageNumMatch = "halaman ${idx + 1}".contains(queryTrimmed, ignoreCase = true) ||
+                                (idx + 1).toString() == queryTrimmed
+                            if (matchingText != null || pageNumMatch) {
+                                add(
+                                    Triple(
+                                        idx,
+                                        "Halaman ${idx + 1}",
+                                        matchingText?.take(80)?.replace('\n', ' ') ?: "${page.textBoxes.size} teks • ${page.strokes.size} coretan"
+                                    )
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            AlertDialog(
+                onDismissRequest = { showSearchNoteDialog = false },
+                title = { Text("Cari di Catatan", fontWeight = FontWeight.Bold, color = LernspaceDark) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = searchText,
+                            onValueChange = { searchText = it },
+                            placeholder = { Text("Ketik teks atau nomor halaman...") },
+                            leadingIcon = { Icon(Icons.Filled.Search, null, tint = AccentBlue) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 260.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            items(pageMatches) { (pageIdx, title, subtitle) ->
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (pageIdx == activeState.currentPageIndex) AccentBlue.copy(alpha = 0.1f) else Color(0xFFF8FAFC),
+                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable {
+                                            activeState.goToPage(pageIdx)
+                                            showSearchNoteDialog = false
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                                        Text(subtitle, fontSize = 11.5.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            if (pageMatches.isEmpty()) {
+                                item {
+                                    Text(
+                                        "Tidak ada hasil untuk \"$queryTrimmed\"",
+                                        fontSize = 12.5.sp,
+                                        color = Color(0xFF94A3B8),
+                                        modifier = Modifier.padding(vertical = 12.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSearchNoteDialog = false }) {
+                        Text("Tutup")
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                containerColor = Color.White
+            )
+        }
+
+        // ── 3b. MODAL DIALOG: Open Existing or Create New Note Tab ──
+        if (showNewTabDialog) {
+            SplitNotePickerDialog(
+                currentNoteId = currentTabNote.id,
+                availableNotes = AcademicWorkspaceState.notes,
+                onSelectNote = { selectedNote ->
+                    primaryState.saveActivePageData(immediate = false)
+                    if (openTabs.none { it.id == selectedNote.id }) {
+                        openTabs.add(selectedNote)
+                    }
+                    activeTabNoteId = selectedNote.id
+                    activeNoteId = selectedNote.id
+                    showNewTabDialog = false
+                },
+                onCreateScratchpad = {
+                    primaryState.saveActivePageData()
+                    val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+                    val newDoc = NoteUiModel(
+                        title = "Catatan Baru ${openTabs.size + 1}",
+                        subject = currentTabNote.subject.ifBlank { "Umum" },
+                        date = dateStr,
+                        snippet = "",
+                        subjectId = currentTabNote.subjectId,
+                        paperStyle = currentTabNote.paperStyle,
+                        canvasType = NoteCanvasType.PAGED_NOTE
+                    )
+                    AcademicWorkspaceState.notes.add(0, newDoc)
+                    AcademicDatabaseManager.persistNote(newDoc, immediate = true)
+                    openTabs.add(newDoc)
+                    activeTabNoteId = newDoc.id
+                    activeNoteId = newDoc.id
+                    showNewTabDialog = false
+                },
+                onDismiss = { showNewTabDialog = false }
+            )
+        }
+
         // ── 3. MODAL DIALOG: Choose or Create Secondary Note for Split Screen ──
         if (showSplitNoteDialog) {
             SplitNotePickerDialog(
@@ -2027,6 +2255,10 @@ private fun NotePaneViewport(
     selectedColor: Color,
     selectedThickness: Float,
     selectedShapeType: GeometricShapeType,
+    isPageSidebarOpen: Boolean = false,
+    onTogglePageSidebar: () -> Unit = {},
+    zoomBoxToggleCount: Int = 0,
+    isReadOnlyMode: Boolean = false,
     onActivate: () -> Unit,
     onOpenGraph: (String) -> Unit = {},
     modifier: Modifier = Modifier
@@ -2038,6 +2270,8 @@ private fun NotePaneViewport(
     val coroutineScope = rememberCoroutineScope()
     var showDeletePageDialog by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var isZoomLocked by remember(state.note.id) { mutableStateOf(false) }
+    val latestIsZoomLocked by rememberUpdatedState(isZoomLocked)
     var showLassoAiDialog by remember { mutableStateOf(false) }
     var isAskingLassoAi by remember { mutableStateOf(false) }
     var lassoAiJob by remember { mutableStateOf<Job?>(null) }
@@ -2526,15 +2760,16 @@ private fun NotePaneViewport(
                                 val worldDownX = (down.position.x - state.panX) / state.scale
                                 val worldDownY = (down.position.y - state.panY) / state.scale
                                 val hitPlacedElement = state.textBoxes.any { tb ->
-                                    val topPad = if (tb.isSelected) with(density) { 44.dp.toPx() } / state.scale else 12f / state.scale
-                                    val sidePad = if (tb.isSelected) with(density) { 26.dp.toPx() } / state.scale else 12f / state.scale
+                                    val topPad = if (tb.isSelected) with(density) { 72.dp.toPx() } / state.scale else 12f / state.scale
+                                    val sidePad = if (tb.isSelected) with(density) { 48.dp.toPx() } / state.scale else 12f / state.scale
                                     worldDownX in (tb.x - sidePad)..(tb.x + tb.width + sidePad) &&
                                         worldDownY in (tb.y - topPad)..(tb.y + tb.height + sidePad)
                                 } || state.imageElements.any { img ->
                                     if (activeTool == NoteTool.IMAGE || img.isSelected || !img.isLocked) {
-                                        val pad = if (img.isSelected) with(density) { 26.dp.toPx() } / state.scale else 16f / state.scale
-                                        worldDownX in (img.x - pad)..(img.x + img.width + pad) &&
-                                            worldDownY in (img.y - pad)..(img.y + img.height + pad)
+                                        val topPad = if (img.isSelected) with(density) { 72.dp.toPx() } / state.scale else 16f / state.scale
+                                        val sidePad = if (img.isSelected) with(density) { 64.dp.toPx() } / state.scale else 16f / state.scale
+                                        worldDownX in (img.x - sidePad)..(img.x + img.width + sidePad) &&
+                                            worldDownY in (img.y - topPad)..(img.y + img.height + sidePad)
                                     } else {
                                         // Locked image: check if tap hits the lock badge at top-right
                                         val pad = with(density) { 44.dp.toPx() } / state.scale
@@ -2556,7 +2791,7 @@ private fun NotePaneViewport(
                                         val pressedTouches = ev.changes.filter { it.type == PointerType.Touch && it.pressed }
                                         if (pressedTouches.isEmpty()) break
                                         if (pressedTouches.size >= 2) {
-                                            val zoom = ev.calculateZoom()
+                                            val zoom = if (latestIsZoomLocked) 1f else ev.calculateZoom()
                                             val pan = ev.calculatePan()
                                             val centroid = ev.calculateCentroid(useCurrent = false)
                                             ev.changes.forEach { it.consume() }
@@ -2627,7 +2862,7 @@ private fun NotePaneViewport(
                                     if (pressedFingers.size >= 2) {
                                         // 2-finger pinch-to-zoom & pan
                                         isTransforming = true
-                                        val zoom = event.calculateZoom()
+                                        val zoom = if (latestIsZoomLocked) 1f else event.calculateZoom()
                                         val pan = event.calculatePan()
                                         val centroid = event.calculateCentroid(useCurrent = false)
                                         event.changes.forEach { it.consume() }
@@ -2724,7 +2959,7 @@ private fun NotePaneViewport(
                                     }
                                     lastTransformTime = System.currentTimeMillis()
 
-                                    val zoom = event.calculateZoom()
+                                    val zoom = if (latestIsZoomLocked) 1f else event.calculateZoom()
                                     val pan = event.calculatePan()
                                     val centroid = event.calculateCentroid(useCurrent = false)
                                     event.changes.forEach { it.consume() }
@@ -3088,7 +3323,7 @@ private fun NotePaneViewport(
                 },
                 isEraserMode = activeTool == NoteTool.ERASER && isActive,
                 isDarkPaper = state.isDarkPaper,
-                isDrawingEnabled = activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER,
+                isDrawingEnabled = !isReadOnlyMode && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
                 isFingerDrawingEnabled = isFingerDrawing,
                 transformGeneration = transformGeneration,
                 eraserRadiusPx = AppSettingsManager.eraserRadius,
@@ -4764,20 +4999,18 @@ private fun NotePaneViewport(
             }
         }
 
-        var isPageSidebarOpen by remember { mutableStateOf(false) }
-
         // ── 2. Nebo-Style Collapsible Page Sidebar & Floating Handle ──
         if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
             // Floating pill handle on the left edge when sidebar is collapsed
             if (!isPageSidebarOpen) {
                 Surface(
-                    shape = RoundedCornerShape(topEnd = 14.dp, bottomEnd = 14.dp),
+                    shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
                     color = Color.White.copy(alpha = 0.95f),
                     shadowElevation = 6.dp,
                     border = BorderStroke(1.dp, LernspaceBorder),
                     modifier = Modifier
                         .align(Alignment.CenterStart)
-                        .clickable { isPageSidebarOpen = true }
+                        .clickable { onTogglePageSidebar() }
                         .rejectPalmAfterStylus(shouldRejectFloatingTouch)
                 ) {
                     Column(
@@ -4815,7 +5048,7 @@ private fun NotePaneViewport(
                 pdfUri = state.note.pdfUri,
                 canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
                 canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
-                onClose = { isPageSidebarOpen = false },
+                onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
                 onSelectPage = { targetIdx -> state.goToPage(targetIdx) },
                 onAddPage = { state.addNewPage() },
                 onDuplicatePage = { targetIdx -> state.duplicatePage(targetIdx) },
@@ -4826,7 +5059,7 @@ private fun NotePaneViewport(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxHeight()
-                    .padding(top = 114.dp, bottom = 84.dp, start = 12.dp)
+                    .padding(top = 154.dp, bottom = 84.dp, start = 12.dp)
                     .zIndex(20f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )
@@ -4841,7 +5074,7 @@ private fun NotePaneViewport(
                 canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
                 canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
                 isSidebarOpen = isPageSidebarOpen,
-                onToggleSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                onToggleSidebar = onTogglePageSidebar,
                 onPrevPage = { state.goToPage(state.currentPageIndex - 1) },
                 onNextPage = { state.goToPage(state.currentPageIndex + 1) },
                 onAddPage = { state.addNewPage() },
@@ -4858,6 +5091,11 @@ private fun NotePaneViewport(
 
         // ── 4. Zoom Box (Kotak Zoom Tulis ala GoodNotes) ──
         var isZoomBoxEnabled by remember(state.note.id) { mutableStateOf(false) }
+        LaunchedEffect(zoomBoxToggleCount) {
+            if (zoomBoxToggleCount > 0 && isActive) {
+                isZoomBoxEnabled = !isZoomBoxEnabled
+            }
+        }
         var zoomBoxWorldX by remember(state.note.id) { mutableFloatStateOf(90f) }
         var zoomBoxWorldY by remember(state.note.id) { mutableFloatStateOf(160f) }
         val zoomBoxWorldW = 420f
@@ -5015,7 +5253,7 @@ private fun NotePaneViewport(
                             },
                             isEraserMode = activeTool == NoteTool.ERASER && isActive,
                             isDarkPaper = state.isDarkPaper,
-                            isDrawingEnabled = activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER,
+                            isDrawingEnabled = !isReadOnlyMode && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
                             isFingerDrawingEnabled = AppSettingsManager.touchInputMode == TouchInputMode.FINGER_AND_STYLUS,
                             eraserRadiusPx = AppSettingsManager.eraserRadius,
                             scaleProvider = { zoomBoxScale },
@@ -5093,41 +5331,41 @@ private fun NotePaneViewport(
             ZoomIndicator(
                 scaleProvider = { state.scale },
                 onReset = {
-                    state.scale = 1f
-                    state.panX = 0f
-                    state.panY = 0f
+                    if (!isZoomLocked) {
+                        state.scale = 1f
+                        state.panX = 0f
+                        state.panY = 0f
+                    }
                 }
             )
-            if (isActive && !isZoomBoxEnabled) {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = LernspaceSurfaceCard.copy(alpha = 0.94f),
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, LernspaceBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(20.dp))
-                        .clickable { isZoomBoxEnabled = true }
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (isZoomLocked) AccentBlue else LernspaceSurfaceCard.copy(alpha = 0.94f),
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, if (isZoomLocked) AccentBlue else LernspaceBorder),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { isZoomLocked = !isZoomLocked }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ZoomIn,
-                            contentDescription = "Zoom Box",
-                            tint = AccentBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "Zoom Box",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = LernspaceDark,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
+                    Icon(
+                        imageVector = if (isZoomLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                        contentDescription = if (isZoomLocked) "Buka Kunci Zoom" else "Kunci Zoom",
+                        tint = if (isZoomLocked) Color.White else LernspaceDark,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = if (isZoomLocked) "Zoom Terkunci" else "Kunci Zoom",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (isZoomLocked) Color.White else LernspaceDark,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -5258,120 +5496,76 @@ private fun UnifiedNoteTopBar(
     hasAudioRecording: Boolean = false,
     isAudioBarOpen: Boolean = false,
     onToggleAudioBar: () -> Unit = {},
+    isPageSidebarOpen: Boolean = false,
+    onTogglePageSidebar: () -> Unit = {},
+    isReadOnlyMode: Boolean = false,
+    onToggleReadOnlyMode: () -> Unit = {},
+    canAddPage: Boolean = false,
+    onAddPage: () -> Unit = {},
+    onToggleZoomBox: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
+    openTabs: List<NoteUiModel> = emptyList(),
+    activeTabNoteId: String = "",
+    onSelectTab: (NoteUiModel) -> Unit = {},
+    onCloseTab: (NoteUiModel) -> Unit = {},
+    onAddTab: () -> Unit = {},
     onBack: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var openConfigTool by remember { mutableStateOf<NoteTool?>(null) }
-    val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
-
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // ── LAYER 1: GoodNotes-Inspired Unified #3462A2 Header (Dead-Center Tools) ──
-        Surface(
-            color = Color(0xFF3462A2),
-            shadowElevation = 4.dp,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .statusBarsPadding()
-                        .padding(horizontal = 12.dp, vertical = 4.dp)
-                ) {
-                    NoteTitleCapsule(
-                        isSplitMode = isSplitMode,
-                        activeNoteId = activeNoteId,
-                        leftNoteId = leftNoteId,
-                        leftTitle = leftTitle,
-                        onLeftTitleChange = onLeftTitleChange,
-                        leftSubject = leftSubject,
-                        leftCanvasType = leftCanvasType,
-                        leftPaperStyle = leftPaperStyle,
-                        leftCurrentPage = leftCurrentPage,
-                        leftTotalPages = leftTotalPages,
-                        onLeftChangePaperStyle = onLeftChangePaperStyle,
-                        onLeftEditLink = onLeftEditLink,
-                        rightNoteId = rightNoteId,
-                        rightTitle = rightTitle,
-                        onSelectActiveNote = onSelectActiveNote,
-                        onBack = onBack,
-                        modifier = Modifier.align(if (isLeftHanded) Alignment.CenterEnd else Alignment.CenterStart)
-                    )
+        // ── LAYER 1: Goodnotes Document Tabs Bar (#274D7D, active tab #3463A3) ──
+        GoodnotesDocumentTabsBar(
+            openTabs = openTabs,
+            activeTabNoteId = activeTabNoteId,
+            isSplitMode = isSplitMode,
+            splitRightNoteId = rightNoteId,
+            splitRightTitle = rightTitle,
+            onSelectTab = onSelectTab,
+            onCloseTab = onCloseTab,
+            onOpenNoteInfo = onLeftEditLink,
+            onAddTab = onAddTab,
+            onCloseSplit = onCloseSplit,
+            onBack = onBack
+        )
 
-                    // ── CENTER: Guaranteed Dead-Center Primary Tools Row ──
-                    if (!isDocMode) {
-                        NotePrimaryToolsRow(
-                            activeTool = activeTool,
-                            onSelectTool = onSelectTool,
-                            penColor = penColor,
-                            highlighterColor = highlighterColor,
-                            onPickImage = onPickImage,
-                            openConfigTool = openConfigTool,
-                            onToggleConfigTool = { openConfigTool = it },
-                            onBlueHeader = true,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
-                    }
-
-                    NoteActionsCapsule(
-                        isDocMode = isDocMode,
-                        isSplitMode = isSplitMode,
-                        onToggleSplitMode = onToggleSplitMode,
-                        onCloseSplit = onCloseSplit,
-                        onEditNoteInfo = onLeftEditLink,
-                        leftCanvasType = leftCanvasType,
-                        leftPaperStyle = leftPaperStyle,
-                        onLeftChangePaperStyle = onLeftChangePaperStyle,
-                        isExporting = isExporting,
-                        onExportPdf = onExportPdf,
-                        isDarkPaper = isDarkPaper,
-                        onToggleDarkPaper = onToggleDarkPaper,
-                        onOpenGraph = onOpenGraph,
-                        isAiAssistantOpen = isAiAssistantOpen,
-                        onToggleAiAssistant = onToggleAiAssistant,
-                        onTriggerCheatSheet = onTriggerCheatSheet,
-                        canUndo = canUndo,
-                        onUndo = onUndo,
-                        canRedo = canRedo,
-                        onRedo = onRedo,
-                        onClearAll = onClearAll,
-                        hasAudioRecording = hasAudioRecording,
-                        isAudioBarOpen = isAudioBarOpen,
-                        onToggleAudioBar = onToggleAudioBar,
-                        modifier = Modifier.align(if (isLeftHanded) Alignment.CenterStart else Alignment.CenterEnd)
-                    )
-                }
-            }
-        }
-
-        // ── LAYER 2: Contextual Floating Pill Sub-Toolbar ──
-        if (!isDocMode) {
-            NoteContextualSubToolbar(
-                activeTool = activeTool,
-                selectedShapeType = selectedShapeType,
-                onSelectShapeType = onSelectShapeType,
-                penColor = penColor,
-                onSelectPenColor = onSelectPenColor,
-                penThickness = penThickness,
-                onSelectPenThickness = onSelectPenThickness,
-                penBrushType = AppSettingsManager.penBrushType,
-                onSelectPenBrushType = { AppSettingsManager.updatePenBrushType(it) },
-                highlighterColor = highlighterColor,
-                onSelectHighlighterColor = onSelectHighlighterColor,
-                highlighterThickness = highlighterThickness,
-                onSelectHighlighterThickness = onSelectHighlighterThickness,
-                eraserRadius = AppSettingsManager.eraserRadius,
-                onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
-                eraserMode = AppSettingsManager.eraserMode,
-                onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
-                openConfigTool = openConfigTool,
-                onToggleConfigTool = { openConfigTool = it },
-                modifier = Modifier.padding(top = 5.dp)
-            )
-        }
+        // ── LAYER 2: Goodnotes Navigation Bar (#3463A3) ──
+        GoodnotesNavigationBar(
+            isDocMode = isDocMode,
+            isPageSidebarOpen = isPageSidebarOpen,
+            onTogglePageSidebar = onTogglePageSidebar,
+            onOpenSearch = onOpenSearch,
+            isAiAssistantOpen = isAiAssistantOpen,
+            onToggleAiAssistant = onToggleAiAssistant,
+            isReadOnlyMode = isReadOnlyMode,
+            onToggleReadOnlyMode = onToggleReadOnlyMode,
+            activeTool = activeTool,
+            onSelectTool = onSelectTool,
+            penColor = penColor,
+            highlighterColor = highlighterColor,
+            onPickImage = onPickImage,
+            onOpenGraph = onOpenGraph,
+            onTriggerCheatSheet = onTriggerCheatSheet,
+            isAudioBarOpen = isAudioBarOpen,
+            onToggleAudioBar = onToggleAudioBar,
+            onToggleZoomBox = onToggleZoomBox,
+            isDarkPaper = isDarkPaper,
+            onToggleDarkPaper = onToggleDarkPaper,
+            isSplitMode = isSplitMode,
+            onToggleSplitMode = onToggleSplitMode,
+            onCloseSplit = onCloseSplit,
+            canAddPage = canAddPage,
+            onAddPage = onAddPage,
+            isExporting = isExporting,
+            onExportPdf = onExportPdf,
+            leftCanvasType = leftCanvasType,
+            leftPaperStyle = leftPaperStyle,
+            onLeftChangePaperStyle = onLeftChangePaperStyle,
+            onEditNoteInfo = onLeftEditLink,
+            onClearAll = onClearAll
+        )
     }
 }
 
@@ -6416,7 +6610,7 @@ private fun PageNavigatorBar(
     }
 
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(10.dp),
         color = Color.White.copy(alpha = 0.95f),
         shadowElevation = 8.dp,
         border = BorderStroke(1.2.dp, LernspaceBorder),
@@ -6944,12 +7138,12 @@ private fun ZoomIndicator(
         derivedStateOf { (scaleProvider() * 100).roundToInt() }
     }
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(8.dp),
         color = Color.White.copy(alpha = 0.92f),
         shadowElevation = 4.dp,
         border = BorderStroke(1.dp, LernspaceBorder),
         modifier = modifier
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onReset)
     ) {
         Row(
