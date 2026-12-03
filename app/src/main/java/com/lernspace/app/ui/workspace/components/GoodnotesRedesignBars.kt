@@ -39,19 +39,25 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lernspace.app.R
 import com.lernspace.app.data.local.EraserMode
 import com.lernspace.app.ui.theme.AccentBlue
 import com.lernspace.app.ui.theme.LernspaceDark
@@ -116,7 +122,7 @@ fun GoodnotesDocumentTabsBar(
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Home,
+                    painter = painterResource(R.drawable.ic_fn_home),
                     contentDescription = "Kembali ke Library",
                     tint = Color.White.copy(alpha = 0.92f),
                     modifier = Modifier.size(18.dp)
@@ -300,13 +306,13 @@ fun GoodnotesNavigationBar(
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 NavBarIconButton(
-                    icon = Icons.AutoMirrored.Filled.ViewSidebar,
+                    painter = painterResource(R.drawable.ic_fn_sidebar),
                     contentDescription = "Sidebar Halaman",
                     isActive = isPageSidebarOpen,
                     onClick = onTogglePageSidebar
                 )
                 NavBarIconButton(
-                    icon = Icons.Filled.Search,
+                    painter = painterResource(R.drawable.ic_fn_search),
                     contentDescription = "Cari / Lompat Halaman",
                     isActive = false,
                     onClick = onOpenSearch
@@ -340,12 +346,12 @@ fun GoodnotesNavigationBar(
                     NavBarToolButton(
                         isSelected = activeTool == NoteTool.PEN,
                         onClick = { onSelectTool(NoteTool.PEN) }
-                    ) { _ ->
-                        GoodnotesPenCircleIcon(
-                            outlineTint = if (activeTool == NoteTool.PEN) Color(0xFF1E293B) else Color.White,
-                            accentTint = if (activeTool == NoteTool.PEN) penColor else Color(0xFF7DD3FC),
-                            isEraser = false,
-                            modifier = Modifier.size(20.dp)
+                    ) { tint ->
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fn_pencil),
+                            contentDescription = "Pen",
+                            tint = if (activeTool == NoteTool.PEN) penColor else tint,
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -355,7 +361,7 @@ fun GoodnotesNavigationBar(
                         onClick = { onSelectTool(NoteTool.HIGHLIGHTER) }
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.BorderColor,
+                            painter = painterResource(R.drawable.ic_fn_highlighter),
                             contentDescription = "Highlighter",
                             tint = if (activeTool == NoteTool.HIGHLIGHTER) Color(0xFFD97706) else tint,
                             modifier = Modifier.size(19.dp)
@@ -368,10 +374,10 @@ fun GoodnotesNavigationBar(
                         onClick = { onSelectTool(NoteTool.ERASER) }
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.AutoFixNormal,
+                            painter = painterResource(R.drawable.ic_fn_eraser),
                             contentDescription = "Eraser",
                             tint = if (activeTool == NoteTool.ERASER) Color(0xFFBE185D) else tint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -381,10 +387,10 @@ fun GoodnotesNavigationBar(
                         onClick = { onSelectTool(NoteTool.TEXT) }
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.TextFields,
+                            painter = painterResource(R.drawable.ic_fn_text_box),
                             contentDescription = "Text Box",
                             tint = tint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -397,10 +403,10 @@ fun GoodnotesNavigationBar(
                         }
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.Image,
+                            painter = painterResource(R.drawable.ic_fn_image),
                             contentDescription = "Add Image",
                             tint = tint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -410,10 +416,10 @@ fun GoodnotesNavigationBar(
                         onClick = { onSelectTool(NoteTool.SHAPE) }
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.Category,
+                            painter = painterResource(R.drawable.ic_fn_shapes),
                             contentDescription = "Shapes",
                             tint = tint,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
@@ -457,7 +463,7 @@ fun GoodnotesNavigationBar(
                         onClick = onToggleZoomBox
                     ) { tint ->
                         Icon(
-                            imageVector = Icons.Filled.ZoomIn,
+                            painter = painterResource(R.drawable.ic_fn_zoom_in),
                             contentDescription = "Zoom Window",
                             tint = tint,
                             modifier = Modifier.size(19.dp)
@@ -518,7 +524,7 @@ fun GoodnotesNavigationBar(
                         CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
                     } else {
                         Icon(
-                            imageVector = Icons.Filled.Share,
+                            painter = painterResource(R.drawable.ic_fn_export),
                             contentDescription = "Share & Export PDF",
                             tint = Color.White,
                             modifier = Modifier.size(18.dp)
@@ -537,7 +543,7 @@ fun GoodnotesNavigationBar(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MoreHoriz,
+                            painter = painterResource(R.drawable.ic_fn_more),
                             contentDescription = "Menu Lainnya",
                             tint = Color.White,
                             modifier = Modifier.size(20.dp)
@@ -649,6 +655,30 @@ private fun NavBarIconButton(
 }
 
 @Composable
+private fun NavBarIconButton(
+    painter: Painter,
+    contentDescription: String,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(if (isActive) Color.White else Color.Transparent)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            painter = painter,
+            contentDescription = contentDescription,
+            tint = if (isActive) GoodnotesNavBarBlue else Color.White,
+            modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
 private fun NavBarToolButton(
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -699,6 +729,7 @@ fun GoodnotesFloatingToolOverlay(
     canRedo: Boolean,
     onRedo: () -> Unit,
     isPageSidebarOpen: Boolean = false,
+    onRightDockOccupiedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -739,9 +770,8 @@ fun GoodnotesFloatingToolOverlay(
 
     // Compute docked resting offset inside the overlay container (which starts right below the header)
     val marginPx = with(density) { 12.dp.toPx() }
-    val rightNavClearancePx = with(density) { 64.dp.toPx() }
-    val leftSidebarClearancePx = with(density) { if (isPageSidebarOpen) 136.dp.toPx() else 42.dp.toPx() }
-    val dockedOffset = remember(containerSize, pillSize, dockPosition, marginPx, rightNavClearancePx, leftSidebarClearancePx) {
+    val leftSidebarClearancePx = with(density) { if (isPageSidebarOpen) 136.dp.toPx() else 12.dp.toPx() }
+    val dockedOffset = remember(containerSize, pillSize, dockPosition, marginPx, leftSidebarClearancePx) {
         if (containerSize.width == 0 || containerSize.height == 0) {
             Offset(0f, marginPx)
         } else {
@@ -759,7 +789,7 @@ fun GoodnotesFloatingToolOverlay(
                     y = ((containerSize.height - pillSize.height) / 2f).coerceAtLeast(marginPx)
                 )
                 ActiveToolDockPosition.RIGHT -> Offset(
-                    x = (containerSize.width - pillSize.width - rightNavClearancePx).coerceAtLeast(marginPx),
+                    x = (containerSize.width - pillSize.width - marginPx).coerceAtLeast(marginPx),
                     y = ((containerSize.height - pillSize.height) / 2f).coerceAtLeast(marginPx)
                 )
             }
@@ -790,6 +820,10 @@ fun GoodnotesFloatingToolOverlay(
     }
 
     val effectiveDock = if (isDragging) previewDock else dockPosition
+    val isRightDockOccupied = effectiveDock == ActiveToolDockPosition.RIGHT
+    LaunchedEffect(isRightDockOccupied) {
+        onRightDockOccupiedChange(isRightDockOccupied)
+    }
     val isVertical = effectiveDock == ActiveToolDockPosition.LEFT || effectiveDock == ActiveToolDockPosition.RIGHT
 
     Box(
@@ -862,11 +896,11 @@ fun GoodnotesFloatingToolOverlay(
                         .size(width = 240.dp, height = 42.dp)
                     ActiveToolDockPosition.LEFT -> Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = if (isPageSidebarOpen) 136.dp else 42.dp)
+                        .padding(start = if (isPageSidebarOpen) 136.dp else 12.dp)
                         .size(width = 42.dp, height = 240.dp)
                     ActiveToolDockPosition.RIGHT -> Modifier
                         .align(Alignment.CenterEnd)
-                        .padding(end = 64.dp)
+                        .padding(end = 12.dp)
                         .size(width = 42.dp, height = 240.dp)
                 }
                 Surface(
@@ -885,19 +919,21 @@ fun GoodnotesFloatingToolOverlay(
             x = dockedOffset.x.coerceIn(4f, (containerSize.width - pillSize.width - 4f).coerceAtLeast(4f)).roundToInt(),
             y = dockedOffset.y.coerceIn(4f, (containerSize.height - pillSize.height - 4f).coerceAtLeast(4f)).roundToInt()
         )
-        val fingerIntOffset = IntOffset(
-            x = (dragCenter.x - pillSize.width / 2f)
-                .coerceIn(4f, (containerSize.width - pillSize.width - 4f).coerceAtLeast(4f)).roundToInt(),
-            y = (dragCenter.y - pillSize.height / 2f)
-                .coerceIn(4f, (containerSize.height - pillSize.height - 4f).coerceAtLeast(4f)).roundToInt()
-        )
-        val animOffset = remember { Animatable(IntOffset.Zero, IntOffset.VectorConverter) }
+        val placedOffsetHolder = remember { object { var value = IntOffset.Zero } }
+        val lastDragOffsetHolder = remember { object { var value = IntOffset.Zero } }
         var hasBeenDraggedOnce by remember { mutableStateOf(false) }
-        LaunchedEffect(hasBeenDraggedOnce, isDragging, fingerIntOffset, targetDockedIntOffset, containerSize, pillSize) {
+        var prevIsDragging by remember { mutableStateOf(false) }
+        var snapEpoch by remember { mutableIntStateOf(0) }
+        if (prevIsDragging && !isDragging) {
+            snapEpoch++
+        }
+        prevIsDragging = isDragging
+        val animOffset = remember(snapEpoch) {
+            Animatable(lastDragOffsetHolder.value, IntOffset.VectorConverter)
+        }
+        LaunchedEffect(snapEpoch, hasBeenDraggedOnce, isDragging, targetDockedIntOffset, containerSize, pillSize) {
             if (!hasBeenDraggedOnce || containerSize.width == 0 || pillSize.width == 0) return@LaunchedEffect
-            if (isDragging) {
-                animOffset.snapTo(fingerIntOffset)
-            } else {
+            if (!isDragging) {
                 animOffset.animateTo(
                     targetValue = targetDockedIntOffset,
                     animationSpec = spring(
@@ -907,36 +943,24 @@ fun GoodnotesFloatingToolOverlay(
                 )
             }
         }
-        val displayOffset = when {
-            !hasBeenDraggedOnce -> targetDockedIntOffset
-            isDragging -> fingerIntOffset
-            else -> animOffset.value
-        }
-        val latestDisplayOffset by rememberUpdatedState(displayOffset)
 
-        // Smooth rotation animation when flipping between Horizontal and Vertical
-        val spinAnim = remember { Animatable(0f) }
-        var previousVertical by remember { mutableStateOf(isVertical) }
-        var lastVerticalSide by remember { mutableStateOf(ActiveToolDockPosition.RIGHT) }
-        LaunchedEffect(effectiveDock) {
-            if (effectiveDock == ActiveToolDockPosition.LEFT || effectiveDock == ActiveToolDockPosition.RIGHT) {
-                lastVerticalSide = effectiveDock
-            }
+        // Smooth rotation animation when flipping between Horizontal and Vertical (zero 1-frame flash)
+        var prevVertical by remember { mutableStateOf(isVertical) }
+        var flipEpoch by remember { mutableIntStateOf(0) }
+        var startAngleForEpoch by remember { mutableFloatStateOf(0f) }
+        if (prevVertical != isVertical) {
+            prevVertical = isVertical
+            flipEpoch++
+            startAngleForEpoch = if (isVertical) -90f else 90f
         }
-        LaunchedEffect(isVertical) {
-            if (previousVertical != isVertical) {
-                previousVertical = isVertical
-                val startAngle = if (isVertical) {
-                    if (lastVerticalSide == ActiveToolDockPosition.LEFT) 90f else -90f
-                } else {
-                    if (lastVerticalSide == ActiveToolDockPosition.LEFT) -90f else 90f
-                }
-                spinAnim.snapTo(startAngle)
+        val spinAnim = remember(flipEpoch) { Animatable(startAngleForEpoch) }
+        LaunchedEffect(flipEpoch) {
+            if (flipEpoch > 0) {
                 spinAnim.animateTo(
                     targetValue = 0f,
                     animationSpec = spring(
-                        dampingRatio = 0.78f,
-                        stiffness = Spring.StiffnessMedium
+                        dampingRatio = 0.88f,
+                        stiffness = Spring.StiffnessMediumLow
                     )
                 )
             }
@@ -945,15 +969,37 @@ fun GoodnotesFloatingToolOverlay(
         Box(
             modifier = Modifier
                 .alpha(if (containerSize.width > 0 && pillSize.width > 0) 1f else 0f)
-                .offset { displayOffset }
-                .onSizeChanged { pillSize = it }
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    val currentSize = IntSize(placeable.width, placeable.height)
+                    if (pillSize != currentSize) {
+                        pillSize = currentSize
+                    }
+                    val pos = when {
+                        !hasBeenDraggedOnce -> targetDockedIntOffset
+                        isDragging -> IntOffset(
+                            x = (dragCenter.x - placeable.width / 2f)
+                                .coerceIn(4f, (containerSize.width - placeable.width - 4f).coerceAtLeast(4f)).roundToInt(),
+                            y = (dragCenter.y - placeable.height / 2f)
+                                .coerceIn(4f, (containerSize.height - placeable.height - 4f).coerceAtLeast(4f)).roundToInt()
+                        )
+                        else -> animOffset.value
+                    }
+                    if (isDragging) {
+                        lastDragOffsetHolder.value = pos
+                    }
+                    placedOffsetHolder.value = pos
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(pos)
+                    }
+                }
                 .pointerInput(Unit) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
                         val touchSlop = viewConfiguration.touchSlop
                         val startFingerInContainer = Offset(
-                            x = latestDisplayOffset.x + down.position.x,
-                            y = latestDisplayOffset.y + down.position.y
+                            x = placedOffsetHolder.value.x + down.position.x,
+                            y = placedOffsetHolder.value.y + down.position.y
                         )
                         var draggingThisGesture = false
 
@@ -970,8 +1016,8 @@ fun GoodnotesFloatingToolOverlay(
                                 break
                             }
                             val currentFingerInContainer = Offset(
-                                x = latestDisplayOffset.x + change.position.x,
-                                y = latestDisplayOffset.y + change.position.y
+                                x = placedOffsetHolder.value.x + change.position.x,
+                                y = placedOffsetHolder.value.y + change.position.y
                             )
                             if (!draggingThisGesture) {
                                 if ((currentFingerInContainer - startFingerInContainer).getDistance() > touchSlop) {
@@ -1009,84 +1055,44 @@ fun GoodnotesFloatingToolOverlay(
                     Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                 }
 
-                if (isVertical) {
-                    Column(
-                        modifier = pillPadding,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ActiveToolMenuContent(
-                            isVertical = true,
-                            activeTool = activeTool,
-                            onSelectTool = onSelectTool,
-                            selectedShapeType = selectedShapeType,
-                            onSelectShapeType = onSelectShapeType,
-                            penColor = penColor,
-                            onSelectPenColor = onSelectPenColor,
-                            penThickness = penThickness,
-                            onSelectPenThickness = onSelectPenThickness,
-                            penBrushType = penBrushType,
-                            onSelectPenBrushType = onSelectPenBrushType,
-                            penColorPresets = penColorPresets,
-                            highlighterColor = highlighterColor,
-                            onSelectHighlighterColor = onSelectHighlighterColor,
-                            highlighterThickness = highlighterThickness,
-                            onSelectHighlighterThickness = onSelectHighlighterThickness,
-                            highlighterColorPresets = highlighterColorPresets,
-                            eraserRadius = eraserRadius,
-                            onSelectEraserRadius = onSelectEraserRadius,
-                            eraserMode = eraserMode,
-                            onSelectEraserMode = onSelectEraserMode,
-                            showDetailConfig = showDetailConfig,
-                            onToggleDetailConfig = {
-                                showColorPicker = false
-                                showDetailConfig = !showDetailConfig
-                            },
-                            onToggleColorPicker = {
-                                showDetailConfig = false
-                                showColorPicker = !showColorPicker
-                            }
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = pillPadding,
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        ActiveToolMenuContent(
-                            isVertical = false,
-                            activeTool = activeTool,
-                            onSelectTool = onSelectTool,
-                            selectedShapeType = selectedShapeType,
-                            onSelectShapeType = onSelectShapeType,
-                            penColor = penColor,
-                            onSelectPenColor = onSelectPenColor,
-                            penThickness = penThickness,
-                            onSelectPenThickness = onSelectPenThickness,
-                            penBrushType = penBrushType,
-                            onSelectPenBrushType = onSelectPenBrushType,
-                            penColorPresets = penColorPresets,
-                            highlighterColor = highlighterColor,
-                            onSelectHighlighterColor = onSelectHighlighterColor,
-                            highlighterThickness = highlighterThickness,
-                            onSelectHighlighterThickness = onSelectHighlighterThickness,
-                            highlighterColorPresets = highlighterColorPresets,
-                            eraserRadius = eraserRadius,
-                            onSelectEraserRadius = onSelectEraserRadius,
-                            eraserMode = eraserMode,
-                            onSelectEraserMode = onSelectEraserMode,
-                            showDetailConfig = showDetailConfig,
-                            onToggleDetailConfig = {
-                                showColorPicker = false
-                                showDetailConfig = !showDetailConfig
-                            },
-                            onToggleColorPicker = {
-                                showDetailConfig = false
-                                showColorPicker = !showColorPicker
-                            }
-                        )
-                    }
+                OrientableToolContainer(
+                    isVertical = isVertical,
+                    spacing = 6.dp,
+                    itemCounterRotation = -spinAnim.value,
+                    modifier = pillPadding
+                ) {
+                    ActiveToolMenuContent(
+                        isVertical = isVertical,
+                        activeTool = activeTool,
+                        onSelectTool = onSelectTool,
+                        selectedShapeType = selectedShapeType,
+                        onSelectShapeType = onSelectShapeType,
+                        penColor = penColor,
+                        onSelectPenColor = onSelectPenColor,
+                        penThickness = penThickness,
+                        onSelectPenThickness = onSelectPenThickness,
+                        penBrushType = penBrushType,
+                        onSelectPenBrushType = onSelectPenBrushType,
+                        penColorPresets = penColorPresets,
+                        highlighterColor = highlighterColor,
+                        onSelectHighlighterColor = onSelectHighlighterColor,
+                        highlighterThickness = highlighterThickness,
+                        onSelectHighlighterThickness = onSelectHighlighterThickness,
+                        highlighterColorPresets = highlighterColorPresets,
+                        eraserRadius = eraserRadius,
+                        onSelectEraserRadius = onSelectEraserRadius,
+                        eraserMode = eraserMode,
+                        onSelectEraserMode = onSelectEraserMode,
+                        showDetailConfig = showDetailConfig,
+                        onToggleDetailConfig = {
+                            showColorPicker = false
+                            showDetailConfig = !showDetailConfig
+                        },
+                        onToggleColorPicker = {
+                            showDetailConfig = false
+                            showColorPicker = !showColorPicker
+                        }
+                    )
                 }
             }
 
@@ -1255,6 +1261,67 @@ fun GoodnotesFloatingToolOverlay(
     }
 }
 
+/**
+ * Single Layout container that switches between vertical and horizontal arrangement
+ * without disposing or recreating child composables during orientation flips.
+ */
+@Composable
+private fun OrientableToolContainer(
+    isVertical: Boolean,
+    spacing: Dp,
+    itemCounterRotation: Float = 0f,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Layout(
+        content = content,
+        modifier = modifier
+    ) { measurables, constraints ->
+        val spacingPx = spacing.roundToPx()
+        val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+        val placeables = measurables.map { it.measure(looseConstraints) }
+        val totalSpacing = if (placeables.size > 1) spacingPx * (placeables.size - 1) else 0
+
+        if (isVertical) {
+            val width = placeables.maxOfOrNull { it.width } ?: 0
+            val height = placeables.sumOf { it.height } + totalSpacing
+            layout(width, height) {
+                var y = 0
+                placeables.forEach { placeable ->
+                    val x = (width - placeable.width) / 2
+                    val isDivider = placeable.height <= 4 && placeable.width > placeable.height
+                    if (isDivider || itemCounterRotation == 0f) {
+                        placeable.placeRelative(x, y)
+                    } else {
+                        placeable.placeRelativeWithLayer(x, y) {
+                            rotationZ = itemCounterRotation
+                        }
+                    }
+                    y += placeable.height + spacingPx
+                }
+            }
+        } else {
+            val width = placeables.sumOf { it.width } + totalSpacing
+            val height = placeables.maxOfOrNull { it.height } ?: 0
+            layout(width, height) {
+                var x = 0
+                placeables.forEach { placeable ->
+                    val y = (height - placeable.height) / 2
+                    val isDivider = placeable.width <= 4 && placeable.height > placeable.width
+                    if (isDivider || itemCounterRotation == 0f) {
+                        placeable.placeRelative(x, y)
+                    } else {
+                        placeable.placeRelativeWithLayer(x, y) {
+                            rotationZ = itemCounterRotation
+                        }
+                    }
+                    x += placeable.width + spacingPx
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun ActiveToolMenuContent(
     isVertical: Boolean,
@@ -1305,10 +1372,10 @@ private fun ActiveToolMenuContent(
         }
     ) {
         Icon(
-            imageVector = Icons.Filled.Edit,
+            painter = painterResource(R.drawable.ic_fn_pencil),
             contentDescription = "Fountain Pen",
             tint = if (isFountainActive) Color(0xFF0F172A) else Color(0xFF475569),
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 
@@ -1318,10 +1385,10 @@ private fun ActiveToolMenuContent(
         onClick = { onSelectTool(NoteTool.ERASER) }
     ) {
         Icon(
-            imageVector = Icons.Filled.AutoFixNormal,
+            painter = painterResource(R.drawable.ic_fn_eraser),
             contentDescription = "Eraser",
             tint = if (isEraserActive) Color(0xFFBE185D) else Color(0xFF475569),
-            modifier = Modifier.size(18.dp)
+            modifier = Modifier.size(17.dp)
         )
     }
 
@@ -1347,7 +1414,7 @@ private fun ActiveToolMenuContent(
         onClick = { onSelectTool(NoteTool.HIGHLIGHTER) }
     ) {
         Icon(
-            imageVector = Icons.Filled.BorderColor,
+            painter = painterResource(R.drawable.ic_fn_highlighter),
             contentDescription = "Highlighter",
             tint = if (isHighlighterActive) Color(0xFFB45309) else Color(0xFF475569),
             modifier = Modifier.size(17.dp)

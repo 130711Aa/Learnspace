@@ -19,6 +19,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -1117,6 +1120,7 @@ fun NoteEditorScreen(
     var showAiAssistantPanel by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
     var isPageSidebarOpen by remember { mutableStateOf(false) }
+    var isActiveToolBarOnRight by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
     var showSearchNoteDialog by remember { mutableStateOf(false) }
@@ -1217,6 +1221,9 @@ fun NoteEditorScreen(
                 }
             )
         }
+        val showFloatingToolOverlay = activeState.canvasType != NoteCanvasType.DOC_DOCUMENT && !isReadOnlyMode
+        val effectiveToolBarOnRight = showFloatingToolOverlay && isActiveToolBarOnRight
+
         // ── 1. CANVASES: Full Screen or Dual Split View ──
         if (secondaryNote == null || rightState == null) {
             // SINGLE NOTE MODE (Full Width)
@@ -1271,6 +1278,7 @@ fun NoteEditorScreen(
                         selectedShapeType = selectedShapeType,
                         isPageSidebarOpen = isPageSidebarOpen,
                         onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                        isRightToolBarOccupied = effectiveToolBarOnRight,
                         zoomBoxToggleCount = zoomBoxToggleCount,
                         isReadOnlyMode = isReadOnlyMode,
                         onActivate = { activeNoteId = primaryState.note.id },
@@ -1433,6 +1441,7 @@ fun NoteEditorScreen(
                                     selectedShapeType = selectedShapeType,
                                     isPageSidebarOpen = isPageSidebarOpen,
                                     onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                                    isRightToolBarOccupied = effectiveToolBarOnRight,
                                     zoomBoxToggleCount = zoomBoxToggleCount,
                                     isReadOnlyMode = isReadOnlyMode,
                                     onActivate = { activeNoteId = rightState.note.id },
@@ -1575,7 +1584,7 @@ fun NoteEditorScreen(
         )
 
         // ── 2b. GOODNOTES FLOATING UNDO/REDO + DRAGGABLE ACTIVE TOOL MENU ──
-        if (activeState.canvasType != NoteCanvasType.DOC_DOCUMENT && !isReadOnlyMode) {
+        if (showFloatingToolOverlay) {
             GoodnotesFloatingToolOverlay(
                 activeTool = activeTool,
                 onSelectTool = { tool ->
@@ -1605,6 +1614,7 @@ fun NoteEditorScreen(
                 canRedo = activeState.redoStack.isNotEmpty(),
                 onRedo = { activeState.redo() },
                 isPageSidebarOpen = isPageSidebarOpen,
+                onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -2257,6 +2267,7 @@ private fun NotePaneViewport(
     selectedShapeType: GeometricShapeType,
     isPageSidebarOpen: Boolean = false,
     onTogglePageSidebar: () -> Unit = {},
+    isRightToolBarOccupied: Boolean = false,
     zoomBoxToggleCount: Int = 0,
     isReadOnlyMode: Boolean = false,
     onActivate: () -> Unit,
@@ -4040,7 +4051,7 @@ private fun NotePaneViewport(
                                 curSel.isRegionCapture ||
                                 state.canvasType == NoteCanvasType.PDF_DOCUMENT
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(10.dp),
                             color = LernspaceSurfaceCard,
                             shadowElevation = 8.dp,
                             border = BorderStroke(1.dp, LernspaceBorder),
@@ -4999,41 +5010,8 @@ private fun NotePaneViewport(
             }
         }
 
-        // ── 2. Nebo-Style Collapsible Page Sidebar & Floating Handle ──
+        // ── 2. Nebo-Style Collapsible Page Sidebar ──
         if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
-            // Floating pill handle on the left edge when sidebar is collapsed
-            if (!isPageSidebarOpen) {
-                Surface(
-                    shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
-                    color = Color.White.copy(alpha = 0.95f),
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(1.dp, LernspaceBorder),
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .clickable { onTogglePageSidebar() }
-                        .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ViewSidebar,
-                            contentDescription = "Buka Panel Preview Halaman",
-                            tint = LernspaceDark,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = "${state.currentPageIndex + 1}/${state.totalPages}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentBlue
-                        )
-                    }
-                }
-            }
-
             // Nebo-Style Page Sidebar Drawer
             NeboPageSidebar(
                 isOpen = isPageSidebarOpen,
@@ -5065,8 +5043,16 @@ private fun NotePaneViewport(
             )
         }
 
-        // ── 3. Floating Page Navigator Bar (Bottom Center of this Pane) ──
+        // ── 3. Floating Page Navigator Bar (Right Edge, animates left when Active Tool Bar docks/previews on Right) ──
         if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
+            val navBarEndPadding by animateDpAsState(
+                targetValue = if (isRightToolBarOccupied) 64.dp else 12.dp,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "pageNavBarEndPadding"
+            )
             PageNavigatorBar(
                 currentPage = state.currentPageIndex + 1,
                 totalPages = state.totalPages,
@@ -5083,7 +5069,7 @@ private fun NotePaneViewport(
                 onDuplicatePage = { pageIdx -> state.duplicatePage(pageIdx) },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp)
+                    .padding(end = navBarEndPadding)
                     .zIndex(15f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )
@@ -6724,7 +6710,7 @@ private fun PageNavigatorBar(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ViewSidebar,
+                        painter = androidx.compose.ui.res.painterResource(com.lernspace.app.R.drawable.ic_fn_sidebar),
                         contentDescription = "Buka/Tutup Preview Halaman",
                         tint = if (isSidebarOpen) Color.White else LernspaceDark,
                         modifier = Modifier.size(15.dp)
