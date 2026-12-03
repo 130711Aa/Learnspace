@@ -577,7 +577,7 @@ class NoteStorageManager(private val context: Context) {
                         val family = when (familyName) {
                             "highlighter" -> StockBrushes.highlighter()
                             "marker" -> StockBrushes.marker()
-                            else -> StockBrushes.pressurePen()
+                            else -> com.lernspace.app.ui.components.FountainPenBrushFamily
                         }
                         val brush = Brush.createWithColorIntArgb(
                             family = family,

@@ -120,7 +120,8 @@ data class NotePageData(
     val strokes: MutableList<Stroke> = mutableListOf(),
     val textBoxes: MutableList<TextBoxElement> = mutableListOf(),
     val imageElements: MutableList<ImageElement> = mutableListOf(),
-    val interactiveModules: MutableList<InteractiveModuleElement> = mutableListOf()
+    val interactiveModules: MutableList<InteractiveModuleElement> = mutableListOf(),
+    var isBookmarked: Boolean = false
 )
 
 data class NoteUiModel(

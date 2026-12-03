@@ -1082,7 +1082,7 @@ fun NoteEditorScreen(
             }
             else -> {
                 val family = when (penBrushType) {
-                    PenBrushType.PRESSURE_PEN -> StockBrushes.pressurePen()
+                    PenBrushType.PRESSURE_PEN -> com.lernspace.app.ui.components.FountainPenBrushFamily
                     PenBrushType.MARKER -> StockBrushes.marker()
                 }
                 Brush.createWithComposeColor(
@@ -1122,6 +1122,7 @@ fun NoteEditorScreen(
     var isPageSidebarOpen by remember { mutableStateOf(false) }
     var isActiveToolBarOnRight by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
+    var bookmarkVersion by remember { mutableIntStateOf(0) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
     var showSearchNoteDialog by remember { mutableStateOf(false) }
 
@@ -1553,6 +1554,21 @@ fun NoteEditorScreen(
             onToggleReadOnlyMode = { isReadOnlyMode = !isReadOnlyMode },
             canAddPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE,
             onAddPage = { activeState.addNewPage() },
+            currentPage = activeState.currentPageIndex + 1,
+            totalPages = activeState.totalPages,
+            isCurrentPageBookmarked = remember(bookmarkVersion, activeState.note.id, activeState.currentPageIndex) {
+                activeState.note.pages.getOrNull(activeState.currentPageIndex)?.isBookmarked == true
+            },
+            onToggleBookmark = {
+                activeState.note.pages.getOrNull(activeState.currentPageIndex)?.let { page ->
+                    page.isBookmarked = !page.isBookmarked
+                    bookmarkVersion++
+                    activeState.saveActivePageData(immediate = false)
+                }
+            },
+            onDuplicatePage = { activeState.duplicatePage(activeState.currentPageIndex) },
+            canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
+            onDeletePage = { activeState.deleteCurrentPage() },
             onToggleZoomBox = { zoomBoxToggleCount++ },
             onOpenSearch = { showSearchNoteDialog = true },
             openTabs = openTabs,
@@ -5488,6 +5504,13 @@ private fun UnifiedNoteTopBar(
     onToggleReadOnlyMode: () -> Unit = {},
     canAddPage: Boolean = false,
     onAddPage: () -> Unit = {},
+    currentPage: Int = 1,
+    totalPages: Int = 1,
+    isCurrentPageBookmarked: Boolean = false,
+    onToggleBookmark: () -> Unit = {},
+    onDuplicatePage: () -> Unit = {},
+    canDeletePage: Boolean = false,
+    onDeletePage: () -> Unit = {},
     onToggleZoomBox: () -> Unit = {},
     onOpenSearch: () -> Unit = {},
     openTabs: List<NoteUiModel> = emptyList(),
@@ -5550,7 +5573,14 @@ private fun UnifiedNoteTopBar(
             leftPaperStyle = leftPaperStyle,
             onLeftChangePaperStyle = onLeftChangePaperStyle,
             onEditNoteInfo = onLeftEditLink,
-            onClearAll = onClearAll
+            onClearAll = onClearAll,
+            currentPage = currentPage,
+            totalPages = totalPages,
+            isCurrentPageBookmarked = isCurrentPageBookmarked,
+            onToggleBookmark = onToggleBookmark,
+            onDuplicatePage = onDuplicatePage,
+            canDeletePage = canDeletePage,
+            onDeletePage = onDeletePage
         )
     }
 }
@@ -6697,24 +6727,6 @@ private fun PageNavigatorBar(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                }
-            }
-
-            // Toggle Nebo Page Preview Sidebar Button
-            Surface(
-                shape = CircleShape,
-                color = if (isSidebarOpen) AccentBlue else LernspaceSurfaceLow,
-                modifier = Modifier
-                    .size(34.dp)
-                    .clickable(onClick = onToggleSidebar)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        painter = androidx.compose.ui.res.painterResource(com.lernspace.app.R.drawable.ic_fn_sidebar),
-                        contentDescription = "Buka/Tutup Preview Halaman",
-                        tint = if (isSidebarOpen) Color.White else LernspaceDark,
-                        modifier = Modifier.size(15.dp)
-                    )
                 }
             }
         }

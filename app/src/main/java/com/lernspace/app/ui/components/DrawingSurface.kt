@@ -28,6 +28,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.core.graphics.withSave
 import androidx.ink.authoring.compose.InProgressStrokes
 import androidx.ink.brush.Brush
+import androidx.ink.brush.BrushBehavior
+import androidx.ink.brush.BrushBehavior.OutOfRange
+import androidx.ink.brush.BrushBehavior.Source
+import androidx.ink.brush.BrushBehavior.Target
+import androidx.ink.brush.BrushFamily
+import androidx.ink.brush.BrushTip
+import androidx.ink.brush.ExperimentalInkCustomBrushApi
+import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
@@ -39,9 +47,53 @@ import java.util.WeakHashMap
 import kotlin.math.ceil
 import kotlin.math.floor
 
+@OptIn(ExperimentalInkCustomBrushApi::class)
+val FountainPenBrushFamily: BrushFamily by lazy {
+    BrushFamily(
+        tip = BrushTip(
+            behaviors = listOf(
+                // Subtle taper at stroke end
+                BrushBehavior(
+                    Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE,
+                    Target.SIZE_MULTIPLIER,
+                    sourceValueRangeStart = 2.5f,
+                    sourceValueRangeEnd = 0f,
+                    targetModifierRangeStart = 1f,
+                    targetModifierRangeEnd = 0.65f,
+                    OutOfRange.CLAMP,
+                ),
+                // Responsive real-time pressure sensitivity (0.10..0.75 -> 0.45x..2.20x)
+                BrushBehavior(
+                    Source.NORMALIZED_PRESSURE,
+                    Target.SIZE_MULTIPLIER,
+                    sourceValueRangeStart = 0.10f,
+                    sourceValueRangeEnd = 0.75f,
+                    targetModifierRangeStart = 0.45f,
+                    targetModifierRangeEnd = 2.20f,
+                    OutOfRange.CLAMP,
+                    responseTimeMillis = 15L,
+                    enabledToolTypes = setOf(InputToolType.STYLUS),
+                ),
+                // Subtle calligraphy direction variation
+                BrushBehavior(
+                    Source.NORMALIZED_DIRECTION_Y,
+                    Target.SIZE_MULTIPLIER,
+                    sourceValueRangeStart = 0.35f,
+                    sourceValueRangeEnd = 0.75f,
+                    targetModifierRangeStart = 1.0f,
+                    targetModifierRangeEnd = 1.22f,
+                    OutOfRange.CLAMP,
+                    responseTimeMillis = 20L,
+                ),
+            )
+        ),
+        inputModel = BrushFamily.SlidingWindowModel(),
+    )
+}
+
 fun createDefaultPenBrush(): Brush {
     return Brush.createWithComposeColor(
-        family = StockBrushes.pressurePen(),
+        family = FountainPenBrushFamily,
         color = Color.Black,
         size = 5f,
         epsilon = 0.1f,

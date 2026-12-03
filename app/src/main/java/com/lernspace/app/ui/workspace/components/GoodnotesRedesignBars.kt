@@ -58,7 +58,9 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lernspace.app.R
+import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.EraserMode
+import com.lernspace.app.data.local.ShapeSnapSensitivity
 import com.lernspace.app.ui.theme.AccentBlue
 import com.lernspace.app.ui.theme.LernspaceDark
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
@@ -117,7 +119,6 @@ fun GoodnotesDocumentTabsBar(
                     .padding(bottom = 4.dp)
                     .size(30.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color.White.copy(alpha = 0.08f))
                     .clickable(onClick = onBack),
                 contentAlignment = Alignment.Center
             ) {
@@ -282,11 +283,81 @@ fun GoodnotesNavigationBar(
     onLeftChangePaperStyle: (PaperStyle) -> Unit,
     onEditNoteInfo: () -> Unit,
     onClearAll: () -> Unit,
+    currentPage: Int = 1,
+    totalPages: Int = 1,
+    isCurrentPageBookmarked: Boolean = false,
+    onToggleBookmark: () -> Unit = {},
+    onDuplicatePage: () -> Unit = {},
+    canDeletePage: Boolean = false,
+    onDeletePage: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var showOverflowTools by remember { mutableStateOf(false) }
     var showAccessoriesMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
+    var showTemplateDialog by remember { mutableStateOf(false) }
+
+    if (showTemplateDialog) {
+        AlertDialog(
+            onDismissRequest = { showTemplateDialog = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "Pilih Template Kertas",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PaperStyle.values().forEach { style ->
+                        val selected = leftPaperStyle == style
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) AccentBlue.copy(alpha = 0.12f) else Color(0xFFF8FAFC),
+                            border = BorderStroke(
+                                width = if (selected) 1.5.dp else 1.dp,
+                                color = if (selected) AccentBlue else Color(0xFFE2E8F0)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    onLeftChangePaperStyle(style)
+                                    showTemplateDialog = false
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = style.displayName,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) AccentBlue else LernspaceDark
+                                )
+                                if (selected) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Check,
+                                        contentDescription = null,
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTemplateDialog = false }) {
+                    Text("Tutup")
+                }
+            }
+        )
+    }
 
     Surface(
         color = GoodnotesNavBarBlue,
@@ -342,28 +413,22 @@ fun GoodnotesNavigationBar(
                             .background(Color.White.copy(alpha = 0.22f))
                     )
 
-                    // 2. Pen Tool
+                    // 2. General Writing Tool (Fountain Pen, Ballpoint, Highlighter details in Active Tool Bar)
+                    val isWritingToolActive = activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER
                     NavBarToolButton(
-                        isSelected = activeTool == NoteTool.PEN,
-                        onClick = { onSelectTool(NoteTool.PEN) }
+                        isSelected = isWritingToolActive,
+                        onClick = {
+                            if (!isWritingToolActive) {
+                                onSelectTool(NoteTool.PEN)
+                            }
+                        }
                     ) { tint ->
                         Icon(
-                            painter = painterResource(R.drawable.ic_fn_pencil),
-                            contentDescription = "Pen",
-                            tint = if (activeTool == NoteTool.PEN) penColor else tint,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    // 3. Highlighter Tool
-                    NavBarToolButton(
-                        isSelected = activeTool == NoteTool.HIGHLIGHTER,
-                        onClick = { onSelectTool(NoteTool.HIGHLIGHTER) }
-                    ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_highlighter),
-                            contentDescription = "Highlighter",
-                            tint = if (activeTool == NoteTool.HIGHLIGHTER) Color(0xFFD97706) else tint,
+                            painter = painterResource(R.drawable.ic_fn_pencil_ruler),
+                            contentDescription = "Alat Tulis",
+                            tint = if (isWritingToolActive) {
+                                if (activeTool == NoteTool.HIGHLIGHTER) Color(0xFFD97706) else penColor
+                            } else tint,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -555,6 +620,123 @@ fun GoodnotesNavigationBar(
                         onDismissRequest = { showMoreMenu = false },
                         containerColor = Color.White
                     ) {
+                        if (!isDocMode) {
+                            Text(
+                                text = "Page $currentPage",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isCurrentPageBookmarked) "Bookmarked" else "Bookmark Page",
+                                        fontSize = 13.sp,
+                                        fontWeight = if (isCurrentPageBookmarked) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_fn_bookmark),
+                                        contentDescription = "Bookmark Page",
+                                        tint = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                },
+                                trailingIcon = {
+                                    if (isCurrentPageBookmarked) {
+                                        Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                    }
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onToggleBookmark()
+                                }
+                            )
+                            if (canAddPage) {
+                                DropdownMenuItem(
+                                    text = { Text("Duplicate Page", fontSize = 13.sp, color = LernspaceDark) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.ContentCopy, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onDuplicatePage()
+                                    }
+                                )
+                            }
+                            if (leftCanvasType != NoteCanvasType.PDF_DOCUMENT && leftCanvasType != NoteCanvasType.DOC_DOCUMENT) {
+                                DropdownMenuItem(
+                                    text = { Text("Change Template", fontSize = 13.sp, color = LernspaceDark) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.GridOn, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showTemplateDialog = true
+                                    }
+                                )
+                            }
+                            DropdownMenuItem(
+                                text = { Text("Go to Page", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ArrowForward, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                                },
+                                trailingIcon = {
+                                    Text(
+                                        text = "$currentPage of $totalPages",
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF64748B)
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onOpenSearch()
+                                }
+                            )
+
+                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 2.dp))
+                            Text(
+                                text = "Clear or Trash Page",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Clear Page", fontSize = 13.sp, color = Color(0xFFDC2626)) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.DeleteSweep, null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onClearAll()
+                                }
+                            )
+                            if (canDeletePage) {
+                                DropdownMenuItem(
+                                    text = { Text("Move to Trash", fontSize = 13.sp, color = Color(0xFFDC2626)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Filled.DeleteOutline, null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onDeletePage()
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 2.dp))
+                        }
+
+                        Text(
+                            text = "Settings",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF64748B),
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                        )
                         DropdownMenuItem(
                             text = {
                                 Text(
@@ -586,43 +768,23 @@ fun GoodnotesNavigationBar(
                                 onEditNoteInfo()
                             }
                         )
-                        if (leftCanvasType != NoteCanvasType.PDF_DOCUMENT && leftCanvasType != NoteCanvasType.DOC_DOCUMENT) {
-                            HorizontalDivider(color = Color(0xFFE2E8F0))
-                            Text(
-                                text = "Template Kertas",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64748B),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                            )
-                            PaperStyle.values().forEach { style ->
-                                DropdownMenuItem(
-                                    text = { Text(style.displayName, fontSize = 13.sp, color = LernspaceDark) },
-                                    trailingIcon = {
-                                        if (leftPaperStyle == style) {
-                                            Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
-                                        }
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        onLeftChangePaperStyle(style)
+                        DropdownMenuItem(
+                            text = { Text("Read-Only Mode", fontSize = 13.sp, color = LernspaceDark) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.Lock, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                            },
+                            trailingIcon = {
+                                Switch(
+                                    checked = isReadOnlyMode,
+                                    onCheckedChange = {
+                                        onToggleReadOnlyMode()
                                     }
                                 )
+                            },
+                            onClick = {
+                                onToggleReadOnlyMode()
                             }
-                        }
-                        if (!isDocMode) {
-                            HorizontalDivider(color = Color(0xFFE2E8F0))
-                            DropdownMenuItem(
-                                text = { Text("Bersihkan Kanvas", fontSize = 13.sp, color = Color(0xFFDC2626)) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.DeleteSweep, null, tint = Color(0xFFDC2626), modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onClearAll()
-                                }
-                            )
-                        }
+                        )
                     }
                 }
             }
@@ -820,9 +982,17 @@ fun GoodnotesFloatingToolOverlay(
     }
 
     val effectiveDock = if (isDragging) previewDock else dockPosition
-    val isRightDockOccupied = effectiveDock == ActiveToolDockPosition.RIGHT
+    val showToolPill = activeTool == NoteTool.PEN ||
+        activeTool == NoteTool.HIGHLIGHTER ||
+        activeTool == NoteTool.ERASER ||
+        activeTool == NoteTool.SHAPE
+    val isRightDockOccupied = showToolPill && effectiveDock == ActiveToolDockPosition.RIGHT
     LaunchedEffect(isRightDockOccupied) {
         onRightDockOccupiedChange(isRightDockOccupied)
+    }
+    LaunchedEffect(activeTool) {
+        showDetailConfig = false
+        showColorPicker = false
     }
     val isVertical = effectiveDock == ActiveToolDockPosition.LEFT || effectiveDock == ActiveToolDockPosition.RIGHT
 
@@ -966,7 +1136,7 @@ fun GoodnotesFloatingToolOverlay(
             }
         }
 
-        Box(
+        if (showToolPill) Box(
             modifier = Modifier
                 .alpha(if (containerSize.width > 0 && pillSize.width > 0) 1f else 0f)
                 .layout { measurable, constraints ->
@@ -1096,10 +1266,16 @@ fun GoodnotesFloatingToolOverlay(
                 }
             }
 
-            val verticalBottomAnchorDp = with(density) { (pillSize.height.toDp() - 120.dp).coerceAtLeast(0.dp) }
-            val popoverOffset = when (dockPosition) {
-                ActiveToolDockPosition.LEFT -> DpOffset(52.dp, verticalBottomAnchorDp)
-                ActiveToolDockPosition.RIGHT -> DpOffset((-244).dp, verticalBottomAnchorDp)
+            val verticalTopAnchorDp = with(density) { -(pillSize.height.toDp() - 24.dp).coerceAtLeast(0.dp) }
+            val colorPopoverOffset = when (dockPosition) {
+                ActiveToolDockPosition.LEFT -> DpOffset(52.dp, verticalTopAnchorDp)
+                ActiveToolDockPosition.RIGHT -> DpOffset((-278).dp, verticalTopAnchorDp)
+                ActiveToolDockPosition.BOTTOM -> DpOffset(0.dp, (-10).dp)
+                ActiveToolDockPosition.TOP -> DpOffset(0.dp, 10.dp)
+            }
+            val detailPopoverOffset = when (dockPosition) {
+                ActiveToolDockPosition.LEFT -> DpOffset(52.dp, verticalTopAnchorDp)
+                ActiveToolDockPosition.RIGHT -> DpOffset((-324).dp, verticalTopAnchorDp)
                 ActiveToolDockPosition.BOTTOM -> DpOffset(0.dp, (-10).dp)
                 ActiveToolDockPosition.TOP -> DpOffset(0.dp, 10.dp)
             }
@@ -1108,7 +1284,7 @@ fun GoodnotesFloatingToolOverlay(
             DropdownMenu(
                 expanded = showColorPicker,
                 onDismissRequest = { showColorPicker = false },
-                offset = popoverOffset,
+                offset = colorPopoverOffset,
                 shape = RoundedCornerShape(12.dp),
                 containerColor = Color.White
             ) {
@@ -1156,36 +1332,83 @@ fun GoodnotesFloatingToolOverlay(
                 }
             }
 
-            // Detail Config Popover (Sliders / Tune button)
+            // Detail Config Popover (triggered by tapping active sub-tool or Eraser mode pill)
             DropdownMenu(
                 expanded = showDetailConfig,
                 onDismissRequest = { showDetailConfig = false },
-                offset = popoverOffset,
-                shape = RoundedCornerShape(12.dp),
+                offset = detailPopoverOffset,
+                shape = RoundedCornerShape(14.dp),
                 containerColor = Color.White
             ) {
                 Column(
                     modifier = Modifier
-                        .width(230.dp)
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                        .width(256.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = when (activeTool) {
-                            NoteTool.HIGHLIGHTER -> "Pengaturan Highlighter"
-                            NoteTool.ERASER -> "Pengaturan Penghapus"
-                            else -> "Pengaturan Pena"
+                            NoteTool.ERASER -> "Stroke Type"
+                            NoteTool.HIGHLIGHTER -> "Highlighter"
+                            NoteTool.SHAPE -> "Shapes & Stroke"
+                            else -> if (penBrushType == PenBrushType.PRESSURE_PEN) "Fountain Pen" else "Ballpoint / Marker"
                         },
-                        fontSize = 12.5.sp,
+                        fontSize = 13.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = LernspaceDark
                     )
-                    HorizontalDivider(
-                        color = Color(0xFFE2E8F0),
-                        modifier = Modifier.padding(vertical = 4.dp)
-                    )
+
                     when (activeTool) {
                         NoteTool.ERASER -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(
+                                    EraserMode.PIXEL to "Standard\nEraser",
+                                    EraserMode.STROKE to "Stroke\nEraser"
+                                ).forEach { (mode, label) ->
+                                    val selected = eraserMode == mode
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) AccentBlue.copy(alpha = 0.12f) else Color(0xFFF8FAFC),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) AccentBlue else Color(0xFFE2E8F0)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable { onSelectEraserMode(mode) }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_fn_eraser),
+                                                contentDescription = label,
+                                                tint = if (selected) AccentBlue else Color(0xFF475569),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Text(
+                                                text = label,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) AccentBlue else LernspaceDark,
+                                                lineHeight = 14.sp
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Text(
+                                text = eraserMode.description,
+                                fontSize = 11.sp,
+                                color = Color(0xFF64748B),
+                                lineHeight = 14.sp
+                            )
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1200,7 +1423,42 @@ fun GoodnotesFloatingToolOverlay(
                                 valueRange = 12f..80f
                             )
                         }
+
                         NoteTool.HIGHLIGHTER -> {
+                            // Live Highlighter Stroke Curve Preview
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFF8FAFC)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(34.dp)
+                                        .padding(horizontal = 18.dp)
+                                ) {
+                                    val path = Path().apply {
+                                        moveTo(0f, size.height * 0.55f)
+                                        cubicTo(
+                                            size.width * 0.30f, 0f,
+                                            size.width * 0.65f, size.height,
+                                            size.width, size.height * 0.45f
+                                        )
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = highlighterColor.copy(alpha = 0.6f),
+                                        style = Stroke(
+                                            width = (highlighterThickness * 0.45f).coerceIn(5f, 22f),
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        )
+                                    )
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1214,20 +1472,60 @@ fun GoodnotesFloatingToolOverlay(
                                 onValueChange = onSelectHighlighterThickness,
                                 valueRange = 10f..60f
                             )
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                            val drawHoldEnabled = AppSettingsManager.shapeSensitivity != ShapeSnapSensitivity.OFF
                             Row(
-                                modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                highlighterColorPresets.forEach { color ->
-                                    ColorDot(
-                                        color = color,
-                                        isSelected = highlighterColor == color,
-                                        onClick = { onSelectHighlighterColor(color) }
+                                Text("Draw in a Straight Line", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
+                                Switch(
+                                    checked = drawHoldEnabled,
+                                    onCheckedChange = { enabled ->
+                                        AppSettingsManager.updateShapeSensitivity(
+                                            if (enabled) ShapeSnapSensitivity.NORMAL else ShapeSnapSensitivity.OFF
+                                        )
+                                    }
+                                )
+                            }
+                        }
+
+                        else -> {
+                            // Live Pen Stroke Curve Preview
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(44.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFFF8FAFC)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(34.dp)
+                                        .padding(horizontal = 18.dp)
+                                ) {
+                                    val path = Path().apply {
+                                        moveTo(0f, size.height * 0.55f)
+                                        cubicTo(
+                                            size.width * 0.30f, 0f,
+                                            size.width * 0.65f, size.height,
+                                            size.width, size.height * 0.45f
+                                        )
+                                    }
+                                    drawPath(
+                                        path = path,
+                                        color = penColor,
+                                        style = Stroke(
+                                            width = (penThickness * 1.1f).coerceIn(2f, 16f),
+                                            cap = StrokeCap.Round,
+                                            join = StrokeJoin.Round
+                                        )
                                     )
                                 }
                             }
-                        }
-                        else -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1241,17 +1539,22 @@ fun GoodnotesFloatingToolOverlay(
                                 onValueChange = onSelectPenThickness,
                                 valueRange = 1.5f..18f
                             )
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                            val drawHoldEnabled = AppSettingsManager.shapeSensitivity != ShapeSnapSensitivity.OFF
                             Row(
-                                modifier = Modifier.padding(top = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                penColorPresets.forEach { color ->
-                                    ColorDot(
-                                        color = color,
-                                        isSelected = penColor == color,
-                                        onClick = { onSelectPenColor(color) }
-                                    )
-                                }
+                                Text("Draw and Hold", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
+                                Switch(
+                                    checked = drawHoldEnabled,
+                                    onCheckedChange = { enabled ->
+                                        AppSettingsManager.updateShapeSensitivity(
+                                            if (enabled) ShapeSnapSensitivity.NORMAL else ShapeSnapSensitivity.OFF
+                                        )
+                                    }
+                                )
                             }
                         }
                     }
@@ -1357,149 +1660,73 @@ private fun ActiveToolMenuContent(
         modifier = Modifier.size(16.dp)
     )
 
-    // 1. Writing / Quick Tool Switchers (Fountain Pen, Eraser, Ballpoint, Highlighter)
-    val isFountainActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.PRESSURE_PEN
-    val isMarkerActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.MARKER
-    val isEraserActive = activeTool == NoteTool.ERASER
-    val isHighlighterActive = activeTool == NoteTool.HIGHLIGHTER
-
-    QuickToolPillButton(
-        isSelected = isFountainActive,
-        highlightColor = Color(0xFFCFFAFE),
-        onClick = {
-            onSelectTool(NoteTool.PEN)
-            onSelectPenBrushType(PenBrushType.PRESSURE_PEN)
-        }
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_fn_pencil),
-            contentDescription = "Fountain Pen",
-            tint = if (isFountainActive) Color(0xFF0F172A) else Color(0xFF475569),
-            modifier = Modifier.size(17.dp)
-        )
-    }
-
-    QuickToolPillButton(
-        isSelected = isEraserActive,
-        highlightColor = Color(0xFFFCE7F3),
-        onClick = { onSelectTool(NoteTool.ERASER) }
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_fn_eraser),
-            contentDescription = "Eraser",
-            tint = if (isEraserActive) Color(0xFFBE185D) else Color(0xFF475569),
-            modifier = Modifier.size(17.dp)
-        )
-    }
-
-    QuickToolPillButton(
-        isSelected = isMarkerActive,
-        highlightColor = Color(0xFFDCEBFF),
-        onClick = {
-            onSelectTool(NoteTool.PEN)
-            onSelectPenBrushType(PenBrushType.MARKER)
-        }
-    ) {
-        Icon(
-            imageVector = Icons.Filled.Create,
-            contentDescription = "Ballpoint / Marker",
-            tint = if (isMarkerActive) Color(0xFF1D4ED8) else Color(0xFF475569),
-            modifier = Modifier.size(18.dp)
-        )
-    }
-
-    QuickToolPillButton(
-        isSelected = isHighlighterActive,
-        highlightColor = Color(0xFFFEF3C7),
-        onClick = { onSelectTool(NoteTool.HIGHLIGHTER) }
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_fn_highlighter),
-            contentDescription = "Highlighter",
-            tint = if (isHighlighterActive) Color(0xFFB45309) else Color(0xFF475569),
-            modifier = Modifier.size(17.dp)
-        )
-    }
-
-    MenuDivider(isVertical = isVertical)
-
-    // 2. Contextual Tool Settings
     when (activeTool) {
         NoteTool.ERASER -> {
-            // Mode toggle (Pixel vs Stroke)
-            listOf(
-                EraserMode.PIXEL to Icons.Filled.AutoFixNormal,
-                EraserMode.STROKE to Icons.Filled.LayersClear
-            ).forEach { (mode, icon) ->
-                val selected = eraserMode == mode
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(CircleShape)
-                        .background(if (selected) LernspaceDark else Color(0xFFF1F5F9))
-                        .clickable { onSelectEraserMode(mode) },
-                    contentAlignment = Alignment.Center
+            // Mode Pill (tap to open Eraser Type Popover: Standard vs Stroke)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleDetailConfig)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = if (isVertical) 5.dp else 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Icon(
-                        imageVector = icon,
-                        contentDescription = mode.name,
-                        tint = if (selected) Color.White else Color(0xFF475569),
-                        modifier = Modifier.size(15.dp)
+                        painter = painterResource(R.drawable.ic_fn_eraser),
+                        contentDescription = "Tipe Penghapus",
+                        tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    if (!isVertical) {
+                        Text(
+                            text = if (eraserMode == EraserMode.STROKE) "Stroke" else "Standard",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (showDetailConfig) AccentBlue else Color(0xFF1E293B)
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = null,
+                        tint = if (showDetailConfig) AccentBlue else Color(0xFF64748B),
+                        modifier = Modifier.size(14.dp)
                     )
                 }
             }
+
             MenuDivider(isVertical = isVertical)
-            listOf(18f to 6.dp, 32f to 10.dp, 54f to 14.dp).forEach { (size, dotSize) ->
+
+            // 3 Eraser Size Circles
+            listOf(18f to 14.dp, 32f to 20.dp, 54f to 26.dp).forEach { (size, circleDp) ->
                 val isNear = kotlin.math.abs(eraserRadius - size) < 8f
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
-                        .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
                         .clickable { onSelectEraserRadius(size) },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(dotSize)
+                            .size(circleDp)
                             .clip(CircleShape)
-                            .background(if (isNear) LernspaceDark else Color(0xFF64748B))
+                            .background(Color(0xFFE2E8F0).copy(alpha = 0.7f))
+                            .border(
+                                width = if (isNear) 2.dp else 1.dp,
+                                color = if (isNear) AccentBlue else Color(0xFF94A3B8),
+                                shape = CircleShape
+                            )
                     )
                 }
-            }
-        }
-
-        NoteTool.HIGHLIGHTER -> {
-            listOf(16f to 2.5.dp, 28f to 4.5.dp, 44f to 6.5.dp).forEach { (size, strokeDp) ->
-                val isNear = kotlin.math.abs(highlighterThickness - size) < 6f
-                Box(
-                    modifier = Modifier
-                        .size(width = 28.dp, height = 26.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
-                        .clickable { onSelectHighlighterThickness(size) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(15.dp)
-                            .height(strokeDp)
-                            .clip(CircleShape)
-                            .background(highlighterColor.copy(alpha = 0.85f))
-                    )
-                }
-            }
-            MenuDivider(isVertical = isVertical)
-            highlighterColorPresets.take(4).forEach { color ->
-                ColorDot(
-                    color = color,
-                    isSelected = highlighterColor == color,
-                    onClick = { onSelectHighlighterColor(color) }
-                )
             }
         }
 
         NoteTool.SHAPE -> {
+            // 5 Shape Type Buttons
             listOf(
                 GeometricShapeType.LINE to Icons.Filled.HorizontalRule,
                 GeometricShapeType.RECTANGLE to Icons.Filled.CropSquare,
@@ -1524,18 +1751,10 @@ private fun ActiveToolMenuContent(
                     )
                 }
             }
-            MenuDivider(isVertical = isVertical)
-            penColorPresets.take(3).forEach { color ->
-                ColorDot(
-                    color = color,
-                    isSelected = penColor == color,
-                    onClick = { onSelectPenColor(color) }
-                )
-            }
-        }
 
-        else -> {
-            // Pen thickness presets (3 line weights)
+            MenuDivider(isVertical = isVertical)
+
+            // 3 Thickness Presets
             listOf(2.5f to 1.5.dp, 5.5f to 2.5.dp, 10f to 4.5.dp).forEach { (size, strokeDp) ->
                 val isNear = kotlin.math.abs(penThickness - size) < 1.6f
                 Box(
@@ -1558,58 +1777,205 @@ private fun ActiveToolMenuContent(
 
             MenuDivider(isVertical = isVertical)
 
-            // Quick color swatches
-            penColorPresets.take(4).forEach { color ->
+            penColorPresets.take(3).forEach { color ->
+                val selected = penColor == color
                 ColorDot(
                     color = color,
-                    isSelected = penColor == color,
-                    onClick = { onSelectPenColor(color) }
+                    isSelected = selected,
+                    onClick = {
+                        if (selected) onToggleColorPicker() else onSelectPenColor(color)
+                    }
                 )
             }
 
-            // Dashed (+) Add / Custom Color button
+            CustomColorPlusButton(onClick = onToggleColorPicker)
+
+            MenuDivider(isVertical = isVertical)
+
             Box(
                 modifier = Modifier
-                    .size(22.dp)
+                    .size(28.dp)
                     .clip(CircleShape)
-                    .clickable(onClick = onToggleColorPicker),
+                    .background(if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
+                    .clickable(onClick = onToggleDetailConfig),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    drawCircle(
-                        color = Color(0xFF94A3B8),
-                        style = Stroke(
-                            width = 1.4.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
-                        )
-                    )
-                }
                 Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Warna Kustom",
-                    tint = Color(0xFF334155),
-                    modifier = Modifier.size(13.dp)
+                    imageVector = Icons.Filled.Tune,
+                    contentDescription = "Pengaturan Shapes",
+                    tint = if (showDetailConfig) AccentBlue else Color(0xFF475569),
+                    modifier = Modifier.size(16.dp)
                 )
             }
         }
+
+        else -> {
+            // Pen / Highlighter Sub-Tools (tap inactive to switch, tap active again to open Settings Popover)
+            val isFountainActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.PRESSURE_PEN
+            val isMarkerActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.MARKER
+            val isHighlighterActive = activeTool == NoteTool.HIGHLIGHTER
+
+            QuickToolPillButton(
+                isSelected = isFountainActive,
+                highlightColor = Color(0xFFCFFAFE),
+                showChevron = isFountainActive,
+                onClick = {
+                    if (isFountainActive) {
+                        onToggleDetailConfig()
+                    } else {
+                        onSelectTool(NoteTool.PEN)
+                        onSelectPenBrushType(PenBrushType.PRESSURE_PEN)
+                    }
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_fn_pen_nib),
+                    contentDescription = "Fountain Pen",
+                    tint = if (isFountainActive) Color(0xFF0F172A) else Color(0xFF475569),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            QuickToolPillButton(
+                isSelected = isMarkerActive,
+                highlightColor = Color(0xFFDCEBFF),
+                showChevron = isMarkerActive,
+                onClick = {
+                    if (isMarkerActive) {
+                        onToggleDetailConfig()
+                    } else {
+                        onSelectTool(NoteTool.PEN)
+                        onSelectPenBrushType(PenBrushType.MARKER)
+                    }
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_fn_pencil),
+                    contentDescription = "Ballpoint / Marker",
+                    tint = if (isMarkerActive) Color(0xFF1D4ED8) else Color(0xFF475569),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            QuickToolPillButton(
+                isSelected = isHighlighterActive,
+                highlightColor = Color(0xFFFEF3C7),
+                showChevron = isHighlighterActive,
+                onClick = {
+                    if (isHighlighterActive) {
+                        onToggleDetailConfig()
+                    } else {
+                        onSelectTool(NoteTool.HIGHLIGHTER)
+                    }
+                }
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_fn_highlighter),
+                    contentDescription = "Highlighter",
+                    tint = if (isHighlighterActive) Color(0xFFB45309) else Color(0xFF475569),
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            MenuDivider(isVertical = isVertical)
+
+            if (isHighlighterActive) {
+                // 3 Highlighter Circle Thickness Presets
+                listOf(16f to 8.dp, 28f to 13.dp, 44f to 18.dp).forEach { (size, dotDp) ->
+                    val isNear = kotlin.math.abs(highlighterThickness - size) < 6f
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
+                            .clickable { onSelectHighlighterThickness(size) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(dotDp)
+                                .clip(CircleShape)
+                                .background(highlighterColor.copy(alpha = 0.85f))
+                        )
+                    }
+                }
+
+                MenuDivider(isVertical = isVertical)
+
+                highlighterColorPresets.take(4).forEach { color ->
+                    val selected = highlighterColor == color
+                    ColorDot(
+                        color = color,
+                        isSelected = selected,
+                        onClick = {
+                            if (selected) onToggleColorPicker() else onSelectHighlighterColor(color)
+                        }
+                    )
+                }
+            } else {
+                // 3 Pen Line Thickness Presets
+                listOf(2.5f to 1.5.dp, 5.5f to 2.5.dp, 10f to 4.5.dp).forEach { (size, strokeDp) ->
+                    val isNear = kotlin.math.abs(penThickness - size) < 1.6f
+                    Box(
+                        modifier = Modifier
+                            .size(width = 28.dp, height = 26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
+                            .clickable { onSelectPenThickness(size) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(15.dp)
+                                .height(strokeDp)
+                                .clip(CircleShape)
+                                .background(Color(0xFF1E293B))
+                        )
+                    }
+                }
+
+                MenuDivider(isVertical = isVertical)
+
+                penColorPresets.take(4).forEach { color ->
+                    val selected = penColor == color
+                    ColorDot(
+                        color = color,
+                        isSelected = selected,
+                        onClick = {
+                            if (selected) onToggleColorPicker() else onSelectPenColor(color)
+                        }
+                    )
+                }
+            }
+
+            CustomColorPlusButton(onClick = onToggleColorPicker)
+        }
     }
+}
 
-    MenuDivider(isVertical = isVertical)
-
-    // 3. Sliders / Settings button
+@Composable
+private fun CustomColorPlusButton(onClick: () -> Unit) {
     Box(
         modifier = Modifier
-            .size(28.dp)
+            .size(22.dp)
             .clip(CircleShape)
-            .background(if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
-            .clickable(onClick = onToggleDetailConfig),
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                color = Color(0xFF94A3B8),
+                style = Stroke(
+                    width = 1.4.dp.toPx(),
+                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 5f), 0f)
+                )
+            )
+        }
         Icon(
-            imageVector = Icons.Filled.Tune,
-            contentDescription = "Pengaturan Detail",
-            tint = if (showDetailConfig) AccentBlue else Color(0xFF475569),
-            modifier = Modifier.size(17.dp)
+            imageVector = Icons.Filled.Add,
+            contentDescription = "Warna Kustom",
+            tint = Color(0xFF334155),
+            modifier = Modifier.size(13.dp)
         )
     }
 }
@@ -1618,6 +1984,7 @@ private fun ActiveToolMenuContent(
 private fun QuickToolPillButton(
     isSelected: Boolean,
     highlightColor: Color,
+    showChevron: Boolean = false,
     onClick: () -> Unit,
     content: @Composable () -> Unit
 ) {
@@ -1630,6 +1997,17 @@ private fun QuickToolPillButton(
         contentAlignment = Alignment.Center
     ) {
         content()
+        if (showChevron) {
+            Icon(
+                imageVector = Icons.Filled.KeyboardArrowDown,
+                contentDescription = "Pengaturan",
+                tint = Color(0xFF334155),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = (-1).dp, y = (-1).dp)
+                    .size(10.dp)
+            )
+        }
     }
 }
 

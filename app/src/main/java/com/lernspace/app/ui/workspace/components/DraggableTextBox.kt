@@ -362,17 +362,6 @@ fun DraggableTextBox(
                     }
                 }
 
-                // Left-Edge Solid Blue Circle Handle (matches Goodnotes TextBox selection frame)
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = (-5).dp)
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(selectionColor)
-                        .border(1.5.dp, Color.White, CircleShape)
-                )
-
                 // Left Border Drag Zone (drag along the left border edge to move)
                 Box(
                     modifier = Modifier
@@ -392,12 +381,48 @@ fun DraggableTextBox(
                         }
                 )
 
-                // Right-Edge Horizontal Resize Handle (Solid Blue Circle Handle)
+                // ── 4 Edge Circle Handles (Top, Bottom, Left, Right) ──
+                // Left Edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = (-16).dp)
+                        .size(32.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newW = maxOf(120f, worldWidth - dragAmount.x)
+                                    worldX += (worldWidth - newW)
+                                    worldWidth = newW
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // Right Edge
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
-                        .offset(x = 10.dp)
-                        .size(32.dp, 48.dp)
+                        .offset(x = 16.dp)
+                        .size(32.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = { onCommitResize(worldWidth, worldHeight) },
@@ -419,12 +444,47 @@ fun DraggableTextBox(
                     )
                 }
 
-                // Bottom-Edge Vertical Resize Handle
+                // Top Edge
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .offset(y = (-16).dp)
+                        .size(32.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newH = maxOf(64f, worldHeight - dragAmount.y)
+                                    worldY += (worldHeight - newH)
+                                    worldHeight = newH
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
+                    )
+                }
+
+                // Bottom Edge
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .offset(y = 10.dp)
-                        .size(48.dp, 32.dp)
+                        .offset(y = 16.dp)
+                        .size(32.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = { onCommitResize(worldWidth, worldHeight) },
@@ -439,20 +499,132 @@ fun DraggableTextBox(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(width = 24.dp, height = 8.dp)
-                            .shadow(2.dp, RoundedCornerShape(4.dp))
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(Color.White)
-                            .border(1.5.dp, selectionColor, RoundedCornerShape(4.dp))
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(selectionColor)
+                            .border(1.5.dp, Color.White, CircleShape)
                     )
                 }
 
-                // Bottom-Right Corner Resize Handle (Bulatan Resize)
+                // ── 4 Corner White Square Handles ──
+                // Top-Left Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .offset(x = (-18).dp, y = (-18).dp)
+                        .size(36.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newW = maxOf(120f, worldWidth - dragAmount.x)
+                                    val newH = maxOf(64f, worldHeight - dragAmount.y)
+                                    worldX += (worldWidth - newW)
+                                    worldY += (worldHeight - newH)
+                                    worldWidth = newW
+                                    worldHeight = newH
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Top-Right Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 18.dp, y = (-18).dp)
+                        .size(36.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newW = maxOf(120f, worldWidth + dragAmount.x)
+                                    val newH = maxOf(64f, worldHeight - dragAmount.y)
+                                    worldY += (worldHeight - newH)
+                                    worldWidth = newW
+                                    worldHeight = newH
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Bottom-Left Corner
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .offset(x = (-18).dp, y = 18.dp)
+                        .size(36.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    onCommitMove(worldX, worldY)
+                                    onCommitResize(worldWidth, worldHeight)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val newW = maxOf(120f, worldWidth - dragAmount.x)
+                                    val newH = maxOf(64f, worldHeight + dragAmount.y)
+                                    worldX += (worldWidth - newW)
+                                    worldWidth = newW
+                                    worldHeight = newH
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .shadow(2.dp)
+                            .background(Color.White)
+                            .border(1.8.dp, selectionColor)
+                    )
+                }
+
+                // Bottom-Right Corner
                 Box(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .offset(x = 12.dp, y = 12.dp)
-                        .size(40.dp)
+                        .offset(x = 18.dp, y = 18.dp)
+                        .size(36.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = { onCommitResize(worldWidth, worldHeight) },
@@ -468,11 +640,10 @@ fun DraggableTextBox(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(18.dp)
-                            .shadow(3.dp, CircleShape)
-                            .clip(CircleShape)
+                            .size(12.dp)
+                            .shadow(2.dp)
                             .background(Color.White)
-                            .border(2.5.dp, selectionColor, CircleShape)
+                            .border(1.8.dp, selectionColor)
                     )
                 }
             }
