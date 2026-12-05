@@ -245,6 +245,12 @@ private fun DocumentTabItem(
     }
 }
 
+enum class AddPagePosition {
+    BEFORE,
+    AFTER,
+    END
+}
+
 /**
  * Navigation Bar (#3463A3) with Left (Sidebar, Search, AI, ViewMode),
  * Middle (Lasso, Pen, Text, Image, Shapes, Overflow, Accessories),
@@ -277,6 +283,7 @@ fun GoodnotesNavigationBar(
     onCloseSplit: () -> Unit,
     canAddPage: Boolean,
     onAddPage: () -> Unit,
+    onAddPageAt: (AddPagePosition) -> Unit = { onAddPage() },
     isExporting: Boolean,
     onExportPdf: () -> Unit,
     leftCanvasType: NoteCanvasType,
@@ -295,6 +302,7 @@ fun GoodnotesNavigationBar(
 ) {
     var showOverflowTools by remember { mutableStateOf(false) }
     var showAccessoriesMenu by remember { mutableStateOf(false) }
+    var showAddPageMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
     var showTemplateDialog by remember { mutableStateOf(false) }
 
@@ -568,6 +576,71 @@ fun GoodnotesNavigationBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                // Add Page (with Before / After / End dropdown)
+                if (canAddPage) {
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (showAddPageMenu) Color.White.copy(alpha = 0.2f) else Color.Transparent)
+                                .clickable { showAddPageMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fn_add_document),
+                                contentDescription = "Tambah Halaman",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showAddPageMenu,
+                            onDismissRequest = { showAddPageMenu = false },
+                            containerColor = Color.White
+                        ) {
+                            Text(
+                                text = "Tambah Halaman",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sebelum halaman ini", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ArrowUpward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.BEFORE)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sesudah halaman ini", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ArrowDownward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.AFTER)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Di halaman paling akhir", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.VerticalAlignBottom, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.END)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 // Mimo AI
                 NavBarIconButton(
                     icon = Icons.Filled.AutoAwesome,

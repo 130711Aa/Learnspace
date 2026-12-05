@@ -299,6 +299,7 @@ class NoteStorageManager(private val context: Context) {
             pages.forEach { page ->
                 val pageObj = JSONObject()
                 pageObj.put("pageIndex", page.pageIndex)
+                pageObj.put("isBookmarked", page.isBookmarked)
 
                 // 1. Text Boxes
                 val textBoxesArray = JSONArray()
@@ -476,7 +477,8 @@ class NoteStorageManager(private val context: Context) {
             for (i in 0 until pagesArray.length()) {
                 val pageObj = pagesArray.getJSONObject(i)
                 val pageIndex = pageObj.optInt("pageIndex", i)
-                val pageData = NotePageData(pageIndex = pageIndex)
+                val isBookmarked = pageObj.optBoolean("isBookmarked", false)
+                val pageData = NotePageData(pageIndex = pageIndex, isBookmarked = isBookmarked)
 
                 // 1. Text Boxes
                 val textBoxesArray = pageObj.optJSONArray("textBoxes")

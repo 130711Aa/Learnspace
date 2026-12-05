@@ -135,6 +135,7 @@ import com.lernspace.app.ui.workspace.components.NoteContextualSubToolbar
 import com.lernspace.app.ui.workspace.components.NoteFloatingToolbar
 import com.lernspace.app.ui.workspace.components.NotePrimaryToolsRow
 import com.lernspace.app.ui.workspace.components.GoodnotesDocumentTabsBar
+import com.lernspace.app.ui.workspace.components.AddPagePosition
 import com.lernspace.app.ui.workspace.components.GoodnotesNavigationBar
 import com.lernspace.app.ui.workspace.components.GoodnotesFloatingToolOverlay
 import com.lernspace.app.ui.workspace.components.PaperBackground
@@ -669,12 +670,18 @@ class NotePaneState(
         }
     }
 
-    fun addNewPage() {
+    fun addNewPage(position: AddPagePosition = AddPagePosition.END) {
         saveActivePageData(immediate = true)
-        val newPage = NotePageData(pageIndex = note.pages.size)
-        note.pages.add(newPage)
+        val insertIndex = when (position) {
+            AddPagePosition.BEFORE -> currentPageIndex.coerceIn(0, note.pages.size)
+            AddPagePosition.AFTER -> (currentPageIndex + 1).coerceIn(0, note.pages.size)
+            AddPagePosition.END -> note.pages.size
+        }
+        val newPage = NotePageData(pageIndex = insertIndex)
+        note.pages.add(insertIndex, newPage)
+        note.pages.forEachIndexed { idx, page -> page.pageIndex = idx }
         totalPages = note.pages.size
-        currentPageIndex = note.pages.size - 1
+        currentPageIndex = insertIndex
         note.lastOpenedPageIndex = currentPageIndex
         loadActivePageData(currentPageIndex)
         saveActivePageData(immediate = true)
@@ -1628,6 +1635,7 @@ fun NoteEditorScreen(
             onToggleReadOnlyMode = { isReadOnlyMode = !isReadOnlyMode },
             canAddPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE,
             onAddPage = { activeState.addNewPage() },
+            onAddPageAt = { pos -> activeState.addNewPage(pos) },
             currentPage = activeState.currentPageIndex + 1,
             totalPages = activeState.totalPages,
             isCurrentPageBookmarked = remember(bookmarkVersion, activeState.note.id, activeState.currentPageIndex) {
@@ -5610,6 +5618,7 @@ private fun UnifiedNoteTopBar(
     onToggleReadOnlyMode: () -> Unit = {},
     canAddPage: Boolean = false,
     onAddPage: () -> Unit = {},
+    onAddPageAt: (AddPagePosition) -> Unit = { onAddPage() },
     currentPage: Int = 1,
     totalPages: Int = 1,
     isCurrentPageBookmarked: Boolean = false,
@@ -5673,6 +5682,7 @@ private fun UnifiedNoteTopBar(
             onCloseSplit = onCloseSplit,
             canAddPage = canAddPage,
             onAddPage = onAddPage,
+            onAddPageAt = onAddPageAt,
             isExporting = isExporting,
             onExportPdf = onExportPdf,
             leftCanvasType = leftCanvasType,
@@ -6808,31 +6818,6 @@ private fun PageNavigatorBar(
                         tint = if (currentPage < totalPages) LernspaceDark else Color(0xFFCBD5E1),
                         modifier = Modifier.size(20.dp)
                     )
-                }
-            }
-
-            HorizontalDivider(
-                modifier = Modifier.width(22.dp).padding(vertical = 2.dp),
-                color = LernspaceBorder
-            )
-
-            // Add Page Button (+)
-            if (canAddPage) {
-                Surface(
-                    shape = CircleShape,
-                    color = LernspaceDark,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clickable(onClick = onAddPage)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Filled.Add,
-                            contentDescription = "Tambah Halaman",
-                            tint = Color.White,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                 }
             }
         }
