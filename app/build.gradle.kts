@@ -111,8 +111,9 @@ dependencies {
     implementation("androidx.ink:ink-geometry-compose:1.0.0")
     implementation("androidx.input:input-motionprediction:1.0.1")
 
-    // ML Kit Text OCR
+    // ML Kit Text OCR & Digital Ink Handwriting Recognition
     implementation("com.google.mlkit:text-recognition:16.0.0")
+    implementation("com.google.mlkit:digital-ink-recognition:18.1.0")
 
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)

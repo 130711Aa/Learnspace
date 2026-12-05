@@ -61,6 +61,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -109,6 +111,8 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import com.lernspace.app.core.ai.GeminiApiClient
 import com.lernspace.app.core.ai.HandwrittenNoteRecognizer
+import com.lernspace.app.core.ai.PageSearchIndex
+import com.lernspace.app.core.ai.SearchableTextSegment
 import com.lernspace.app.core.document.DocumentToPdfConverter
 import com.lernspace.app.core.math.MathPlotHelper
 import com.lernspace.app.core.audio.NoteAudioController
@@ -315,6 +319,12 @@ class NotePaneState(
         interactiveModules.clear()
         interactiveModules.addAll(snapshot.interactiveModules.map { it.copy(isSelected = false) })
         lassoSelection = null
+        if (searchHighlightPageIndex == currentPageIndex && searchHighlightBoxes.isNotEmpty()) {
+            val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
+            if (currentSig != searchHighlightStrokeSig) {
+                clearSearchHighlights()
+            }
+        }
     }
 
     var pdfPageBitmap by mutableStateOf<ImageBitmap?>(null)
@@ -341,6 +351,61 @@ class NotePaneState(
     var scale by mutableFloatStateOf(1f)
     var panX by mutableFloatStateOf(0f)
     var panY by mutableFloatStateOf(0f)
+    var lastViewportSize by mutableStateOf(IntSize.Zero)
+
+    // In-Note Search Highlight State
+    var searchHighlightQuery by mutableStateOf("")
+    var searchHighlightPageIndex by mutableIntStateOf(-1)
+    var searchHighlightBoxes by mutableStateOf<List<SearchableTextSegment>>(emptyList())
+    var searchHighlightActiveIndex by mutableIntStateOf(0)
+    var searchHighlightStrokeSig by mutableStateOf("")
+
+    fun focusSearchHighlight(index: Int) {
+        if (searchHighlightBoxes.isEmpty()) return
+        val clamped = index.coerceIn(0, searchHighlightBoxes.lastIndex)
+        searchHighlightActiveIndex = clamped
+        val box = searchHighlightBoxes[clamped]
+        val centerX = (box.minX + box.maxX) * 0.5f
+        val centerY = (box.minY + box.maxY) * 0.5f
+        val vw = lastViewportSize.width.toFloat()
+        val vh = lastViewportSize.height.toFloat()
+        if (vw > 0f && vh > 0f) {
+            val topClearance = (vh * 0.14f).coerceAtLeast(110f)
+            val bottomClearance = (vh * 0.14f).coerceAtLeast(110f)
+            val safeCenterY = topClearance + ((vh - topClearance - bottomClearance).coerceAtLeast(40f)) * 0.5f
+            var targetPanX = vw * 0.5f - centerX * scale
+            var targetPanY = safeCenterY - centerY * scale
+
+            if (canvasType != NoteCanvasType.INFINITE_SCRATCHPAD && canvasType != NoteCanvasType.DOC_DOCUMENT) {
+                val sheetW = activePageWidth() * scale
+                val sheetH = activePageHeight() * scale
+                targetPanX = if (sheetW <= vw - 24f) {
+                    (vw - sheetW) * 0.5f
+                } else {
+                    val minX = vw - sheetW - 36f
+                    val maxX = 36f
+                    if (minX <= maxX) targetPanX.coerceIn(minX, maxX) else (vw - sheetW) * 0.5f
+                }
+                targetPanY = if (sheetH <= vh - 120f) {
+                    (vh - sheetH) * 0.5f
+                } else {
+                    val minY = vh - sheetH - bottomClearance
+                    val maxY = 105f
+                    if (minY <= maxY) targetPanY.coerceIn(minY, maxY) else (vh - sheetH) * 0.5f
+                }
+            }
+            panX = targetPanX
+            panY = targetPanY
+        }
+    }
+
+    fun clearSearchHighlights() {
+        searchHighlightQuery = ""
+        searchHighlightPageIndex = -1
+        searchHighlightBoxes = emptyList()
+        searchHighlightActiveIndex = 0
+        searchHighlightStrokeSig = ""
+    }
 
     // Lasso Selection State
     var lassoSelection by mutableStateOf<LassoSelectionState?>(null)
@@ -352,6 +417,12 @@ class NotePaneState(
 
     fun saveActivePageData(immediate: Boolean = false) {
         if (isLoadingFromDisk) return
+        if (searchHighlightPageIndex == currentPageIndex && searchHighlightBoxes.isNotEmpty()) {
+            val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
+            if (currentSig != searchHighlightStrokeSig) {
+                clearSearchHighlights()
+            }
+        }
         while (note.pages.size <= currentPageIndex) {
             note.pages.add(NotePageData(pageIndex = note.pages.size))
         }
@@ -1127,7 +1198,10 @@ fun NoteEditorScreen(
     var showSearchNoteDialog by remember { mutableStateOf(false) }
 
     BackHandler {
-        if (showAiAssistantPanel) {
+        if (showSearchNoteDialog) {
+            showSearchNoteDialog = false
+            activeState.clearSearchHighlights()
+        } else if (showAiAssistantPanel) {
             showAiAssistantPanel = false
         } else if (secondaryNote != null) {
             handleCloseSplit()
@@ -1570,7 +1644,14 @@ fun NoteEditorScreen(
             canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
             onDeletePage = { activeState.deleteCurrentPage() },
             onToggleZoomBox = { zoomBoxToggleCount++ },
-            onOpenSearch = { showSearchNoteDialog = true },
+            onOpenSearch = {
+                if (showSearchNoteDialog) {
+                    showSearchNoteDialog = false
+                    activeState.clearSearchHighlights()
+                } else {
+                    showSearchNoteDialog = true
+                }
+            },
             openTabs = openTabs,
             activeTabNoteId = activeTabNoteId,
             onSelectTab = { tabNote ->
@@ -1950,94 +2031,23 @@ fun NoteEditorScreen(
             )
         }
 
-        // ── 3c. MODAL DIALOG: Search in Note / Jump to Page ──
-        if (showSearchNoteDialog) {
-            var searchText by remember { mutableStateOf("") }
-            val queryTrimmed = searchText.trim()
-            val pageMatches = remember(queryTrimmed, activeState.note.pages.size, activeState.textBoxes.size) {
-                if (queryTrimmed.isBlank()) {
-                    activeState.note.pages.mapIndexed { idx, page ->
-                        Triple(idx, "Halaman ${idx + 1}", "${page.textBoxes.size} teks • ${page.strokes.size} coretan")
-                    }
-                } else {
-                    buildList {
-                        activeState.note.pages.forEachIndexed { idx, page ->
-                            val matchingText = page.textBoxes.firstOrNull {
-                                it.text.contains(queryTrimmed, ignoreCase = true)
-                            }?.text
-                            val pageNumMatch = "halaman ${idx + 1}".contains(queryTrimmed, ignoreCase = true) ||
-                                (idx + 1).toString() == queryTrimmed
-                            if (matchingText != null || pageNumMatch) {
-                                add(
-                                    Triple(
-                                        idx,
-                                        "Halaman ${idx + 1}",
-                                        matchingText?.take(80)?.replace('\n', ' ') ?: "${page.textBoxes.size} teks • ${page.strokes.size} coretan"
-                                    )
-                                )
-                            }
-                        }
-                    }
+        // ── 3c. FLOATING SEARCH BAR: Non-blocking, draggable, live handwriting & text search ──
+        AnimatedVisibility(
+            visible = showSearchNoteDialog,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically(),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 92.dp, end = 16.dp)
+                .zIndex(25f)
+        ) {
+            FloatingNoteSearchBar(
+                activeState = activeState,
+                onClose = {
+                    showSearchNoteDialog = false
+                    activeState.clearSearchHighlights()
                 }
-            }
-            AlertDialog(
-                onDismissRequest = { showSearchNoteDialog = false },
-                title = { Text("Cari di Catatan", fontWeight = FontWeight.Bold, color = LernspaceDark) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        OutlinedTextField(
-                            value = searchText,
-                            onValueChange = { searchText = it },
-                            placeholder = { Text("Ketik teks atau nomor halaman...") },
-                            leadingIcon = { Icon(Icons.Filled.Search, null, tint = AccentBlue) },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                        LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 260.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            items(pageMatches) { (pageIdx, title, subtitle) ->
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (pageIdx == activeState.currentPageIndex) AccentBlue.copy(alpha = 0.1f) else Color(0xFFF8FAFC),
-                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable {
-                                            activeState.goToPage(pageIdx)
-                                            showSearchNoteDialog = false
-                                        }
-                                ) {
-                                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
-                                        Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-                                        Text(subtitle, fontSize = 11.5.sp, color = Color(0xFF64748B), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                            }
-                            if (pageMatches.isEmpty()) {
-                                item {
-                                    Text(
-                                        "Tidak ada hasil untuk \"$queryTrimmed\"",
-                                        fontSize = 12.5.sp,
-                                        color = Color(0xFF94A3B8),
-                                        modifier = Modifier.padding(vertical = 12.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showSearchNoteDialog = false }) {
-                        Text("Tutup")
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                containerColor = Color.White
             )
         }
 
@@ -2774,7 +2784,10 @@ private fun NotePaneViewport(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .onSizeChanged { viewportSize = it }
+                .onSizeChanged {
+                    viewportSize = it
+                    state.lastViewportSize = it
+                }
                 .pointerInput(state.note.id, isFingerDrawing, activeTool) {
                     awaitEachGesture {
                         val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
@@ -3370,6 +3383,39 @@ private fun NotePaneViewport(
                 movingPivotProvider = { lassoScalePivot },
                 modifier = Modifier.fillMaxSize().clipToBounds().zIndex(1f)
             )
+
+            // Search Highlight Overlay (marks exact handwriting / text box locations)
+            if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
+                androidx.compose.foundation.Canvas(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .zIndex(3f)
+                ) {
+                    state.searchHighlightBoxes.forEachIndexed { idx, seg ->
+                        val left = state.panX + seg.minX * state.scale
+                        val top = state.panY + seg.minY * state.scale
+                        val width = ((seg.maxX - seg.minX) * state.scale).coerceAtLeast(24f)
+                        val height = ((seg.maxY - seg.minY) * state.scale).coerceAtLeast(20f)
+                        val isFocused = idx == state.searchHighlightActiveIndex
+                        drawRoundRect(
+                            color = if (isFocused) Color(0xFFFACC15).copy(alpha = 0.44f) else Color(0xFFFDE047).copy(alpha = 0.28f),
+                            topLeft = Offset(left, top),
+                            size = androidx.compose.ui.geometry.Size(width, height),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                        )
+                        drawRoundRect(
+                            color = if (isFocused) Color(0xFFEA580C) else Color(0xFFEAB308),
+                            topLeft = Offset(left, top),
+                            size = androidx.compose.ui.geometry.Size(width, height),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                                width = if (isFocused) 2.5.dp.toPx() else 1.5.dp.toPx()
+                            )
+                        )
+                    }
+                }
+            }
 
             if (state.isLoadingFromDisk) {
                 Box(
@@ -5089,6 +5135,66 @@ private fun NotePaneViewport(
                     .zIndex(15f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )
+        }
+
+        // Bottom Search Navigator Pill placed OUTSIDE the pan/zoom Box so finger & stylus taps always work
+        if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = Color(0xFF0F172A).copy(alpha = 0.94f),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 18.dp)
+                    .zIndex(22f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Search,
+                        contentDescription = null,
+                        tint = Color(0xFFFACC15),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "\"${state.searchHighlightQuery}\" • ${state.searchHighlightActiveIndex + 1}/${state.searchHighlightBoxes.size}",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (state.searchHighlightBoxes.size > 1) {
+                        IconButton(
+                            onClick = {
+                                val total = state.searchHighlightBoxes.size
+                                state.focusSearchHighlight((state.searchHighlightActiveIndex - 1 + total) % total)
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Sebelumnya", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = {
+                                val total = state.searchHighlightBoxes.size
+                                state.focusSearchHighlight((state.searchHighlightActiveIndex + 1) % total)
+                            },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Berikutnya", tint = Color.White, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    IconButton(
+                        onClick = { state.clearSearchHighlights() },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup sorotan", tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
 
         // ── 4. Zoom Box (Kotak Zoom Tulis ala GoodNotes) ──
@@ -7378,4 +7484,462 @@ private fun SplitNotePickerDialog(
         shape = RoundedCornerShape(20.dp),
         containerColor = Color.White
     )
+}
+
+private data class FloatingSearchMatchItem(
+    val pageIndex: Int,
+    val segment: SearchableTextSegment,
+    val snippet: String,
+    val sourceLabel: String
+)
+
+@Composable
+private fun FloatingNoteSearchBar(
+    activeState: NotePaneState,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val focusRequester = remember { FocusRequester() }
+    var searchText by remember(activeState.note.id) { mutableStateOf("") }
+    var handwritingByPageId by remember(activeState.note.id) {
+        mutableStateOf<Map<String, PageSearchIndex>>(emptyMap())
+    }
+    var ocrProgress by remember(activeState.note.id) { mutableStateOf<Pair<Int, Int>?>(null) }
+    var isResultsExpanded by remember { mutableStateOf(true) }
+    var dragOffset by remember { mutableStateOf(Offset.Zero) }
+    var activeGlobalMatchIndex by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(Unit) {
+        delay(80)
+        try {
+            focusRequester.requestFocus()
+        } catch (_: Exception) {}
+    }
+
+    val pagesSearchSignature = HandwrittenNoteRecognizer.computePagesSignature(
+        pages = activeState.note.pages,
+        activePageIndex = activeState.currentPageIndex,
+        activeStrokes = activeState.strokes
+    )
+
+    LaunchedEffect(activeState.note.id, pagesSearchSignature) {
+        activeState.saveActivePageData(immediate = true)
+        val pagesSnapshot = activeState.note.pages.toList()
+        val recognizedMap = HandwrittenNoteRecognizer.recognizePagesForSearch(
+            noteId = activeState.note.id,
+            pages = pagesSnapshot,
+            context = context,
+            priorityPageIndex = activeState.currentPageIndex,
+            onPageReady = { pageId, pageIndexData, done, total ->
+                handwritingByPageId = handwritingByPageId + (pageId to pageIndexData)
+                ocrProgress = if (total > 0 && done < total) done to total else null
+            }
+        )
+        handwritingByPageId = recognizedMap
+        ocrProgress = null
+    }
+
+    val queryTrimmed = searchText.trim()
+
+    // Flat list of every individual match across all pages (used for ▲ / ▼ stepping & canvas boxes)
+    val allMatches = remember(
+        queryTrimmed,
+        activeState.note.pages.size,
+        activeState.textBoxes.size,
+        handwritingByPageId
+    ) {
+        if (queryTrimmed.isBlank()) {
+            emptyList()
+        } else {
+            buildList {
+                activeState.note.pages.forEachIndexed { idx, page ->
+                    val hwIdx = handwritingByPageId[page.id]
+                    if (hwIdx != null) {
+                        val boxes = HandwrittenNoteRecognizer.findMatchingWorldBoxes(hwIdx, queryTrimmed)
+                        val hwFull = hwIdx.fullText
+                        boxes.forEach { box ->
+                            val hitPos = hwFull.indexOf(queryTrimmed, ignoreCase = true)
+                            val excerpt = if (hitPos >= 0) {
+                                val start = (hitPos - 18).coerceAtLeast(0)
+                                val end = (hitPos + queryTrimmed.length + 36).coerceAtMost(hwFull.length)
+                                val prefix = if (start > 0) "…" else ""
+                                val suffix = if (end < hwFull.length) "…" else ""
+                                (prefix + hwFull.substring(start, end) + suffix).replace('\n', ' ')
+                            } else {
+                                box.text
+                            }
+                            add(
+                                FloatingSearchMatchItem(
+                                    pageIndex = idx,
+                                    segment = box,
+                                    snippet = excerpt,
+                                    sourceLabel = "Tulisan Tangan"
+                                )
+                            )
+                        }
+                    }
+                    page.textBoxes.forEach { tb ->
+                        if (tb.text.contains(queryTrimmed, ignoreCase = true)) {
+                            add(
+                                FloatingSearchMatchItem(
+                                    pageIndex = idx,
+                                    segment = SearchableTextSegment(
+                                        text = tb.text,
+                                        minX = tb.x,
+                                        minY = tb.y,
+                                        maxX = tb.x + tb.width,
+                                        maxY = tb.y + 48f
+                                    ),
+                                    snippet = tb.text.take(70).replace('\n', ' '),
+                                    sourceLabel = "Kotak Teks"
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Page-level rows for the compact dropdown list
+    val pageRows = remember(
+        queryTrimmed,
+        activeState.note.pages.size,
+        activeState.textBoxes.size,
+        handwritingByPageId,
+        allMatches
+    ) {
+        if (queryTrimmed.isBlank()) {
+            activeState.note.pages.mapIndexed { idx, page ->
+                val hwPreview = handwritingByPageId[page.id]?.fullText?.replace('\n', ' ')?.trim().orEmpty()
+                val summary = if (hwPreview.isNotBlank()) {
+                    hwPreview.take(64)
+                } else {
+                    "${page.textBoxes.size} teks • ${page.strokes.size} coretan"
+                }
+                Triple(idx, "Halaman ${idx + 1}", summary to null as String?)
+            }
+        } else {
+            val grouped = allMatches.groupBy { it.pageIndex }
+            buildList {
+                activeState.note.pages.forEachIndexed { idx, page ->
+                    val pageHits = grouped[idx].orEmpty()
+                    val pageNumMatch = "halaman ${idx + 1}".contains(queryTrimmed, ignoreCase = true) ||
+                        (idx + 1).toString() == queryTrimmed
+                    if (pageHits.isNotEmpty()) {
+                        val firstHit = pageHits.first()
+                        val badge = if (pageHits.size > 1) {
+                            "${pageHits.size}x • ${firstHit.sourceLabel}"
+                        } else {
+                            firstHit.sourceLabel
+                        }
+                        add(Triple(idx, "Halaman ${idx + 1}", firstHit.snippet to badge))
+                    } else if (pageNumMatch) {
+                        add(
+                            Triple(
+                                idx,
+                                "Halaman ${idx + 1}",
+                                "${page.textBoxes.size} teks • ${page.strokes.size} coretan" to null
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun jumpToGlobalMatch(targetIdx: Int) {
+        if (allMatches.isEmpty()) return
+        val wrapped = ((targetIdx % allMatches.size) + allMatches.size) % allMatches.size
+        activeGlobalMatchIndex = wrapped
+        val match = allMatches[wrapped]
+        if (activeState.currentPageIndex != match.pageIndex) {
+            activeState.goToPage(match.pageIndex)
+        }
+        val pageMatches = allMatches.filter { it.pageIndex == match.pageIndex }
+        val localIdx = pageMatches.indexOf(match).coerceAtLeast(0)
+        activeState.searchHighlightQuery = queryTrimmed
+        activeState.searchHighlightPageIndex = match.pageIndex
+        activeState.searchHighlightBoxes = pageMatches.map { it.segment }
+        activeState.searchHighlightStrokeSig = HandwrittenNoteRecognizer.computeInkSignature(activeState.strokes)
+        activeState.focusSearchHighlight(localIdx)
+    }
+
+    // Live auto-highlight & auto-focus as user types or OCR results stream in
+    LaunchedEffect(queryTrimmed, allMatches) {
+        if (queryTrimmed.isBlank()) {
+            activeState.clearSearchHighlights()
+            activeGlobalMatchIndex = 0
+            return@LaunchedEffect
+        }
+        delay(120)
+        if (allMatches.isNotEmpty()) {
+            val preferredIdx = allMatches.indexOfFirst { it.pageIndex == activeState.currentPageIndex }
+                .takeIf { it >= 0 } ?: 0
+            jumpToGlobalMatch(preferredIdx)
+        } else {
+            activeState.clearSearchHighlights()
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = Color.White.copy(alpha = 0.97f),
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, Color(0xFFD8E4F8)),
+        modifier = modifier
+            .offset { IntOffset(dragOffset.x.roundToInt(), dragOffset.y.roundToInt()) }
+            .widthIn(min = 310.dp, max = 380.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+            // ── Top Compact Search Row (always visible, draggable) ──
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .pointerInput(Unit) {
+                            detectDragGestures { change, dragAmount ->
+                                change.consume()
+                                dragOffset += dragAmount
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.DragIndicator,
+                        contentDescription = "Geser kotak cari",
+                        tint = Color(0xFF94A3B8),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(17.dp)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 4.dp, vertical = 6.dp),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    if (searchText.isEmpty()) {
+                        Text(
+                            text = "Cari tulisan tangan / hal...",
+                            fontSize = 13.sp,
+                            color = Color(0xFF94A3B8),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    BasicTextField(
+                        value = searchText,
+                        onValueChange = {
+                            searchText = it
+                            isResultsExpanded = true
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = Color(0xFF0F172A)
+                        ),
+                        cursorBrush = SolidColor(AccentBlue),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester)
+                    )
+                }
+
+                if (searchText.isNotEmpty()) {
+                    IconButton(
+                        onClick = {
+                            searchText = ""
+                            activeState.clearSearchHighlights()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Backspace,
+                            contentDescription = "Hapus teks",
+                            tint = Color(0xFF94A3B8),
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+
+                if (queryTrimmed.isNotBlank()) {
+                    Text(
+                        text = if (allMatches.isNotEmpty()) "${activeGlobalMatchIndex + 1}/${allMatches.size}" else "0",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (allMatches.isNotEmpty()) AccentBlue else Color(0xFFEF4444),
+                        modifier = Modifier.padding(horizontal = 3.dp)
+                    )
+                    IconButton(
+                        onClick = { jumpToGlobalMatch(activeGlobalMatchIndex - 1) },
+                        enabled = allMatches.isNotEmpty(),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowUp,
+                            contentDescription = "Hasil sebelumnya",
+                            tint = if (allMatches.isNotEmpty()) Color(0xFF0F172A) else Color(0xFFCBD5E1),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { jumpToGlobalMatch(activeGlobalMatchIndex + 1) },
+                        enabled = allMatches.isNotEmpty(),
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Hasil berikutnya",
+                            tint = if (allMatches.isNotEmpty()) Color(0xFF0F172A) else Color(0xFFCBD5E1),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = { isResultsExpanded = !isResultsExpanded },
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isResultsExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (isResultsExpanded) "Lipat daftar" else "Buka daftar",
+                        tint = Color(0xFF475569),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(30.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Tutup pencarian",
+                        tint = Color(0xFF475569),
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            }
+
+            // ── Compact Progress Line (only when uncached pages are scanning) ──
+            ocrProgress?.let { (done, total) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 2.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(12.dp),
+                        strokeWidth = 1.8.dp,
+                        color = AccentBlue
+                    )
+                    Text(
+                        text = "Memindai tulisan tangan ($done/$total halaman)...",
+                        fontSize = 11.sp,
+                        color = Color(0xFF64748B)
+                    )
+                }
+            }
+
+            // ── Compact Expandable Results List ──
+            AnimatedVisibility(visible = isResultsExpanded) {
+                Column(modifier = Modifier.padding(top = 6.dp)) {
+                    HorizontalDivider(color = Color(0xFFE2E8F0))
+                    Spacer(modifier = Modifier.height(6.dp))
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 190.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        items(pageRows) { (pageIdx, title, subtitleAndBadge) ->
+                            val (subtitle, sourceBadge) = subtitleAndBadge
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (pageIdx == activeState.currentPageIndex) AccentBlue.copy(alpha = 0.09f) else Color(0xFFF8FAFC),
+                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        if (queryTrimmed.isNotBlank()) {
+                                            val firstMatchOnPage = allMatches.indexOfFirst { it.pageIndex == pageIdx }
+                                            if (firstMatchOnPage >= 0) {
+                                                jumpToGlobalMatch(firstMatchOnPage)
+                                            } else {
+                                                activeState.goToPage(pageIdx)
+                                            }
+                                        } else {
+                                            activeState.clearSearchHighlights()
+                                            activeState.goToPage(pageIdx)
+                                        }
+                                        isResultsExpanded = false
+                                    }
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color(0xFF0F172A)
+                                        )
+                                        if (sourceBadge != null) {
+                                            Surface(
+                                                shape = RoundedCornerShape(5.dp),
+                                                color = AccentBlue.copy(alpha = 0.12f)
+                                            ) {
+                                                Text(
+                                                    text = sourceBadge,
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = AccentBlue,
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = subtitle,
+                                        fontSize = 11.sp,
+                                        color = Color(0xFF64748B),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                        if (pageRows.isEmpty()) {
+                            item {
+                                Text(
+                                    text = if (ocrProgress != null) "Sedang mencari \"$queryTrimmed\"..." else "Tidak ada hasil untuk \"$queryTrimmed\"",
+                                    fontSize = 12.sp,
+                                    color = Color(0xFF94A3B8),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

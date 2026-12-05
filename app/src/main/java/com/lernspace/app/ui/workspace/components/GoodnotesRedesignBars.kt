@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -426,9 +427,7 @@ fun GoodnotesNavigationBar(
                         Icon(
                             painter = painterResource(R.drawable.ic_fn_pencil_ruler),
                             contentDescription = "Alat Tulis",
-                            tint = if (isWritingToolActive) {
-                                if (activeTool == NoteTool.HIGHLIGHTER) Color(0xFFD97706) else penColor
-                            } else tint,
+                            tint = if (isWritingToolActive) Color(0xFF0F172A) else tint,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -1814,10 +1813,12 @@ private fun ActiveToolMenuContent(
             val isFountainActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.PRESSURE_PEN
             val isMarkerActive = activeTool == NoteTool.PEN && penBrushType == PenBrushType.MARKER
             val isHighlighterActive = activeTool == NoteTool.HIGHLIGHTER
+            val effectivePenIconTint = if (penColor.luminance() > 0.85f) Color(0xFF0F172A) else penColor
+            val effectivePenHighlight = if (penColor.luminance() > 0.85f) Color(0xFFE2E8F0) else penColor.copy(alpha = 0.14f)
 
             QuickToolPillButton(
                 isSelected = isFountainActive,
-                highlightColor = Color(0xFFCFFAFE),
+                highlightColor = effectivePenHighlight,
                 showChevron = isFountainActive,
                 onClick = {
                     if (isFountainActive) {
@@ -1831,14 +1832,14 @@ private fun ActiveToolMenuContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_fn_pen_nib),
                     contentDescription = "Fountain Pen",
-                    tint = if (isFountainActive) Color(0xFF0F172A) else Color(0xFF475569),
+                    tint = if (isFountainActive) effectivePenIconTint else Color(0xFF475569),
                     modifier = Modifier.size(16.dp)
                 )
             }
 
             QuickToolPillButton(
                 isSelected = isMarkerActive,
-                highlightColor = Color(0xFFDCEBFF),
+                highlightColor = effectivePenHighlight,
                 showChevron = isMarkerActive,
                 onClick = {
                     if (isMarkerActive) {
@@ -1852,7 +1853,7 @@ private fun ActiveToolMenuContent(
                 Icon(
                     painter = painterResource(R.drawable.ic_fn_pencil),
                     contentDescription = "Ballpoint / Marker",
-                    tint = if (isMarkerActive) Color(0xFF1D4ED8) else Color(0xFF475569),
+                    tint = if (isMarkerActive) effectivePenIconTint else Color(0xFF475569),
                     modifier = Modifier.size(16.dp)
                 )
             }

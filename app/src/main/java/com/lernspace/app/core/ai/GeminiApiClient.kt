@@ -284,6 +284,67 @@ object GeminiApiClient {
     }
 
     /**
+     * Transcribes a clean full-page handwriting bitmap line-by-line with normalized 0..1000
+     * [ymin, xmin, ymax, xmax] bounding boxes so client-side vector WordBoxes can snap to exact strokes.
+     */
+    suspend fun transcribeHandwritingWithBoxes(
+        bitmap: Bitmap
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val schema = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().put(
+                    "lines",
+                    JSONObject().apply {
+                        put("type", "ARRAY")
+                        put(
+                            "items",
+                            JSONObject().apply {
+                                put("type", "OBJECT")
+                                put(
+                                    "properties",
+                                    JSONObject()
+                                        .put("text", JSONObject().put("type", "STRING"))
+                                        .put(
+                                            "box_2d",
+                                            JSONObject().apply {
+                                                put("type", "ARRAY")
+                                                put("items", JSONObject().put("type", "INTEGER"))
+                                            }
+                                        )
+                                )
+                                put("required", JSONArray().put("text").put("box_2d"))
+                            }
+                        )
+                    }
+                )
+            )
+            put("required", JSONArray().put("lines"))
+        }
+        val parts = buildPartsWithImages(
+            userPrompt = "Transkripsikan setiap baris atau kolom tulisan tangan secara terpisah beserta koordinat box_2d [ymin, xmin, ymax, xmax] (skala 0-1000).",
+            imageBitmaps = listOf(bitmap),
+            jpegQuality = 80
+        )
+        callGenerateContent(
+            systemPrompt = """
+                Kamu adalah mesin OCR tulisan tangan yang sangat akurat.
+                Baca setiap baris atau frasa tulisan tangan pada gambar ini (Bahasa Indonesia, Inggris, istilah sains, angka, rumus kimia/matematika).
+                Jika ada kolom kiri dan kanan pada baris yang sama, pisahkan menjadi item tersendiri sesuai letaknya masing-masing.
+                Kembalikan JSON dengan array "lines". Setiap item memiliki:
+                - "text": teks persis yang tertulis pada baris/frasa tersebut
+                - "box_2d": [ymin, xmin, ymax, xmax] dalam koordinat normalisasi 0..1000 relatif terhadap gambar.
+                Jangan mengarang teks yang tidak ada di gambar.
+            """.trimIndent(),
+            parts = parts,
+            expectJson = true,
+            temperature = 0.1,
+            customSchema = schema
+        )
+    }
+
+    /**
      * Streams Gemini response tokens via SSE (`streamGenerateContent?alt=sse`) so the UI
      * renders the first words within ~1-2 seconds instead of waiting for full completion.
      */
