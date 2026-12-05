@@ -93,6 +93,7 @@ fun GoodnotesDocumentTabsBar(
     isSplitMode: Boolean,
     splitRightNoteId: String?,
     splitRightTitle: String?,
+    tabSplitTitles: Map<String, String> = emptyMap(),
     onSelectTab: (NoteUiModel) -> Unit,
     onCloseTab: (NoteUiModel) -> Unit,
     onOpenNoteInfo: () -> Unit,
@@ -131,12 +132,20 @@ fun GoodnotesDocumentTabsBar(
                 )
             }
 
-            // Browser-style Document Tabs
+            // Browser-style Document Tabs (a split-screen pair renders as 1 unified tab)
             openTabs.forEach { tabNote ->
                 val isTabActive = tabNote.id == activeTabNoteId
+                val splitPartnerTitle = tabSplitTitles[tabNote.id]
+                val isSplitTab = splitPartnerTitle != null
+                val tabTitle = if (isSplitTab) {
+                    "${tabNote.title.ifBlank { "My Document" }} | ${splitPartnerTitle!!.ifBlank { "Split" }}"
+                } else {
+                    tabNote.title.ifBlank { "My Document" }
+                }
                 DocumentTabItem(
-                    title = tabNote.title.ifBlank { "My Document" },
+                    title = tabTitle,
                     isActive = isTabActive,
+                    isSplitTab = isSplitTab,
                     showDropdown = isTabActive,
                     onClick = {
                         if (isTabActive) {
@@ -146,19 +155,7 @@ fun GoodnotesDocumentTabsBar(
                         }
                     },
                     onClose = { onCloseTab(tabNote) },
-                    modifier = Modifier.width(176.dp)
-                )
-            }
-
-            // Optional Split-Screen Secondary Tab indicator
-            if (isSplitMode && splitRightNoteId != null && openTabs.none { it.id == splitRightNoteId }) {
-                DocumentTabItem(
-                    title = splitRightTitle?.ifBlank { "Split View" } ?: "Split View",
-                    isActive = false,
-                    showDropdown = false,
-                    onClick = {},
-                    onClose = onCloseSplit,
-                    modifier = Modifier.width(176.dp)
+                    modifier = Modifier.width(if (isSplitTab) 220.dp else 176.dp)
                 )
             }
 
@@ -188,6 +185,7 @@ fun GoodnotesDocumentTabsBar(
 private fun DocumentTabItem(
     title: String,
     isActive: Boolean,
+    isSplitTab: Boolean = false,
     showDropdown: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
@@ -209,6 +207,14 @@ private fun DocumentTabItem(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
+            if (isSplitTab) {
+                Icon(
+                    imageVector = Icons.Filled.VerticalSplit,
+                    contentDescription = "Split Screen Tab",
+                    tint = Color.White.copy(alpha = if (isActive) 0.9f else 0.65f),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
             Text(
                 text = title,
                 color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
@@ -304,69 +310,6 @@ fun GoodnotesNavigationBar(
     var showAccessoriesMenu by remember { mutableStateOf(false) }
     var showAddPageMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
-    var showTemplateDialog by remember { mutableStateOf(false) }
-
-    if (showTemplateDialog) {
-        AlertDialog(
-            onDismissRequest = { showTemplateDialog = false },
-            containerColor = Color.White,
-            title = {
-                Text(
-                    text = "Pilih Template Kertas",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = LernspaceDark
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PaperStyle.values().forEach { style ->
-                        val selected = leftPaperStyle == style
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = if (selected) AccentBlue.copy(alpha = 0.12f) else Color(0xFFF8FAFC),
-                            border = BorderStroke(
-                                width = if (selected) 1.5.dp else 1.dp,
-                                color = if (selected) AccentBlue else Color(0xFFE2E8F0)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    onLeftChangePaperStyle(style)
-                                    showTemplateDialog = false
-                                }
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = style.displayName,
-                                    fontSize = 13.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) AccentBlue else LernspaceDark
-                                )
-                                if (selected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Check,
-                                        contentDescription = null,
-                                        tint = AccentBlue,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showTemplateDialog = false }) {
-                    Text("Tutup")
-                }
-            }
-        )
-    }
 
     Surface(
         color = GoodnotesNavBarBlue,
@@ -736,18 +679,6 @@ fun GoodnotesNavigationBar(
                                     onClick = {
                                         showMoreMenu = false
                                         onDuplicatePage()
-                                    }
-                                )
-                            }
-                            if (leftCanvasType != NoteCanvasType.PDF_DOCUMENT && leftCanvasType != NoteCanvasType.DOC_DOCUMENT) {
-                                DropdownMenuItem(
-                                    text = { Text("Change Template", fontSize = 13.sp, color = LernspaceDark) },
-                                    leadingIcon = {
-                                        Icon(Icons.Filled.GridOn, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
-                                    },
-                                    onClick = {
-                                        showMoreMenu = false
-                                        showTemplateDialog = true
                                     }
                                 )
                             }

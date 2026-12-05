@@ -92,6 +92,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
@@ -109,6 +110,7 @@ import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
+import com.lernspace.app.R
 import com.lernspace.app.core.ai.GeminiApiClient
 import com.lernspace.app.core.ai.HandwrittenNoteRecognizer
 import com.lernspace.app.core.ai.PageSearchIndex
@@ -256,6 +258,24 @@ class NotePaneState(
         if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) maxOf(1, note.pdfTotalPages)
         else maxOf(1, note.pages.size)
     )
+    var bookmarkVersion by mutableIntStateOf(0)
+
+    fun isPageBookmarked(pageIndex: Int): Boolean {
+        @Suppress("UNUSED_VARIABLE")
+        val version = bookmarkVersion
+        return pageIndex in note.pages.indices && note.pages[pageIndex].isBookmarked
+    }
+
+    fun togglePageBookmark(pageIndex: Int = currentPageIndex) {
+        if (pageIndex !in 0 until totalPages) return
+        while (note.pages.size <= pageIndex) {
+            note.pages.add(NotePageData(pageIndex = note.pages.size))
+        }
+        val page = note.pages[pageIndex]
+        page.isBookmarked = !page.isBookmarked
+        bookmarkVersion++
+        saveActivePageData(immediate = false)
+    }
 
     val strokes = mutableStateListOf<Stroke>()
     val canvasStrokeRenderer = CanvasStrokeRenderer.create(true)
@@ -495,6 +515,7 @@ class NotePaneState(
                 if (diskContent.pages.isNotEmpty()) {
                     note.pages.clear()
                     note.pages.addAll(diskContent.pages)
+                    bookmarkVersion++
                     totalPages = if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) maxOf(1, note.pdfTotalPages) else maxOf(1, note.pages.size)
                     if (diskContent.lastOpenedPageIndex in 0 until note.pages.size) {
                         note.lastOpenedPageIndex = diskContent.lastOpenedPageIndex
@@ -683,6 +704,7 @@ class NotePaneState(
         totalPages = note.pages.size
         currentPageIndex = insertIndex
         note.lastOpenedPageIndex = currentPageIndex
+        bookmarkVersion++
         loadActivePageData(currentPageIndex)
         saveActivePageData(immediate = true)
     }
@@ -695,6 +717,7 @@ class NotePaneState(
             currentPageIndex = newIdx
             note.lastOpenedPageIndex = newIdx
             totalPages = note.pages.size
+            bookmarkVersion++
             loadActivePageData(newIdx)
             loadPdfPage()
             saveActivePageData(immediate = true)
@@ -715,6 +738,7 @@ class NotePaneState(
             totalPages = note.pages.size
             currentPageIndex = note.pages.size - 1
             note.lastOpenedPageIndex = currentPageIndex
+            bookmarkVersion++
             loadActivePageData(currentPageIndex)
             saveActivePageData(immediate = true)
         }
@@ -1080,12 +1104,14 @@ fun NoteEditorScreen(
     // Primary state (never reallocated, survives split and swap!)
     val primaryState = rememberNotePaneState(currentTabNote)
 
-    // Secondary note and state
-    var secondaryNote by remember { mutableStateOf<NoteUiModel?>(null) }
-    val secondaryState = secondaryNote?.let { rememberNotePaneState(it) }
-
-    // Swap state: if true, left pane is secondary, right pane is primary
-    var isSwapped by remember { mutableStateOf(false) }
+    // Per-tab split-screen pairs so each split-screen lives as 1 unified tab
+    val tabSecondaryNotes = remember(note.id) { mutableStateMapOf<String, NoteUiModel>() }
+    val tabSwapped = remember(note.id) { mutableStateMapOf<String, Boolean>() }
+    val secondaryNote = tabSecondaryNotes[currentTabNote.id]
+    val secondaryState = secondaryNote?.let {
+        key(it.id) { rememberNotePaneState(it) }
+    }
+    val isSwapped = tabSwapped[currentTabNote.id] == true
 
     // Active Note Tracking by Note ID
     var activeNoteId by remember(currentTabNote.id) { mutableStateOf(currentTabNote.id) }
@@ -1096,6 +1122,7 @@ fun NoteEditorScreen(
     // Split ratio: 0.20f to 0.80f (Default 50:50)
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
     var showSplitNoteDialog by remember { mutableStateOf(false) }
+    var isLoadingSplitNote by remember { mutableStateOf(false) }
     var showNewTabDialog by remember { mutableStateOf(false) }
 
     // Resolved Left and Right Pane States
@@ -1184,8 +1211,8 @@ fun NoteEditorScreen(
     fun handleCloseSplit() {
         secondaryState?.saveActivePageData(immediate = true)
         secondaryNote?.let { AcademicDatabaseManager.persistNote(it, immediate = true) }
-        secondaryNote = null
-        isSwapped = false
+        tabSecondaryNotes.remove(currentTabNote.id)
+        tabSwapped.remove(currentTabNote.id)
         activeNoteId = primaryState.note.id
     }
 
@@ -1200,7 +1227,6 @@ fun NoteEditorScreen(
     var isPageSidebarOpen by remember { mutableStateOf(false) }
     var isActiveToolBarOnRight by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
-    var bookmarkVersion by remember { mutableIntStateOf(0) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
     var showSearchNoteDialog by remember { mutableStateOf(false) }
 
@@ -1460,7 +1486,7 @@ fun NoteEditorScreen(
                             splitRatio = (splitRatio + ratioDelta).coerceIn(0.20f, 0.80f)
                         },
                         onDoubleTap = {
-                            isSwapped = !isSwapped
+                            tabSwapped[currentTabNote.id] = !isSwapped
                         },
                         modifier = Modifier.zIndex(2f)
                     )
@@ -1638,16 +1664,8 @@ fun NoteEditorScreen(
             onAddPageAt = { pos -> activeState.addNewPage(pos) },
             currentPage = activeState.currentPageIndex + 1,
             totalPages = activeState.totalPages,
-            isCurrentPageBookmarked = remember(bookmarkVersion, activeState.note.id, activeState.currentPageIndex) {
-                activeState.note.pages.getOrNull(activeState.currentPageIndex)?.isBookmarked == true
-            },
-            onToggleBookmark = {
-                activeState.note.pages.getOrNull(activeState.currentPageIndex)?.let { page ->
-                    page.isBookmarked = !page.isBookmarked
-                    bookmarkVersion++
-                    activeState.saveActivePageData(immediate = false)
-                }
-            },
+            isCurrentPageBookmarked = activeState.isPageBookmarked(activeState.currentPageIndex),
+            onToggleBookmark = { activeState.togglePageBookmark() },
             onDuplicatePage = { activeState.duplicatePage(activeState.currentPageIndex) },
             canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
             onDeletePage = { activeState.deleteCurrentPage() },
@@ -1662,8 +1680,10 @@ fun NoteEditorScreen(
             },
             openTabs = openTabs,
             activeTabNoteId = activeTabNoteId,
+            tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
             onSelectTab = { tabNote ->
                 primaryState.saveActivePageData(immediate = false)
+                secondaryState?.saveActivePageData(immediate = false)
                 activeTabNoteId = tabNote.id
                 activeNoteId = tabNote.id
             },
@@ -1671,6 +1691,14 @@ fun NoteEditorScreen(
                 if (openTabs.size <= 1) {
                     handleBack()
                 } else {
+                    if (tabNote.id == currentTabNote.id) {
+                        primaryState.saveActivePageData(immediate = true)
+                        secondaryState?.saveActivePageData(immediate = true)
+                    }
+                    tabSecondaryNotes.remove(tabNote.id)?.let { sec ->
+                        AcademicDatabaseManager.persistNote(sec, immediate = true)
+                    }
+                    tabSwapped.remove(tabNote.id)
                     val idx = openTabs.indexOfFirst { it.id == tabNote.id }
                     openTabs.removeAll { it.id == tabNote.id }
                     if (activeTabNoteId == tabNote.id) {
@@ -2066,6 +2094,7 @@ fun NoteEditorScreen(
                 availableNotes = AcademicWorkspaceState.notes,
                 onSelectNote = { selectedNote ->
                     primaryState.saveActivePageData(immediate = false)
+                    secondaryState?.saveActivePageData(immediate = false)
                     if (openTabs.none { it.id == selectedNote.id }) {
                         openTabs.add(selectedNote)
                     }
@@ -2075,6 +2104,7 @@ fun NoteEditorScreen(
                 },
                 onCreateScratchpad = {
                     primaryState.saveActivePageData()
+                    secondaryState?.saveActivePageData()
                     val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
                     val newDoc = NoteUiModel(
                         title = "Catatan Baru ${openTabs.size + 1}",
@@ -2102,27 +2132,79 @@ fun NoteEditorScreen(
                 currentNoteId = primaryState.note.id,
                 availableNotes = AcademicWorkspaceState.notes,
                 onSelectNote = { selectedNote ->
-                    primaryState.saveActivePageData()
-                    val pages = AcademicDatabaseManager.loadPagesForNote(selectedNote.id)
-                    if (pages != null && pages.isNotEmpty()) {
-                        selectedNote.pages.clear()
-                        selectedNote.pages.addAll(pages)
-                    }
-                    secondaryNote = selectedNote
-                    activeNoteId = selectedNote.id
-                    isSwapped = false
                     showSplitNoteDialog = false
+                    isLoadingSplitNote = true
+                    coroutineScope.launch {
+                        try {
+                            primaryState.saveActivePageData()
+                            val pages = withContext(Dispatchers.IO) {
+                                AcademicDatabaseManager.loadPagesForNote(selectedNote.id)
+                            }
+                            if (pages != null && pages.isNotEmpty()) {
+                                selectedNote.pages.clear()
+                                selectedNote.pages.addAll(pages)
+                            }
+                            tabSecondaryNotes[currentTabNote.id] = selectedNote
+                            tabSwapped[currentTabNote.id] = false
+                            activeNoteId = selectedNote.id
+                        } finally {
+                            isLoadingSplitNote = false
+                        }
+                    }
                 },
                 onCreateScratchpad = {
                     primaryState.saveActivePageData()
                     val newScratch = AcademicWorkspaceState.createScratchpad("Scratchpad Pembanding")
-                    secondaryNote = newScratch
+                    tabSecondaryNotes[currentTabNote.id] = newScratch
+                    tabSwapped[currentTabNote.id] = false
                     activeNoteId = newScratch.id
-                    isSwapped = false
                     showSplitNoteDialog = false
                 },
                 onDismiss = { showSplitNoteDialog = false }
             )
+        }
+
+        // ── Split-Screen Loading Animation Overlay ──
+        AnimatedVisibility(
+            visible = isLoadingSplitNote,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(50f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.25f))
+                    .clickable(enabled = false, onClick = {}),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.White,
+                    shadowElevation = 10.dp,
+                    border = BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 28.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentBlue,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = "Membuka split screen...",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark
+                        )
+                    }
+                }
+            }
         }
 
         // ── Tablet-First AI Study Assistant Side Panel (Full Height, Slides from Right) ──
@@ -5089,6 +5171,7 @@ private fun NotePaneViewport(
                 currentPageIndex = state.currentPageIndex,
                 totalPages = state.totalPages,
                 pages = state.note.pages,
+                bookmarkVersion = state.bookmarkVersion,
                 currentStrokes = state.strokes,
                 canvasType = state.canvasType,
                 paperStyle = state.paperStyle,
@@ -5098,6 +5181,7 @@ private fun NotePaneViewport(
                 canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
                 onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
                 onSelectPage = { targetIdx -> state.goToPage(targetIdx) },
+                onToggleBookmark = { targetIdx -> state.togglePageBookmark(targetIdx) },
                 onAddPage = { state.addNewPage() },
                 onDuplicatePage = { targetIdx -> state.duplicatePage(targetIdx) },
                 onDeletePage = { targetIdx ->
@@ -5127,6 +5211,9 @@ private fun NotePaneViewport(
                 currentPage = state.currentPageIndex + 1,
                 totalPages = state.totalPages,
                 pages = state.note.pages,
+                bookmarkVersion = state.bookmarkVersion,
+                isCurrentPageBookmarked = state.isPageBookmarked(state.currentPageIndex),
+                onToggleBookmark = { state.togglePageBookmark() },
                 canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
                 canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
                 isSidebarOpen = isPageSidebarOpen,
@@ -5630,6 +5717,7 @@ private fun UnifiedNoteTopBar(
     onOpenSearch: () -> Unit = {},
     openTabs: List<NoteUiModel> = emptyList(),
     activeTabNoteId: String = "",
+    tabSplitTitles: Map<String, String> = emptyMap(),
     onSelectTab: (NoteUiModel) -> Unit = {},
     onCloseTab: (NoteUiModel) -> Unit = {},
     onAddTab: () -> Unit = {},
@@ -5647,6 +5735,7 @@ private fun UnifiedNoteTopBar(
             isSplitMode = isSplitMode,
             splitRightNoteId = rightNoteId,
             splitRightTitle = rightTitle,
+            tabSplitTitles = tabSplitTitles,
             onSelectTab = onSelectTab,
             onCloseTab = onCloseTab,
             onOpenNoteInfo = onLeftEditLink,
@@ -6449,12 +6538,14 @@ private fun NeboPageThumbnailCard(
     isDarkPaper: Boolean,
     pdfUri: String?,
     onSelect: () -> Unit,
+    onToggleBookmark: (() -> Unit)? = null,
     onDuplicate: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var showOptionsMenu by remember { mutableStateOf(false) }
+    val isBookmarked = pageData?.isBookmarked == true
 
     val strokeCount = pageData?.strokes?.size ?: 0
     val thumbnailBitmap = remember(
@@ -6490,12 +6581,31 @@ private fun NeboPageThumbnailCard(
                 .height(116.dp)
                 .clickable(onClick = onSelect)
         ) {
-            Image(
-                bitmap = thumbnailBitmap,
-                contentDescription = "Halaman ${pageIndex + 1}",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Image(
+                    bitmap = thumbnailBitmap,
+                    contentDescription = "Halaman ${pageIndex + 1}",
+                    contentScale = ContentScale.FillBounds,
+                    modifier = Modifier.fillMaxSize()
+                )
+                if (isBookmarked) {
+                    Surface(
+                        shape = RoundedCornerShape(bottomStart = 6.dp),
+                        color = AccentBlue,
+                        shadowElevation = 2.dp,
+                        modifier = Modifier.align(Alignment.TopEnd)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fn_bookmark),
+                            contentDescription = "Bookmarked",
+                            tint = Color.White,
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp, vertical = 3.dp)
+                                .size(11.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Bottom Page Indicator & Action Menu
@@ -6513,7 +6623,7 @@ private fun NeboPageThumbnailCard(
                 color = if (isCurrent) AccentBlue else LernspaceDark
             )
 
-            if (onDuplicate != null || onDelete != null) {
+            if (onToggleBookmark != null || onDuplicate != null || onDelete != null) {
                 Box {
                     IconButton(
                         onClick = { showOptionsMenu = true },
@@ -6531,6 +6641,29 @@ private fun NeboPageThumbnailCard(
                         expanded = showOptionsMenu,
                         onDismissRequest = { showOptionsMenu = false }
                     ) {
+                        if (onToggleBookmark != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (isBookmarked) "Hapus Bookmark" else "Bookmark",
+                                        fontSize = 12.sp,
+                                        color = if (isBookmarked) AccentBlue else LernspaceDark
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_fn_bookmark),
+                                        contentDescription = null,
+                                        tint = if (isBookmarked) AccentBlue else LernspaceDark,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    onToggleBookmark()
+                                }
+                            )
+                        }
                         if (onDuplicate != null) {
                             DropdownMenuItem(
                                 text = { Text("Duplikasi", fontSize = 12.sp) },
@@ -6578,6 +6711,7 @@ private fun NeboPageSidebar(
     currentPageIndex: Int,
     totalPages: Int,
     pages: List<NotePageData>,
+    bookmarkVersion: Int = 0,
     currentStrokes: List<Stroke>,
     canvasType: NoteCanvasType,
     paperStyle: PaperStyle,
@@ -6587,11 +6721,23 @@ private fun NeboPageSidebar(
     canDeletePage: Boolean,
     onClose: () -> Unit,
     onSelectPage: (Int) -> Unit,
+    onToggleBookmark: ((Int) -> Unit)? = null,
     onAddPage: () -> Unit,
     onDuplicatePage: ((Int) -> Unit)?,
     onDeletePage: ((Int) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    var showBookmarkedOnly by remember(noteId) { mutableStateOf(false) }
+    val bookmarkedCount = remember(bookmarkVersion, pages.size, totalPages) {
+        (0 until totalPages).count { pages.getOrNull(it)?.isBookmarked == true }
+    }
+    val visiblePageIndices = remember(bookmarkVersion, pages.size, totalPages, showBookmarkedOnly) {
+        if (showBookmarkedOnly) {
+            (0 until totalPages).filter { pages.getOrNull(it)?.isBookmarked == true }
+        } else {
+            (0 until totalPages).toList()
+        }
+    }
     AnimatedVisibility(
         visible = isOpen,
         enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
@@ -6662,42 +6808,149 @@ private fun NeboPageSidebar(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
 
-                // Scrollable List of Mini A4 Thumbnails
-                LazyColumn(
+                // Segmented Filter: Semua vs Bookmark
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(horizontal = 8.dp)
+                        .padding(bottom = 6.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(LernspaceSurfaceLow)
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(totalPages) { idx ->
-                        val pageData = if (idx == currentPageIndex) {
-                            NotePageData(
-                                pageIndex = idx,
-                                strokes = ArrayList(currentStrokes)
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (!showBookmarkedOnly) Color.White else Color.Transparent,
+                        shadowElevation = if (!showBookmarkedOnly) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(26.dp)
+                            .clickable { showBookmarkedOnly = false }
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Semua",
+                                fontSize = 10.sp,
+                                fontWeight = if (!showBookmarkedOnly) FontWeight.Bold else FontWeight.Medium,
+                                color = if (!showBookmarkedOnly) LernspaceDark else LernspaceTextSecondary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
-                        } else if (idx < pages.size) {
-                            pages[idx]
-                        } else null
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (showBookmarkedOnly) Color.White else Color.Transparent,
+                        shadowElevation = if (showBookmarkedOnly) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(26.dp)
+                            .clickable { showBookmarkedOnly = true }
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fn_bookmark),
+                                    contentDescription = "Filter Bookmark",
+                                    tint = if (showBookmarkedOnly || bookmarkedCount > 0) AccentBlue else LernspaceTextSecondary,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                if (bookmarkedCount > 0) {
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = "$bookmarkedCount",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (showBookmarkedOnly) AccentBlue else LernspaceTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
 
-                        NeboPageThumbnailCard(
-                            noteId = noteId,
-                            pageIndex = idx,
-                            pageData = pageData,
-                            isCurrent = idx == currentPageIndex,
-                            canvasType = canvasType,
-                            paperStyle = paperStyle,
-                            isDarkPaper = isDarkPaper,
-                            pdfUri = pdfUri,
-                            onSelect = { onSelectPage(idx) },
-                            onDuplicate = if (canAddPage && onDuplicatePage != null) {
-                                { onDuplicatePage(idx) }
-                            } else null,
-                            onDelete = if (canDeletePage && onDeletePage != null) {
-                                { onDeletePage(idx) }
+                // Scrollable List of Mini A4 Thumbnails
+                if (showBookmarkedOnly && visiblePageIndices.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fn_bookmark),
+                                contentDescription = null,
+                                tint = LernspaceTextSecondary.copy(alpha = 0.5f),
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Text(
+                                text = "Belum ada bookmark",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceTextSecondary,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(visiblePageIndices, key = { it }) { idx ->
+                            val isBookmarked = remember(bookmarkVersion, pages.size, idx) {
+                                pages.getOrNull(idx)?.isBookmarked == true
+                            }
+                            val pageData = if (idx == currentPageIndex) {
+                                NotePageData(
+                                    pageIndex = idx,
+                                    strokes = ArrayList(currentStrokes),
+                                    isBookmarked = isBookmarked
+                                )
+                            } else if (idx < pages.size) {
+                                pages[idx]
                             } else null
-                        )
+
+                            NeboPageThumbnailCard(
+                                noteId = noteId,
+                                pageIndex = idx,
+                                pageData = pageData,
+                                isCurrent = idx == currentPageIndex,
+                                canvasType = canvasType,
+                                paperStyle = paperStyle,
+                                isDarkPaper = isDarkPaper,
+                                pdfUri = pdfUri,
+                                onSelect = { onSelectPage(idx) },
+                                onToggleBookmark = if (onToggleBookmark != null) {
+                                    { onToggleBookmark(idx) }
+                                } else null,
+                                onDuplicate = if (canAddPage && onDuplicatePage != null) {
+                                    { onDuplicatePage(idx) }
+                                } else null,
+                                onDelete = if (canDeletePage && onDeletePage != null) {
+                                    { onDeletePage(idx) }
+                                } else null
+                            )
+                        }
                     }
                 }
             }
@@ -6713,6 +6966,9 @@ private fun PageNavigatorBar(
     currentPage: Int,
     totalPages: Int,
     pages: List<NotePageData> = emptyList(),
+    bookmarkVersion: Int = 0,
+    isCurrentPageBookmarked: Boolean = false,
+    onToggleBookmark: () -> Unit = {},
     canAddPage: Boolean,
     canDeletePage: Boolean,
     isSidebarOpen: Boolean = false,
@@ -6731,6 +6987,8 @@ private fun PageNavigatorBar(
         JumpToPageDialog(
             currentPage = currentPage,
             totalPages = totalPages,
+            pages = pages,
+            bookmarkVersion = bookmarkVersion,
             canDeletePage = canDeletePage,
             onDeletePage = onDeletePage,
             onDismiss = { showJumpDialog = false },
@@ -6820,6 +7078,31 @@ private fun PageNavigatorBar(
                     )
                 }
             }
+
+            HorizontalDivider(
+                modifier = Modifier
+                    .width(20.dp)
+                    .padding(vertical = 2.dp),
+                color = LernspaceBorder.copy(alpha = 0.7f)
+            )
+
+            // 1-Tap Bookmark Toggle Button
+            Surface(
+                shape = CircleShape,
+                color = if (isCurrentPageBookmarked) AccentBlue.copy(alpha = 0.14f) else LernspaceSurfaceLow,
+                modifier = Modifier
+                    .size(34.dp)
+                    .clickable(onClick = onToggleBookmark)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fn_bookmark),
+                        contentDescription = if (isCurrentPageBookmarked) "Hapus Bookmark" else "Bookmark Halaman",
+                        tint = if (isCurrentPageBookmarked) AccentBlue else LernspaceTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -6831,6 +7114,8 @@ private fun PageNavigatorBar(
 private fun JumpToPageDialog(
     currentPage: Int,
     totalPages: Int,
+    pages: List<NotePageData> = emptyList(),
+    bookmarkVersion: Int = 0,
     canDeletePage: Boolean = false,
     onDeletePage: () -> Unit = {},
     onDismiss: () -> Unit,
@@ -6838,6 +7123,9 @@ private fun JumpToPageDialog(
 ) {
     var pageInput by remember { mutableStateOf(currentPage.toString()) }
     var sliderValue by remember { mutableFloatStateOf(currentPage.toFloat()) }
+    val bookmarkedPages = remember(bookmarkVersion, pages.size, totalPages) {
+        (0 until totalPages).filter { pages.getOrNull(it)?.isBookmarked == true }
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -6958,6 +7246,57 @@ private fun JumpToPageDialog(
                             ) {
                                 Text("Hal 1", fontSize = 10.sp, color = LernspaceTextSecondary)
                                 Text("Hal $totalPages", fontSize = 10.sp, color = LernspaceTextSecondary)
+                            }
+                        }
+                    }
+
+                    // Bookmarked Pages Quick Jump
+                    if (bookmarkedPages.isNotEmpty()) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Halaman di-Bookmark (${bookmarkedPages.size})",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = AccentBlue
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                bookmarkedPages.forEach { idx ->
+                                    val pageNum = idx + 1
+                                    val isCurrent = pageNum == currentPage
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCurrent) AccentBlue else AccentBlue.copy(alpha = 0.1f),
+                                        border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.35f)),
+                                        modifier = Modifier.clickable { onJump(pageNum) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                painter = painterResource(R.drawable.ic_fn_bookmark),
+                                                contentDescription = null,
+                                                tint = if (isCurrent) Color.White else AccentBlue,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "Hal $pageNum",
+                                                fontSize = 11.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isCurrent) Color.White else AccentBlue
+                                            )
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
