@@ -26,11 +26,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lernspace.app.R
 import com.lernspace.app.core.supabase.BankQuestion
 import com.lernspace.app.core.supabase.BankSoalAttemptManager
 import com.lernspace.app.core.supabase.SupabaseBankSoalClient
@@ -619,11 +621,11 @@ private fun BankSoalCompactBrowseView(
                     value = searchQuery,
                     onValueChange = onSearchQueryChange,
                     placeholder = { Text("Cari soal...", fontSize = 11.sp) },
-                    leadingIcon = { Icon(Icons.Filled.Search, null, modifier = Modifier.size(14.dp)) },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, modifier = Modifier.size(14.dp)) },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(Icons.Filled.Close, null, modifier = Modifier.size(12.dp))
+                                Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(12.dp))
                             }
                         }
                     },
@@ -1156,7 +1158,7 @@ private fun BankSoalSplitPracticeView(
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        imageVector = if (isFlagged) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        painter = painterResource(R.drawable.ic_fn_bookmark),
                         contentDescription = "Ragu-ragu",
                         tint = if (isFlagged) Color(0xFFF59E0B) else Color.Gray
                     )

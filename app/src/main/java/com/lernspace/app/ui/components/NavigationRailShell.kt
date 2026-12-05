@@ -1,9 +1,13 @@
 package com.lernspace.app.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -17,10 +21,18 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -80,13 +92,25 @@ private fun TabletNavRail(
     onNavigate: (String) -> Unit
 ) {
     val isDark = LocalIsDarkTheme.current
+    val density = LocalDensity.current
+    val statusBarHeightPx = WindowInsets.statusBars.getTop(density)
+    val dividerColor = LernspaceBorder
 
     Surface(
         modifier = Modifier
             .width(82.dp)
-            .fillMaxHeight(),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 2.dp
+            .fillMaxHeight()
+            .drawBehind {
+                val x = size.width - 0.5.dp.toPx()
+                drawLine(
+                    color = dividerColor.copy(alpha = 0.65f),
+                    start = Offset(x, statusBarHeightPx.toFloat()),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1.dp.toPx()
+                )
+            },
+        color = LernspaceSurface,
+        shadowElevation = 0.dp
     ) {
         Column(
             modifier = Modifier
@@ -202,33 +226,80 @@ private fun NavRailButton(
     isDark: Boolean,
     onNavigate: (String) -> Unit
 ) {
-    NavigationRailItem(
-        selected = isSelected,
-        onClick = { onNavigate(screen.route) },
-        icon = {
-            Icon(
-                imageVector = screen.icon,
-                contentDescription = screen.title,
-                modifier = Modifier.size(20.dp)
-            )
-        },
-        label = {
-            Text(
-                text = screen.title,
-                fontSize = 10.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-            )
-        },
-        alwaysShowLabel = true,
-        colors = NavigationRailItemDefaults.colors(
-            selectedIconColor = if (isDark) Color.Black else Color.White,
-            selectedTextColor = if (isDark) Color.White else Color.Black,
-            indicatorColor = if (isDark) Color.White else Color.Black,
-            unselectedIconColor = LernspaceTextSecondary,
-            unselectedTextColor = LernspaceTextSecondary
-        ),
-        modifier = Modifier.padding(vertical = 1.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) 0.9f else 1f,
+        label = "navRailPressScale"
     )
+    val selectedBackground = if (isDark) Color.White else Color.Black
+    val pressedBackground = LernspaceSurfaceLow
+    val iconTint = if (isSelected) {
+        if (isDark) Color.Black else Color.White
+    } else {
+        LernspaceTextSecondary
+    }
+    val labelColor = if (isSelected) {
+        if (isDark) Color.White else Color.Black
+    } else {
+        LernspaceTextSecondary
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectable(
+                selected = isSelected,
+                onClick = { onNavigate(screen.route) },
+                role = Role.Tab,
+                interactionSource = interactionSource,
+                indication = null
+            )
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .graphicsLayer {
+                    scaleX = pressScale
+                    scaleY = pressScale
+                }
+                .clip(RoundedCornerShape(11.dp))
+                .background(
+                    when {
+                        isSelected -> selectedBackground
+                        isPressed -> pressedBackground
+                        else -> Color.Transparent
+                    }
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            val customIcon = screen.iconRes
+            if (customIcon != null) {
+                Icon(
+                    painter = painterResource(customIcon),
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            } else {
+                Icon(
+                    imageVector = screen.icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = screen.title,
+            fontSize = 10.sp,
+            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+            color = labelColor
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

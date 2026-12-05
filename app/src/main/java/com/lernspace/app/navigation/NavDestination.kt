@@ -13,24 +13,26 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.lernspace.app.R
 
 sealed class Screen(
     val route: String,
     val title: String,
-    val icon: ImageVector
+    val icon: ImageVector,
+    val iconRes: Int? = null
 ) {
-    data object Home : Screen("home", "Home", Icons.Filled.Dashboard)
-    data object Planner : Screen("planner", "Planner", Icons.Filled.CalendarMonth)
-    data object Learning : Screen("learning", "Learning", Icons.Filled.MenuBook)
-    data object Workspace : Screen("workspace", "Workspace", Icons.Filled.EditNote)
-    data object MimoLab : Screen("mimo_lab", "Mimo Lab", Icons.Filled.Functions)
-    data object Math3DLab : Screen("math3d_lab", "GeoNix", Icons.Filled.ViewInAr)
-    data object Practice : Screen("practice", "Latihan", Icons.Filled.Quiz)
-    data object Flashcards : Screen("flashcards", "Cards", Icons.Filled.Style)
-    data object Quiz : Screen("quiz", "Quiz", Icons.Filled.Quiz)
-    data object BankSoal : Screen("bank_soal", "Bank Soal", Icons.Filled.FolderCopy)
-    data object Insights : Screen("insights", "Insights", Icons.Filled.Analytics)
-    data object Settings : Screen("settings", "Settings", Icons.Filled.Settings)
+    data object Home : Screen("home", "Home", Icons.Filled.Dashboard, R.drawable.ic_fn_home)
+    data object Planner : Screen("planner", "Planner", Icons.Filled.CalendarMonth, R.drawable.ic_fn_planner)
+    data object Learning : Screen("learning", "Learning", Icons.Filled.MenuBook, R.drawable.ic_fn_learning)
+    data object Workspace : Screen("workspace", "Workspace", Icons.Filled.EditNote, R.drawable.ic_fn_note)
+    data object MimoLab : Screen("mimo_lab", "Mimo Lab", Icons.Filled.Functions, R.drawable.ic_fn_lab)
+    data object Math3DLab : Screen("math3d_lab", "GeoNix", Icons.Filled.ViewInAr, R.drawable.ic_fn_geonix)
+    data object Practice : Screen("practice", "Latihan", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
+    data object Flashcards : Screen("flashcards", "Cards", Icons.Filled.Style, R.drawable.ic_fn_bookmark)
+    data object Quiz : Screen("quiz", "Quiz", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
+    data object BankSoal : Screen("bank_soal", "Bank Soal", Icons.Filled.FolderCopy, R.drawable.ic_fn_bookmark)
+    data object Insights : Screen("insights", "Insights", Icons.Filled.Analytics, R.drawable.ic_fn_insight)
+    data object Settings : Screen("settings", "Settings", Icons.Filled.Settings, R.drawable.ic_fn_settings)
 
     companion object {
         val primaryNavItems get() = listOf(Home, Planner, Workspace, Learning)

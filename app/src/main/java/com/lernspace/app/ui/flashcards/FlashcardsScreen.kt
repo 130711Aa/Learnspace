@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lernspace.app.R
 import com.lernspace.app.core.ai.GeminiApiClient
 import com.lernspace.app.core.ai.GeneratedFlashcard
 import com.lernspace.app.core.ai.HandwrittenNoteRecognizer
@@ -206,12 +208,12 @@ fun FlashcardsScreen() {
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Cari deck, mata kuliah, atau kartu...", fontSize = 13.sp) },
                 leadingIcon = {
-                    Icon(Icons.Filled.Search, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
                 },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Filled.Close, null, modifier = Modifier.size(14.dp))
+                            Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(14.dp))
                         }
                     }
                 },
@@ -820,7 +822,7 @@ private fun DeckListItem(
                     }
                     Box {
                         IconButton(onClick = { showMenu = true }, modifier = Modifier.size(22.dp)) {
-                            Icon(Icons.Filled.MoreVert, null, tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
+                            Icon(painterResource(R.drawable.ic_fn_more), "Menu deck", tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
                         }
                         DropdownMenu(expanded = showMenu, onDismissRequest = { showMenu = false }) {
                             DropdownMenuItem(
@@ -994,7 +996,7 @@ private fun FlashcardRowItem(
 
                 Row {
                     IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Filled.Edit, null, tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
+                        Icon(painterResource(R.drawable.ic_fn_pencil), "Edit kartu", tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Filled.Delete, null, tint = AccentRed, modifier = Modifier.size(15.dp))
@@ -2000,7 +2002,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                                     )
                                 } else {
                                     Icon(
-                                        imageVector = Icons.Filled.Draw,
+                                        painter = painterResource(R.drawable.ic_fn_pen_nib),
                                         contentDescription = null,
                                         tint = if (recognizedHandwritingText.isNotBlank()) AccentTeal else LernspaceTextSecondary,
                                         modifier = Modifier.size(14.dp)

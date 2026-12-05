@@ -17,9 +17,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lernspace.app.R
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.insights.components.CompetencyRadarCockpitCard
 import com.lernspace.app.ui.learning.TopicStatus
@@ -811,7 +813,7 @@ fun RecentNotesActivityCard(
                                     .background(Color(0xFF8B5CF6).copy(alpha = 0.12f)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Icon(Icons.Filled.EditNote, contentDescription = null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(18.dp))
+                                Icon(painterResource(R.drawable.ic_fn_highlighter), contentDescription = null, tint = Color(0xFF8B5CF6), modifier = Modifier.size(18.dp))
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

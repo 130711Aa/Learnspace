@@ -22,6 +22,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.zIndex
+import com.lernspace.app.R
 import com.lernspace.app.data.repository.*
 import com.lernspace.app.ui.learning.TopicStatus
 import com.lernspace.app.ui.learning.TopicUi
@@ -1090,11 +1092,11 @@ private fun TaskListView(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = { Text("Cari tugas, mata kuliah, catatan...", fontSize = 12.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Search, null, tint = LernspaceTextSecondary, modifier = Modifier.size(17.dp)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(17.dp)) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(20.dp)) {
-                                    Icon(Icons.Filled.Close, null, modifier = Modifier.size(13.dp))
+                                    Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(13.dp))
                                 }
                             }
                         },
@@ -2637,7 +2639,7 @@ private fun AgendaClassCard(
                             colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Filled.Create, null, modifier = Modifier.size(12.dp))
+                            Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Buka Catatan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -2834,7 +2836,7 @@ private fun AgendaPlannerCard(
                 ) {
                     if (!item.topicName.isNullOrBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Icon(Icons.Filled.Bookmark, null, tint = LernspaceTextSecondary, modifier = Modifier.size(13.dp))
+                            Icon(painterResource(R.drawable.ic_fn_bookmark), null, tint = LernspaceTextSecondary, modifier = Modifier.size(13.dp))
                             Text(text = "Topik: ${item.topicName}", fontSize = 11.sp, color = LernspaceTextSecondary)
                         }
                     } else {
@@ -2859,7 +2861,7 @@ private fun AgendaPlannerCard(
                             colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
                             contentPadding = PaddingValues(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Icon(Icons.Filled.Create, null, modifier = Modifier.size(12.dp))
+                            Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Buka Catatan", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                         }
@@ -3001,7 +3003,7 @@ private fun AgendaTaskCard(
                         colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                     ) {
-                        Icon(Icons.Filled.Create, null, modifier = Modifier.size(12.dp))
+                        Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(12.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Catatan Tugas", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                     }

@@ -31,10 +31,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.lernspace.app.R
 import com.lernspace.app.core.document.DocumentToPdfConverter
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.AppSettingsManager
@@ -283,7 +285,7 @@ fun WorkspaceScreen(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Icon(imageVector = Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(17.dp), tint = Color(0xFF2563EB))
+                    Icon(painterResource(R.drawable.ic_fn_export), contentDescription = null, modifier = Modifier.size(17.dp), tint = Color(0xFF2563EB))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Impor Dokumen", fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                 }
@@ -297,7 +299,7 @@ fun WorkspaceScreen(
                     shape = RoundedCornerShape(10.dp),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Icon(imageVector = Icons.Filled.Draw, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Icon(painterResource(R.drawable.ic_fn_pencil), contentDescription = null, modifier = Modifier.size(17.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Quick Scratchpad", fontWeight = FontWeight.SemiBold)
                 }
@@ -309,7 +311,7 @@ fun WorkspaceScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("New Note", fontWeight = FontWeight.SemiBold)
                 }
@@ -327,11 +329,11 @@ fun WorkspaceScreen(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
                 placeholder = { Text("Search all notes, topics, or subjects...", fontSize = 13.sp) },
-                leadingIcon = { Icon(Icons.Filled.Search, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
                         IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Filled.Close, null, modifier = Modifier.size(14.dp))
+                            Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(14.dp))
                         }
                     }
                 },
@@ -386,7 +388,7 @@ fun WorkspaceScreen(
                     FilterChip(
                         selected = selectedFilterKey == "SCRATCHPAD",
                         onClick = { selectedFilterKey = "SCRATCHPAD" },
-                        leadingIcon = { Icon(Icons.Filled.Draw, null, modifier = Modifier.size(13.dp)) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(13.dp)) },
                         label = { Text("Scratchpads ($scratchpadCount)", fontSize = 12.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
@@ -673,7 +675,7 @@ private fun WorkspaceNoteCard(
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 if (note.isScratchpad) {
-                                    Icon(Icons.Filled.Draw, null, tint = subjectColor, modifier = Modifier.size(11.dp))
+                                    Icon(painterResource(R.drawable.ic_fn_pencil), null, tint = subjectColor, modifier = Modifier.size(11.dp))
                                 } else {
                                     Icon(Icons.Filled.Folder, null, tint = subjectColor, modifier = Modifier.size(11.dp))
                                 }
@@ -707,7 +709,7 @@ private fun WorkspaceNoteCard(
 
                             Box {
                                 IconButton(onClick = { showMenu = true }, modifier = Modifier.size(32.dp)) {
-                                    Icon(Icons.Filled.MoreVert, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                                    Icon(painterResource(R.drawable.ic_fn_more), "Menu catatan", tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
                                 }
 
                                 DropdownMenu(
@@ -724,7 +726,7 @@ private fun WorkspaceNoteCard(
                                     )
                                     DropdownMenuItem(
                                         text = { Text("Edit & Tautkan Silabus") },
-                                        leadingIcon = { Icon(Icons.Filled.Edit, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                                        leadingIcon = { Icon(painterResource(R.drawable.ic_fn_pencil), null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
                                         onClick = {
                                             showMenu = false
                                             onEditLink()
@@ -766,7 +768,7 @@ private fun WorkspaceNoteCard(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Filled.Bookmark, null, tint = subjectColor, modifier = Modifier.size(12.dp))
+                                Icon(painterResource(R.drawable.ic_fn_bookmark), null, tint = subjectColor, modifier = Modifier.size(12.dp))
                                 Text(
                                     text = "Sub-bab: ${note.topicName}",
                                     fontSize = 11.sp,

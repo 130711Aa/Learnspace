@@ -44,10 +44,12 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import com.lernspace.app.R
 import com.lernspace.app.core.math.MathPlotHelper
 import com.lernspace.app.core.math3d.GeoElementModel
 import com.lernspace.app.core.math3d.GeoElementType
@@ -904,11 +906,11 @@ fun Math3DLabScreen(
                         modifier = Modifier.size(26.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                "GN",
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Black,
-                                color = Color.White
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fn_geonix),
+                                contentDescription = "GeoNix",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -1079,7 +1081,7 @@ fun Math3DLabScreen(
                     modifier = Modifier.height(30.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
                 ) {
-                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Icon(painterResource(R.drawable.ic_fn_image), contentDescription = null, modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(4.dp))
                     Text(
                         if (onInsertSnapshotToNote != null) "Sisipkan ke Catatan" else "Snapshot",

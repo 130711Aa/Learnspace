@@ -25,11 +25,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.lernspace.app.R
 import com.lernspace.app.core.mimolab.MimoSimulation
 import com.lernspace.app.ui.theme.*
 
@@ -204,7 +206,7 @@ fun MimoSimulationViewer(
                                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                                 modifier = Modifier.height(34.dp)
                             ) {
-                                Icon(Icons.Filled.ContentPaste, null, modifier = Modifier.size(14.dp))
+                                Icon(painterResource(R.drawable.ic_fn_image), null, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text("Tempel ke Catatan", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                             }

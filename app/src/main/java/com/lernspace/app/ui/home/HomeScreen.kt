@@ -16,11 +16,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lernspace.app.R
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.data.repository.TaskUiModel
 import com.lernspace.app.data.repository.WeeklyClassUi
@@ -237,7 +239,7 @@ fun HomeScreen(
                     border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Filled.Draw, null, modifier = Modifier.size(16.dp), tint = LernspaceDark)
+                    Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(16.dp), tint = LernspaceDark)
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Catatan Cepat", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                 }
@@ -252,7 +254,7 @@ fun HomeScreen(
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 ) {
-                    Icon(Icons.Filled.AddAlert, null, modifier = Modifier.size(16.dp))
+                    Icon(painterResource(R.drawable.ic_fn_pencil_ruler), null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Input Tugas", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
@@ -420,7 +422,7 @@ fun HomeScreen(
                                             ),
                                             contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                                         ) {
-                                            Icon(Icons.Filled.Draw, null, modifier = Modifier.size(15.dp))
+                                            Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(15.dp))
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Buka Catatan Canvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                         }

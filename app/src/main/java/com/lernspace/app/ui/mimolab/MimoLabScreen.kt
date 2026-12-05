@@ -20,12 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lernspace.app.R
 import com.lernspace.app.core.mimolab.MimoLabActiveSession
 import com.lernspace.app.core.mimolab.MimoSimulation
 import com.lernspace.app.core.mimolab.MimoSubject
@@ -159,11 +161,11 @@ fun MimoLabScreen(
                             .weight(1f)
                             .height(48.dp),
                         placeholder = { Text("Cari konsep, hukum fisika, rumus...", fontSize = 13.sp) },
-                        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null, tint = LernspaceTextSecondary) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), contentDescription = null, tint = LernspaceTextSecondary) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(Icons.Filled.Close, contentDescription = "Clear", tint = LernspaceTextSecondary)
+                                    Icon(painterResource(R.drawable.ic_fn_eraser), contentDescription = "Hapus pencarian", tint = LernspaceTextSecondary)
                                 }
                             }
                         },

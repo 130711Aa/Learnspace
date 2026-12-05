@@ -18,10 +18,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.lernspace.app.R
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.NoteEditorScreen
@@ -199,7 +201,7 @@ fun LearningScreen(
                         shape = RoundedCornerShape(10.dp),
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                     ) {
-                        Icon(imageVector = Icons.Filled.Description, contentDescription = null, modifier = Modifier.size(17.dp))
+                        Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(17.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Open in Workspace Desk", fontWeight = FontWeight.SemiBold)
                     }
@@ -350,11 +352,11 @@ fun LearningScreen(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
                                 placeholder = { Text("Search topics in ${activeSubject.name}...", fontSize = 13.sp) },
-                                leadingIcon = { Icon(Icons.Filled.Search, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
                                         IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                                            Icon(Icons.Filled.Close, null, modifier = Modifier.size(14.dp))
+                                            Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(14.dp))
                                         }
                                     }
                                 },
@@ -701,7 +703,7 @@ private fun SubjectCardItem(
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.MoreVert,
+                        painter = painterResource(R.drawable.ic_fn_more),
                         contentDescription = "Options",
                         tint = LernspaceTextSecondary,
                         modifier = Modifier.size(16.dp)
@@ -798,7 +800,7 @@ private fun SubjectSummaryBanner(
                         shape = RoundedCornerShape(8.dp),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
-                        Icon(Icons.Filled.Description, null, modifier = Modifier.size(14.dp))
+                        Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Desk Notes", fontSize = 12.sp)
                     }
@@ -1027,7 +1029,7 @@ private fun TopicCardInteractive(
                     // Edit Topic Button
                     IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
                         Icon(
-                            imageVector = Icons.Filled.Edit,
+                            painter = painterResource(R.drawable.ic_fn_pencil),
                             contentDescription = "Edit Topic",
                             tint = LernspaceTextSecondary,
                             modifier = Modifier.size(16.dp)
@@ -1101,7 +1103,7 @@ private fun TopicCardInteractive(
                                     colors = ButtonDefaults.buttonColors(containerColor = subjectColor),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                 ) {
-                                    Icon(Icons.Filled.Create, null, modifier = Modifier.size(13.dp))
+                                    Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Open", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                                 }

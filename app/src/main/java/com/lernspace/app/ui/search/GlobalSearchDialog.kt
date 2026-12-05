@@ -25,6 +25,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -32,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.lernspace.app.R
 import com.lernspace.app.core.mimolab.MimoLabActiveSession
 import com.lernspace.app.core.mimolab.MimoSimulation
 import com.lernspace.app.core.supabase.BankQuestion
@@ -78,7 +80,7 @@ fun GlobalSearchPill(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Filled.Search,
+                painter = painterResource(R.drawable.ic_fn_search),
                 contentDescription = "Search",
                 tint = LernspaceTextSecondary,
                 modifier = Modifier.size(18.dp)
