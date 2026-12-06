@@ -89,7 +89,7 @@ fun GlobalSearchPill(
             Spacer(modifier = Modifier.width(10.dp))
 
             Text(
-                text = "Cari catatan, silabus, tugas, jadwal, flashcard, simulasi lab, bank soal...",
+                text = "Search notes, syllabus, tasks, schedule, flashcards...",
                 color = LernspaceTextSecondary,
                 fontSize = 13.sp,
                 maxLines = 1,
@@ -101,15 +101,15 @@ fun GlobalSearchPill(
 }
 
 enum class SearchCategory(val label: String, val icon: ImageVector) {
-    ALL("Semua", Icons.Filled.Search),
-    NOTES("Catatan", Icons.Filled.EditNote),
-    TOPICS("Silabus", Icons.AutoMirrored.Filled.MenuBook),
-    TASKS("Tugas", Icons.Filled.CheckCircleOutline),
-    SUBJECTS("Mata Kuliah", Icons.Filled.School),
-    SCHEDULE("Jadwal & KRS", Icons.Filled.AccessTime),
-    FLASHCARDS("Flashcard", Icons.Filled.Style),
-    SIMULATIONS("Lab Sains & 3D", Icons.Filled.Functions),
-    PRACTICE("Bank Soal", Icons.Filled.FolderCopy)
+    ALL("All", Icons.Filled.Search),
+    NOTES("Notes", Icons.Filled.EditNote),
+    TOPICS("Syllabus", Icons.AutoMirrored.Filled.MenuBook),
+    TASKS("Tasks", Icons.Filled.CheckCircleOutline),
+    SUBJECTS("Subjects", Icons.Filled.School),
+    SCHEDULE("Schedule", Icons.Filled.AccessTime),
+    FLASHCARDS("Flashcards", Icons.Filled.Style),
+    SIMULATIONS("Science & 3D Lab", Icons.Filled.Functions),
+    PRACTICE("Question Bank", Icons.Filled.FolderCopy)
 }
 
 data class Math3DPresetItem(

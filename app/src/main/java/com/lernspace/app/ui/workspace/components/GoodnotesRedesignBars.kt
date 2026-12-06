@@ -15,7 +15,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -94,6 +96,7 @@ fun GoodnotesDocumentTabsBar(
     splitRightNoteId: String?,
     splitRightTitle: String?,
     tabSplitTitles: Map<String, String> = emptyMap(),
+    isSaving: Boolean = false,
     onSelectTab: (NoteUiModel) -> Unit,
     onCloseTab: (NoteUiModel) -> Unit,
     onOpenNoteInfo: () -> Unit,
@@ -132,51 +135,92 @@ fun GoodnotesDocumentTabsBar(
                 )
             }
 
-            // Browser-style Document Tabs (a split-screen pair renders as 1 unified tab)
-            openTabs.forEach { tabNote ->
-                val isTabActive = tabNote.id == activeTabNoteId
-                val splitPartnerTitle = tabSplitTitles[tabNote.id]
-                val isSplitTab = splitPartnerTitle != null
-                val tabTitle = if (isSplitTab) {
-                    "${tabNote.title.ifBlank { "My Document" }} | ${splitPartnerTitle!!.ifBlank { "Split" }}"
-                } else {
-                    tabNote.title.ifBlank { "My Document" }
-                }
-                DocumentTabItem(
-                    title = tabTitle,
-                    isActive = isTabActive,
-                    isSplitTab = isSplitTab,
-                    showDropdown = isTabActive,
-                    onClick = {
-                        if (isTabActive) {
-                            onOpenNoteInfo()
-                        } else {
-                            onSelectTab(tabNote)
-                        }
-                    },
-                    onClose = { onCloseTab(tabNote) },
-                    modifier = Modifier.width(if (isSplitTab) 220.dp else 176.dp)
-                )
-            }
-
-            // Add Tab (+) button — opens Note Switcher / New Document dialog
-            Box(
+            // Browser-style Document Tabs (scrollable so Save Indicator on the right is always visible)
+            Row(
                 modifier = Modifier
-                    .padding(bottom = 5.dp, start = 2.dp)
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onAddTab),
-                contentAlignment = Alignment.Center
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.Bottom,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Add,
-                    contentDescription = "Buka / Buat Tab Catatan Baru",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(16.dp)
-                )
+                openTabs.forEach { tabNote ->
+                    val isTabActive = tabNote.id == activeTabNoteId
+                    val splitPartnerTitle = tabSplitTitles[tabNote.id]
+                    val isSplitTab = splitPartnerTitle != null
+                    val tabTitle = if (isSplitTab) {
+                        "${tabNote.title.ifBlank { "My Document" }} | ${splitPartnerTitle!!.ifBlank { "Split" }}"
+                    } else {
+                        tabNote.title.ifBlank { "My Document" }
+                    }
+                    DocumentTabItem(
+                        title = tabTitle,
+                        isActive = isTabActive,
+                        isSplitTab = isSplitTab,
+                        showDropdown = isTabActive,
+                        onClick = {
+                            if (isTabActive) {
+                                onOpenNoteInfo()
+                            } else {
+                                onSelectTab(tabNote)
+                            }
+                        },
+                        onClose = { onCloseTab(tabNote) },
+                        modifier = Modifier.width(if (isSplitTab) 220.dp else 176.dp)
+                    )
+                }
+
+                // Add Tab (+) button — opens Note Switcher / New Document dialog
+                Box(
+                    modifier = Modifier
+                        .padding(bottom = 5.dp, start = 2.dp)
+                        .size(26.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onAddTab),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Add,
+                        contentDescription = "Buka / Buat Tab Catatan Baru",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            // Compact Save Status Indicator (Menyimpan... / Tersimpan)
+            Row(
+                modifier = Modifier
+                    .padding(bottom = 7.dp, end = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (isSaving) {
+                    CircularProgressIndicator(
+                        color = Color.White.copy(alpha = 0.85f),
+                        strokeWidth = 1.5.dp,
+                        modifier = Modifier.size(11.dp)
+                    )
+                    Text(
+                        text = "Menyimpan...",
+                        color = Color.White.copy(alpha = 0.82f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Filled.CloudDone,
+                        contentDescription = "Tersimpan",
+                        tint = Color.White.copy(alpha = 0.62f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = "Tersimpan",
+                        color = Color.White.copy(alpha = 0.62f),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Normal
+                    )
+                }
+            }
         }
     }
 }

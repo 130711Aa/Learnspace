@@ -337,14 +337,17 @@ object PdfNoteHelper {
     fun exportNoteToPdf(
         context: Context,
         note: NoteUiModel,
-        strokeRenderer: CanvasStrokeRenderer
+        strokeRenderer: CanvasStrokeRenderer,
+        pageIndices: List<Int>? = null
     ): File? {
         return try {
             val pdfDoc = PdfDocument()
             val uri = note.pdfUri?.let { Uri.parse(it) }
             val totalPages = if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) note.pdfTotalPages else note.pages.size
+            val indicesToExport = pageIndices?.filter { it in 0 until totalPages }?.ifEmpty { null }
+                ?: (0 until totalPages).toList()
 
-            for (pageIdx in 0 until totalPages) {
+            indicesToExport.forEachIndexed { outIdx, pageIdx ->
                 var exportWidth = CanvasConstants.PAGE_WIDTH.toInt()
                 var exportHeight = CanvasConstants.PAGE_HEIGHT.toInt()
 
@@ -388,7 +391,7 @@ object PdfNoteHelper {
                     }
                 }
 
-                val pageInfo = PdfDocument.PageInfo.Builder(exportWidth, exportHeight, pageIdx + 1).create()
+                val pageInfo = PdfDocument.PageInfo.Builder(exportWidth, exportHeight, outIdx + 1).create()
                 val page = pdfDoc.startPage(pageInfo)
                 val canvas = page.canvas
 

@@ -121,7 +121,8 @@ data class NotePageData(
     val textBoxes: MutableList<TextBoxElement> = mutableListOf(),
     val imageElements: MutableList<ImageElement> = mutableListOf(),
     val interactiveModules: MutableList<InteractiveModuleElement> = mutableListOf(),
-    var isBookmarked: Boolean = false
+    var isBookmarked: Boolean = false,
+    var label: String = ""
 )
 
 data class NoteUiModel(

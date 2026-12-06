@@ -1,6 +1,12 @@
 package com.lernspace.app.ui.components
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -20,9 +26,7 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.*
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +50,23 @@ import com.lernspace.app.ui.search.GlobalSearchDialog
 import com.lernspace.app.ui.search.GlobalSearchPill
 import com.lernspace.app.ui.theme.*
 
+class TopBarActionsRegistrar(
+    val set: (route: String, actions: @Composable RowScope.() -> Unit) -> Unit
+)
+
+val LocalTopBarActionsRegistrar = compositionLocalOf {
+    TopBarActionsRegistrar(set = { _, _ -> })
+}
+
+@Composable
+fun RegisterTopBarActions(route: String, key: Any? = Unit, actions: @Composable RowScope.() -> Unit) {
+    val registrar = LocalTopBarActionsRegistrar.current
+    DisposableEffect(route, key) {
+        registrar.set(route, actions)
+        onDispose {}
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TabletAppShell(
@@ -68,6 +89,7 @@ fun TabletAppShell(
 
         TabletMainContent(
             modifier = Modifier.weight(1f),
+            currentRoute = currentRoute,
             onNavigate = onNavigate,
             onStartFocusSession = onStartFocusSession,
             content = content
@@ -302,26 +324,114 @@ private fun NavRailButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TabletMainContent(
     modifier: Modifier = Modifier,
+    currentRoute: String = "",
     onNavigate: (String) -> Unit,
     onStartFocusSession: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val isDark = LocalIsDarkTheme.current
+    val baseRoute = currentRoute.substringBefore("?")
+    val routeActionsMap = remember { mutableStateMapOf<String, @Composable RowScope.() -> Unit>() }
+    val registrar = remember {
+        TopBarActionsRegistrar(
+            set = { route, actions ->
+                routeActionsMap[route] = actions
+            }
+        )
+    }
+    val formattedShortDate = remember {
+        val sdf = java.text.SimpleDateFormat("EEE, d MMM yyyy", java.util.Locale.ENGLISH)
+        sdf.format(java.util.Date())
+    }
+    val topBarHeader: Pair<String, String>? = when (baseRoute) {
+        Screen.Home.route -> "Dashboard" to formattedShortDate
+        Screen.Planner.route -> "Planner & Schedule" to "${AcademicWorkspaceState.tasks.count { !it.isCompleted }} Active Tasks"
+        Screen.Workspace.route -> "Workspace" to "${AcademicWorkspaceState.notes.size} Notes"
+        Screen.Learning.route -> "Learning & Syllabus" to "${AcademicWorkspaceState.subjects.size} Subjects"
+        Screen.Math3DLab.route -> "GeoNix 3D" to "3D Math Studio"
+        Screen.MimoLab.route -> "Mimo Lab" to "Interactive Sim"
+        Screen.Practice.route -> "Practice" to "Flashcards & Quiz"
+        Screen.Insights.route -> "Insights" to "Study Analytics"
+        Screen.Settings.route -> "Settings" to "Preferences"
+        else -> null
+    }
+
     Column(
         modifier = modifier.fillMaxHeight()
     ) {
-        // Tablet TopBar with Stitch Global Search Pill
-        TopAppBar(
-            title = {
-                GlobalSearchPill(
-                    onClick = { AcademicWorkspaceState.isGlobalSearchOpen = true },
-                    modifier = Modifier.width(360.dp)
-                )
-            },
-            actions = {
+        // Unified Compact Tablet TopBar: Left Title | Fixed-Center Search | Right [Screen Actions + Focus Session]
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LernspaceSurface)
+                .statusBarsPadding()
+                .padding(horizontal = 24.dp, vertical = 8.dp)
+        ) {
+            if (topBarHeader != null) {
+                Row(
+                    modifier = Modifier.align(Alignment.CenterStart),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = topBarHeader.first,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = LernspaceDark,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = LernspaceSurfaceLow,
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
+                    ) {
+                        Text(
+                            text = topBarHeader.second,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (baseRoute == Screen.Planner.route) AccentBlue else LernspaceTextSecondary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            GlobalSearchPill(
+                onClick = { AcademicWorkspaceState.isGlobalSearchOpen = true },
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(320.dp)
+            )
+
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val currentActions = routeActionsMap[baseRoute]
+                AnimatedContent(
+                    targetState = Pair(baseRoute, currentActions != null),
+                    transitionSpec = {
+                        fadeIn(animationSpec = tween(durationMillis = 140)) togetherWith
+                            fadeOut(animationSpec = tween(durationMillis = 90)) using
+                            SizeTransform(clip = false)
+                    },
+                    label = "topBarActionsFade"
+                ) { (targetRoute, hasActions) ->
+                    if (hasActions) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            routeActionsMap[targetRoute]?.invoke(this)
+                        }
+                    }
+                }
+
                 val isFocusActive = AcademicWorkspaceState.isFocusSessionActive
                 val focusPhase = AcademicWorkspaceState.focusPhase
                 val remainingSec = AcademicWorkspaceState.focusTimeRemainingSeconds
@@ -331,7 +441,6 @@ private fun TabletMainContent(
                 val displaySec = if (preset == FocusTimerPreset.STOPWATCH) elapsedSec % 60 else remainingSec % 60
                 val timeFormatted = String.format("%02d:%02d", displayMin, displaySec)
 
-                val isDark = LocalIsDarkTheme.current
                 Button(
                     onClick = {
                         if (isFocusActive) {
@@ -341,6 +450,7 @@ private fun TabletMainContent(
                         }
                     },
                     shape = RoundedCornerShape(8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (!isFocusActive) {
                             if (isDark) Color.White else Color.Black
@@ -352,33 +462,32 @@ private fun TabletMainContent(
                         contentColor = if (!isFocusActive) {
                             if (isDark) Color.Black else Color.White
                         } else Color.White
-                    ),
-                    modifier = Modifier.padding(end = 16.dp)
+                    )
                 ) {
                     Icon(
                         imageVector = if (!isFocusActive) Icons.Filled.PlayArrow else Icons.Filled.HourglassBottom,
                         contentDescription = "Focus",
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(5.dp))
                     Text(
                         text = if (!isFocusActive) "Focus Session" else "$timeFormatted • ${if (focusPhase == FocusSessionPhase.BREAK) "Break" else "Focus"}",
-                        style = MaterialTheme.typography.labelMedium
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
                     )
                 }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = LernspaceSurface
-            )
-        )
+            }
+        }
 
         // Screen content
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 24.dp, vertical = 14.dp)
-        ) {
-            content()
+        CompositionLocalProvider(LocalTopBarActionsRegistrar provides registrar) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp)
+            ) {
+                content()
+            }
         }
     }
 }

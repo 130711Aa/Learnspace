@@ -161,64 +161,36 @@ fun LearningScreen(
     val needsReviewCount = subjectAllTopics.count { it.status == TopicStatus.NEEDS_REVIEW }
     val masteryPercent = if (totalCount > 0) (comfortableCount.toFloat() / totalCount * 100).toInt() else 0
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // ── Header Navigation Bar ─────────────────────────────────────────────
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Learning & Syllabus",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = LernspaceDark,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = LernspaceSurfaceLow,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Text(
-                        text = "${subjects.size} Mata Kuliah",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LernspaceTextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (onNavigateToWorkspace != null) {
-                    OutlinedButton(
-                        onClick = { onNavigateToWorkspace(selectedSubjectId) },
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                    ) {
-                        Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(17.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Open in Workspace Desk", fontWeight = FontWeight.SemiBold)
-                    }
-                }
-
-                Button(
-                    onClick = { showAddSubjectDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Subject", fontWeight = FontWeight.SemiBold)
-                }
+    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Learning.route, selectedSubjectId) {
+        if (onNavigateToWorkspace != null) {
+            OutlinedButton(
+                onClick = { onNavigateToWorkspace(selectedSubjectId) },
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Open Workspace", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
             }
         }
+
+        Button(
+            onClick = { showAddSubjectDialog = true },
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+        ) {
+            Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("New Subject", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
 
         // ── Landscape 2-Column Core Viewport ──────────────────────────────────
         Row(

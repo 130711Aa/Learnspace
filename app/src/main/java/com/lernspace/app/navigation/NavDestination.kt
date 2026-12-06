@@ -27,10 +27,10 @@ sealed class Screen(
     data object Workspace : Screen("workspace", "Workspace", Icons.Filled.EditNote, R.drawable.ic_fn_note)
     data object MimoLab : Screen("mimo_lab", "Mimo Lab", Icons.Filled.Functions, R.drawable.ic_fn_lab)
     data object Math3DLab : Screen("math3d_lab", "GeoNix", Icons.Filled.ViewInAr, R.drawable.ic_fn_geonix)
-    data object Practice : Screen("practice", "Latihan", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
+    data object Practice : Screen("practice", "Practice", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
     data object Flashcards : Screen("flashcards", "Cards", Icons.Filled.Style, R.drawable.ic_fn_bookmark)
     data object Quiz : Screen("quiz", "Quiz", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
-    data object BankSoal : Screen("bank_soal", "Bank Soal", Icons.Filled.FolderCopy, R.drawable.ic_fn_bookmark)
+    data object BankSoal : Screen("bank_soal", "Question Bank", Icons.Filled.FolderCopy, R.drawable.ic_fn_bookmark)
     data object Insights : Screen("insights", "Insights", Icons.Filled.Analytics, R.drawable.ic_fn_insight)
     data object Settings : Screen("settings", "Settings", Icons.Filled.Settings, R.drawable.ic_fn_settings)
 

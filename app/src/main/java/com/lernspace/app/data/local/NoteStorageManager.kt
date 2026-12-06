@@ -300,6 +300,7 @@ class NoteStorageManager(private val context: Context) {
                 val pageObj = JSONObject()
                 pageObj.put("pageIndex", page.pageIndex)
                 pageObj.put("isBookmarked", page.isBookmarked)
+                if (page.label.isNotBlank()) pageObj.put("label", page.label)
 
                 // 1. Text Boxes
                 val textBoxesArray = JSONArray()
@@ -478,7 +479,8 @@ class NoteStorageManager(private val context: Context) {
                 val pageObj = pagesArray.getJSONObject(i)
                 val pageIndex = pageObj.optInt("pageIndex", i)
                 val isBookmarked = pageObj.optBoolean("isBookmarked", false)
-                val pageData = NotePageData(pageIndex = pageIndex, isBookmarked = isBookmarked)
+                val label = pageObj.optString("label", "")
+                val pageData = NotePageData(pageIndex = pageIndex, isBookmarked = isBookmarked, label = label)
 
                 // 1. Text Boxes
                 val textBoxesArray = pageObj.optJSONArray("textBoxes")

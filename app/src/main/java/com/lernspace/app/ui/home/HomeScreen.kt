@@ -189,77 +189,40 @@ fun HomeScreen(
         notes.take(4)
     }
 
+    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Home.route, isDark) {
+        OutlinedButton(
+            onClick = {
+                val newScratchpad = AcademicWorkspaceState.createScratchpad()
+                AcademicWorkspaceState.openNoteEditor(newScratchpad)
+            },
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Quick Note", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+        }
+
+        Button(
+            onClick = { showAddTaskDialog = true },
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(
+                containerColor = AccentBlue,
+                contentColor = Color.White
+            ),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_fn_pencil_ruler), null, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Add Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── Top Header Navigation Bar ─────────────────────────────────────────
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Dashboard",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = LernspaceDark,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = LernspaceSurfaceLow,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Text(
-                        text = formattedCurrentDate,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LernspaceTextSecondary,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Quick Actions Header
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Quick Canvas Note button
-                OutlinedButton(
-                    onClick = {
-                        val newScratchpad = AcademicWorkspaceState.createScratchpad()
-                        AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(16.dp), tint = LernspaceDark)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Catatan Cepat", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-                }
-
-                // Input Tugas button
-                Button(
-                    onClick = { showAddTaskDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (isDark) Color.White else Color.Black,
-                        contentColor = if (isDark) Color.Black else Color.White
-                    ),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_fn_pencil_ruler), null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Input Tugas", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-        }
 
         // ── 2-Column Responsive Dashboard Viewport ────────────────────────────
         Row(

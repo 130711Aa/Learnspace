@@ -50,6 +50,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
+import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
@@ -273,6 +274,22 @@ class NotePaneState(
         }
         val page = note.pages[pageIndex]
         page.isBookmarked = !page.isBookmarked
+        bookmarkVersion++
+        saveActivePageData(immediate = false)
+    }
+
+    fun getPageLabel(pageIndex: Int): String {
+        @Suppress("UNUSED_VARIABLE")
+        val version = bookmarkVersion
+        return note.pages.getOrNull(pageIndex)?.label.orEmpty()
+    }
+
+    fun setPageLabel(pageIndex: Int, newLabel: String) {
+        if (pageIndex !in 0 until totalPages) return
+        while (note.pages.size <= pageIndex) {
+            note.pages.add(NotePageData(pageIndex = note.pages.size))
+        }
+        note.pages[pageIndex].label = newLabel.trim()
         bookmarkVersion++
         saveActivePageData(immediate = false)
     }
@@ -1118,6 +1135,8 @@ fun NoteEditorScreen(
 
     // Current active state connected to the top toolbar
     val activeState = if (secondaryState != null && activeNoteId == secondaryState.note.id) secondaryState else primaryState
+    val savingNoteIds by AcademicDatabaseManager.savingNoteIds.collectAsState()
+    val isSavingCurrentTab = primaryState.note.id in savingNoteIds || (secondaryState?.note?.id in savingNoteIds)
 
     // Split ratio: 0.20f to 0.80f (Default 50:50)
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
@@ -1284,20 +1303,20 @@ fun NoteEditorScreen(
         }
     }
 
-    fun handleExportPdf() {
-        if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-            val docPdfHandler = activeState.onExportDocumentPdf
-            if (docPdfHandler != null) {
-                docPdfHandler()
-            } else {
-                android.widget.Toast.makeText(context, "Gunakan menu Alat (⋮) > Cetak / Simpan PDF di toolbar dokumen", android.widget.Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
+    var showExportScopeDialog by remember { mutableStateOf(false) }
+    var lastExportedPageCount by remember { mutableIntStateOf(1) }
+
+    fun runExportPdf(pageIndices: List<Int>? = null) {
         activeState.saveActivePageData()
+        lastExportedPageCount = pageIndices?.size ?: activeState.totalPages
         isExporting = true
         coroutineScope.launch(Dispatchers.IO) {
-            val file = PdfNoteHelper.exportNoteToPdf(context, activeState.note, activeState.canvasStrokeRenderer)
+            val file = PdfNoteHelper.exportNoteToPdf(
+                context = context,
+                note = activeState.note,
+                strokeRenderer = activeState.canvasStrokeRenderer,
+                pageIndices = pageIndices
+            )
             withContext(Dispatchers.Main) {
                 isExporting = false
                 if (file != null) {
@@ -1309,12 +1328,173 @@ fun NoteEditorScreen(
         }
     }
 
+    fun handleExportPdf() {
+        if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+            val docPdfHandler = activeState.onExportDocumentPdf
+            if (docPdfHandler != null) {
+                docPdfHandler()
+            } else {
+                android.widget.Toast.makeText(context, "Gunakan menu Alat (⋮) > Cetak / Simpan PDF di toolbar dokumen", android.widget.Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        activeState.saveActivePageData()
+        showExportScopeDialog = true
+    }
+
+    if (showExportScopeDialog) {
+        val bookmarkedIndices = (0 until activeState.totalPages).filter { activeState.isPageBookmarked(it) }
+        AlertDialog(
+            onDismissRequest = { showExportScopeDialog = false },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "Export PDF",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Pilih halaman yang ingin di-export ke PDF:",
+                        fontSize = 13.sp,
+                        color = LernspaceTextSecondary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, LernspaceBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showExportScopeDialog = false
+                                runExportPdf(null)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Semua Halaman",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceDark
+                                )
+                                Text(
+                                    text = "${activeState.totalPages} halaman",
+                                    fontSize = 11.5.sp,
+                                    color = LernspaceTextSecondary
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFF8FAFC),
+                        border = BorderStroke(1.dp, LernspaceBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showExportScopeDialog = false
+                                runExportPdf(listOf(activeState.currentPageIndex))
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column {
+                                Text(
+                                    text = "Hanya Halaman Ini",
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceDark
+                                )
+                                Text(
+                                    text = "Halaman ${activeState.currentPageIndex + 1} dari ${activeState.totalPages}",
+                                    fontSize = 11.5.sp,
+                                    color = LernspaceTextSecondary
+                                )
+                            }
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    val hasBookmarked = bookmarkedIndices.isNotEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (hasBookmarked) AccentBlue.copy(alpha = 0.08f) else Color(0xFFF8FAFC),
+                        border = BorderStroke(
+                            1.dp,
+                            if (hasBookmarked) AccentBlue.copy(alpha = 0.35f) else LernspaceBorder.copy(alpha = 0.6f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = hasBookmarked) {
+                                showExportScopeDialog = false
+                                runExportPdf(bookmarkedIndices)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_fn_bookmark),
+                                    contentDescription = null,
+                                    tint = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.45f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Hanya Halaman di-Bookmark",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.6f)
+                                    )
+                                    Text(
+                                        text = if (hasBookmarked) "${bookmarkedIndices.size} halaman dipilih" else "Belum ada halaman di-bookmark",
+                                        fontSize = 11.5.sp,
+                                        color = if (hasBookmarked) AccentBlue.copy(alpha = 0.8f) else LernspaceTextSecondary.copy(alpha = 0.5f)
+                                    )
+                                }
+                            }
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowForward,
+                                null,
+                                tint = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.35f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showExportScopeDialog = false }) {
+                    Text("Batal")
+                }
+            }
+        )
+    }
+
     Box(modifier = modifier.fillMaxSize().clipToBounds()) {
         val currentExportedFile = exportedPdfFile
         if (currentExportedFile != null) {
             ExportPdfSuccessDialog(
                 file = currentExportedFile,
-                totalPages = if (activeState.canvasType == NoteCanvasType.PDF_DOCUMENT) activeState.note.pdfTotalPages else activeState.note.pages.size,
+                totalPages = lastExportedPageCount,
                 onDismiss = { exportedPdfFile = null },
                 onShare = {
                     PdfNoteHelper.sharePdf(context, currentExportedFile)
@@ -1487,6 +1667,12 @@ fun NoteEditorScreen(
                         },
                         onDoubleTap = {
                             tabSwapped[currentTabNote.id] = !isSwapped
+                        },
+                        onSwap = {
+                            tabSwapped[currentTabNote.id] = !isSwapped
+                        },
+                        onSwitchSecondaryNote = {
+                            showSplitNoteDialog = true
                         },
                         modifier = Modifier.zIndex(2f)
                     )
@@ -1681,6 +1867,7 @@ fun NoteEditorScreen(
             openTabs = openTabs,
             activeTabNoteId = activeTabNoteId,
             tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
+            isSaving = isSavingCurrentTab,
             onSelectTab = { tabNote ->
                 primaryState.saveActivePageData(immediate = false)
                 secondaryState?.saveActivePageData(immediate = false)
@@ -5182,6 +5369,7 @@ private fun NotePaneViewport(
                 onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
                 onSelectPage = { targetIdx -> state.goToPage(targetIdx) },
                 onToggleBookmark = { targetIdx -> state.togglePageBookmark(targetIdx) },
+                onSetPageLabel = { targetIdx, newLabel -> state.setPageLabel(targetIdx, newLabel) },
                 onAddPage = { state.addNewPage() },
                 onDuplicatePage = { targetIdx -> state.duplicatePage(targetIdx) },
                 onDeletePage = { targetIdx ->
@@ -5584,6 +5772,8 @@ private fun selBounds(sel: LassoSelectionState): Rect = sel.bounds
 private fun SplitScreenDivider(
     onDrag: (Float) -> Unit,
     onDoubleTap: () -> Unit,
+    onSwap: () -> Unit = onDoubleTap,
+    onSwitchSecondaryNote: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val view = LocalView.current
@@ -5592,7 +5782,7 @@ private fun SplitScreenDivider(
     Box(
         modifier = modifier
             .fillMaxHeight()
-            .width(22.dp)
+            .width(28.dp)
             .pointerInput(Unit) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -5624,21 +5814,64 @@ private fun SplitScreenDivider(
                 .background(if (isDragging) AccentBlue else Color(0xFFCBD5E1))
         )
 
-        // Center Tactile Handle
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = if (isDragging) AccentBlue else Color.White,
-            shadowElevation = if (isDragging) 6.dp else 3.dp,
-            border = BorderStroke(1.dp, if (isDragging) AccentBlue else Color(0xFFCBD5E1)),
-            modifier = Modifier.size(width = 16.dp, height = 54.dp)
+        // Center Tactile Handle + Quick Split Controls (Swap & Switch Note)
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = Icons.Filled.DragIndicator,
-                    contentDescription = "Geser Pembagi (Ketuk 2x untuk Menukar Posisi Catatan)",
-                    tint = if (isDragging) Color.White else Color(0xFF64748B),
-                    modifier = Modifier.size(13.dp)
-                )
+            Surface(
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                modifier = Modifier
+                    .size(24.dp)
+                    .clickable(onClick = onSwap)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.SwapHoriz,
+                        contentDescription = "Tukar Posisi Split",
+                        tint = AccentBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = if (isDragging) AccentBlue else Color.White,
+                shadowElevation = if (isDragging) 6.dp else 3.dp,
+                border = BorderStroke(1.dp, if (isDragging) AccentBlue else Color(0xFFCBD5E1)),
+                modifier = Modifier.size(width = 16.dp, height = 54.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.DragIndicator,
+                        contentDescription = "Geser Pembagi (Ketuk 2x untuk Menukar Posisi Catatan)",
+                        tint = if (isDragging) Color.White else Color(0xFF64748B),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+
+            Surface(
+                shape = CircleShape,
+                color = Color.White,
+                shadowElevation = 3.dp,
+                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                modifier = Modifier
+                    .size(24.dp)
+                    .clickable(onClick = onSwitchSecondaryNote)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = Icons.Filled.LibraryBooks,
+                        contentDescription = "Ganti Catatan Split",
+                        tint = Color(0xFF475569),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
         }
     }
@@ -5718,6 +5951,7 @@ private fun UnifiedNoteTopBar(
     openTabs: List<NoteUiModel> = emptyList(),
     activeTabNoteId: String = "",
     tabSplitTitles: Map<String, String> = emptyMap(),
+    isSaving: Boolean = false,
     onSelectTab: (NoteUiModel) -> Unit = {},
     onCloseTab: (NoteUiModel) -> Unit = {},
     onAddTab: () -> Unit = {},
@@ -5736,6 +5970,7 @@ private fun UnifiedNoteTopBar(
             splitRightNoteId = rightNoteId,
             splitRightTitle = rightTitle,
             tabSplitTitles = tabSplitTitles,
+            isSaving = isSaving,
             onSelectTab = onSelectTab,
             onCloseTab = onCloseTab,
             onOpenNoteInfo = onLeftEditLink,
@@ -6539,6 +6774,7 @@ private fun NeboPageThumbnailCard(
     pdfUri: String?,
     onSelect: () -> Unit,
     onToggleBookmark: (() -> Unit)? = null,
+    onEditLabel: (() -> Unit)? = null,
     onDuplicate: (() -> Unit)?,
     onDelete: (() -> Unit)?,
     modifier: Modifier = Modifier
@@ -6546,6 +6782,7 @@ private fun NeboPageThumbnailCard(
     val context = LocalContext.current
     var showOptionsMenu by remember { mutableStateOf(false) }
     val isBookmarked = pageData?.isBookmarked == true
+    val pageLabel = pageData?.label.orEmpty()
 
     val strokeCount = pageData?.strokes?.size ?: 0
     val thumbnailBitmap = remember(
@@ -6623,7 +6860,7 @@ private fun NeboPageThumbnailCard(
                 color = if (isCurrent) AccentBlue else LernspaceDark
             )
 
-            if (onToggleBookmark != null || onDuplicate != null || onDelete != null) {
+            if (onToggleBookmark != null || onEditLabel != null || onDuplicate != null || onDelete != null) {
                 Box {
                     IconButton(
                         onClick = { showOptionsMenu = true },
@@ -6664,6 +6901,27 @@ private fun NeboPageThumbnailCard(
                                 }
                             )
                         }
+                        if (onEditLabel != null) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (pageLabel.isNotBlank()) "Edit Label" else "Beri Label",
+                                        fontSize = 12.sp
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.Label,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOptionsMenu = false
+                                    onEditLabel()
+                                }
+                            )
+                        }
                         if (onDuplicate != null) {
                             DropdownMenuItem(
                                 text = { Text("Duplikasi", fontSize = 12.sp) },
@@ -6701,6 +6959,19 @@ private fun NeboPageThumbnailCard(
                 }
             }
         }
+        if (pageLabel.isNotBlank()) {
+            Text(
+                text = pageLabel,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (isCurrent) AccentBlue else LernspaceTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .width(82.dp)
+                    .padding(top = 1.dp)
+            )
+        }
     }
 }
 
@@ -6722,21 +6993,80 @@ private fun NeboPageSidebar(
     onClose: () -> Unit,
     onSelectPage: (Int) -> Unit,
     onToggleBookmark: ((Int) -> Unit)? = null,
+    onSetPageLabel: ((Int, String) -> Unit)? = null,
     onAddPage: () -> Unit,
     onDuplicatePage: ((Int) -> Unit)?,
     onDeletePage: ((Int) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
-    var showBookmarkedOnly by remember(noteId) { mutableStateOf(false) }
+    // 0 = Semua, 1 = Bookmark, 2 = Outline
+    var activeSidebarTab by remember(noteId) { mutableIntStateOf(0) }
+    var editingLabelPageIndex by remember { mutableStateOf<Int?>(null) }
+    var labelDraft by remember { mutableStateOf("") }
+
     val bookmarkedCount = remember(bookmarkVersion, pages.size, totalPages) {
         (0 until totalPages).count { pages.getOrNull(it)?.isBookmarked == true }
     }
-    val visiblePageIndices = remember(bookmarkVersion, pages.size, totalPages, showBookmarkedOnly) {
-        if (showBookmarkedOnly) {
-            (0 until totalPages).filter { pages.getOrNull(it)?.isBookmarked == true }
-        } else {
-            (0 until totalPages).toList()
+    val labeledPageIndices = remember(bookmarkVersion, pages.size, totalPages) {
+        (0 until totalPages).filter { pages.getOrNull(it)?.label?.isNotBlank() == true }
+    }
+    val visiblePageIndices = remember(bookmarkVersion, pages.size, totalPages, activeSidebarTab) {
+        when (activeSidebarTab) {
+            1 -> (0 until totalPages).filter { pages.getOrNull(it)?.isBookmarked == true }
+            else -> (0 until totalPages).toList()
         }
+    }
+
+    val targetLabelIdx = editingLabelPageIndex
+    if (targetLabelIdx != null && onSetPageLabel != null) {
+        AlertDialog(
+            onDismissRequest = { editingLabelPageIndex = null },
+            containerColor = Color.White,
+            title = {
+                Text(
+                    text = "Label Halaman ${targetLabelIdx + 1}",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+            },
+            text = {
+                OutlinedTextField(
+                    value = labelDraft,
+                    onValueChange = { labelDraft = it },
+                    placeholder = { Text("Mis. Bab 1, Rumus Penting...") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSetPageLabel(targetLabelIdx, labelDraft)
+                        editingLabelPageIndex = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                ) {
+                    Text("Simpan", color = Color.White)
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (labelDraft.isNotBlank()) {
+                        TextButton(onClick = {
+                            onSetPageLabel(targetLabelIdx, "")
+                            editingLabelPageIndex = null
+                        }) {
+                            Text("Hapus", color = Color(0xFFEF4444))
+                        }
+                    }
+                    TextButton(onClick = { editingLabelPageIndex = null }) {
+                        Text("Batal")
+                    }
+                }
+            }
+        )
     }
     AnimatedVisibility(
         visible = isOpen,
@@ -6808,11 +7138,11 @@ private fun NeboPageSidebar(
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 )
 
-                // Segmented Filter: Semua vs Bookmark
+                // Segmented Filter: Semua | Bookmark | Outline
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 6.dp)
                         .padding(bottom = 6.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(LernspaceSurfaceLow)
@@ -6822,12 +7152,12 @@ private fun NeboPageSidebar(
                 ) {
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (!showBookmarkedOnly) Color.White else Color.Transparent,
-                        shadowElevation = if (!showBookmarkedOnly) 1.dp else 0.dp,
+                        color = if (activeSidebarTab == 0) Color.White else Color.Transparent,
+                        shadowElevation = if (activeSidebarTab == 0) 1.dp else 0.dp,
                         modifier = Modifier
                             .weight(1f)
                             .height(26.dp)
-                            .clickable { showBookmarkedOnly = false }
+                            .clickable { activeSidebarTab = 0 }
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -6835,21 +7165,21 @@ private fun NeboPageSidebar(
                         ) {
                             Text(
                                 text = "Semua",
-                                fontSize = 10.sp,
-                                fontWeight = if (!showBookmarkedOnly) FontWeight.Bold else FontWeight.Medium,
-                                color = if (!showBookmarkedOnly) LernspaceDark else LernspaceTextSecondary,
+                                fontSize = 9.5.sp,
+                                fontWeight = if (activeSidebarTab == 0) FontWeight.Bold else FontWeight.Medium,
+                                color = if (activeSidebarTab == 0) LernspaceDark else LernspaceTextSecondary,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
                         }
                     }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = if (showBookmarkedOnly) Color.White else Color.Transparent,
-                        shadowElevation = if (showBookmarkedOnly) 1.dp else 0.dp,
+                        color = if (activeSidebarTab == 1) Color.White else Color.Transparent,
+                        shadowElevation = if (activeSidebarTab == 1) 1.dp else 0.dp,
                         modifier = Modifier
                             .weight(1f)
                             .height(26.dp)
-                            .clickable { showBookmarkedOnly = true }
+                            .clickable { activeSidebarTab = 1 }
                     ) {
                         Box(
                             modifier = Modifier.fillMaxSize(),
@@ -6862,16 +7192,51 @@ private fun NeboPageSidebar(
                                 Icon(
                                     painter = painterResource(R.drawable.ic_fn_bookmark),
                                     contentDescription = "Filter Bookmark",
-                                    tint = if (showBookmarkedOnly || bookmarkedCount > 0) AccentBlue else LernspaceTextSecondary,
+                                    tint = if (activeSidebarTab == 1 || bookmarkedCount > 0) AccentBlue else LernspaceTextSecondary,
                                     modifier = Modifier.size(11.dp)
                                 )
                                 if (bookmarkedCount > 0) {
-                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Spacer(modifier = Modifier.width(2.dp))
                                     Text(
                                         text = "$bookmarkedCount",
-                                        fontSize = 10.sp,
+                                        fontSize = 9.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (showBookmarkedOnly) AccentBlue else LernspaceTextSecondary
+                                        color = if (activeSidebarTab == 1) AccentBlue else LernspaceTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (activeSidebarTab == 2) Color.White else Color.Transparent,
+                        shadowElevation = if (activeSidebarTab == 2) 1.dp else 0.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(26.dp)
+                            .clickable { activeSidebarTab = 2 }
+                    ) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
+                                    contentDescription = "Outline Halaman",
+                                    tint = if (activeSidebarTab == 2 || labeledPageIndices.isNotEmpty()) AccentBlue else LernspaceTextSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                if (labeledPageIndices.isNotEmpty()) {
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Text(
+                                        text = "${labeledPageIndices.size}",
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (activeSidebarTab == 2) AccentBlue else LernspaceTextSecondary
                                     )
                                 }
                             }
@@ -6879,8 +7244,120 @@ private fun NeboPageSidebar(
                     }
                 }
 
-                // Scrollable List of Mini A4 Thumbnails
-                if (showBookmarkedOnly && visiblePageIndices.isEmpty()) {
+                // Scrollable Content: Outline List, Empty State, or Mini A4 Thumbnails
+                if (activeSidebarTab == 2) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .padding(horizontal = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (onSetPageLabel != null) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = AccentBlue.copy(alpha = 0.1f),
+                                border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.3f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        labelDraft = pages.getOrNull(currentPageIndex)?.label.orEmpty()
+                                        editingLabelPageIndex = currentPageIndex
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Filled.Label, null, tint = AccentBlue, modifier = Modifier.size(12.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "Label Hal ${currentPageIndex + 1}",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = AccentBlue,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        if (labeledPageIndices.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Belum ada outline.\nKetuk tombol di atas atau ⋮ pada halaman untuk memberi label.",
+                                    fontSize = 10.sp,
+                                    color = LernspaceTextSecondary,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    lineHeight = 14.sp
+                                )
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                contentPadding = PaddingValues(vertical = 2.dp)
+                            ) {
+                                items(labeledPageIndices, key = { it }) { idx ->
+                                    val isCurrent = idx == currentPageIndex
+                                    val label = pages.getOrNull(idx)?.label.orEmpty()
+                                    val isBm = pages.getOrNull(idx)?.isBookmarked == true
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isCurrent) AccentBlue.copy(alpha = 0.12f) else LernspaceSurfaceLow,
+                                        border = BorderStroke(1.dp, if (isCurrent) AccentBlue else LernspaceBorder.copy(alpha = 0.7f)),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSelectPage(idx) }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Hal ${idx + 1}",
+                                                    fontSize = 9.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = if (isCurrent) AccentBlue else LernspaceTextSecondary
+                                                )
+                                                if (isBm) {
+                                                    Icon(
+                                                        painter = painterResource(R.drawable.ic_fn_bookmark),
+                                                        contentDescription = null,
+                                                        tint = AccentBlue,
+                                                        modifier = Modifier.size(10.dp)
+                                                    )
+                                                }
+                                            }
+                                            Text(
+                                                text = label,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = LernspaceDark,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else if (activeSidebarTab == 1 && visiblePageIndices.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -6920,11 +7397,15 @@ private fun NeboPageSidebar(
                             val isBookmarked = remember(bookmarkVersion, pages.size, idx) {
                                 pages.getOrNull(idx)?.isBookmarked == true
                             }
+                            val existingLabel = remember(bookmarkVersion, pages.size, idx) {
+                                pages.getOrNull(idx)?.label.orEmpty()
+                            }
                             val pageData = if (idx == currentPageIndex) {
                                 NotePageData(
                                     pageIndex = idx,
                                     strokes = ArrayList(currentStrokes),
-                                    isBookmarked = isBookmarked
+                                    isBookmarked = isBookmarked,
+                                    label = existingLabel
                                 )
                             } else if (idx < pages.size) {
                                 pages[idx]
@@ -6942,6 +7423,12 @@ private fun NeboPageSidebar(
                                 onSelect = { onSelectPage(idx) },
                                 onToggleBookmark = if (onToggleBookmark != null) {
                                     { onToggleBookmark(idx) }
+                                } else null,
+                                onEditLabel = if (onSetPageLabel != null) {
+                                    {
+                                        labelDraft = existingLabel
+                                        editingLabelPageIndex = idx
+                                    }
                                 } else null,
                                 onDuplicate = if (canAddPage && onDuplicatePage != null) {
                                     { onDuplicatePage(idx) }

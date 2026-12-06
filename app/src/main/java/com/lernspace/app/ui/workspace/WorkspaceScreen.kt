@@ -211,6 +211,7 @@ fun WorkspaceScreen(
             val matchesFilter = when (selectedFilterKey) {
                 "ALL" -> true
                 "SCRATCHPAD" -> note.isScratchpad
+                "BOOKMARKED" -> note.pages.any { it.isBookmarked }
                 else -> note.subjectId == selectedFilterKey
             }
             val currentTopicName = note.topicName
@@ -230,93 +231,63 @@ fun WorkspaceScreen(
     }
 
     val scratchpadCount = notes.count { it.isScratchpad }
+    val bookmarkedNotesCount = notes.count { n -> n.pages.any { it.isBookmarked } }
+
+    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Workspace.route, Unit) {
+        OutlinedButton(
+            onClick = {
+                importDocumentLauncher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        "application/msword",
+                        "application/vnd.ms-powerpoint",
+                        "text/plain",
+                        "text/markdown",
+                        "*/*"
+                    )
+                )
+            },
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_fn_export), contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Import File", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+        }
+
+        OutlinedButton(
+            onClick = {
+                val newScratchpad = AcademicWorkspaceState.createScratchpad()
+                AcademicWorkspaceState.openNoteEditor(newScratchpad)
+            },
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_fn_pencil), contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("Scratchpad", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+        }
+
+        Button(
+            onClick = { showNewNoteDialog = true },
+            shape = RoundedCornerShape(8.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+            contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
+        ) {
+            Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("New Note", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+        }
+    }
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── Top Header Bar ────────────────────────────────────────────────────
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Workspace",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = LernspaceDark,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = LernspaceSurfaceLow,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Text(
-                        text = "${notes.size} Catatan",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LernspaceTextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-            }
-
-            // Action Buttons (Impor Dokumen, Quick Scratchpad, New Note)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Import Document (PDF, Word, PPTX, Text) Button
-                OutlinedButton(
-                    onClick = {
-                        importDocumentLauncher.launch(
-                            arrayOf(
-                                "application/pdf",
-                                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                "application/msword",
-                                "application/vnd.ms-powerpoint",
-                                "text/plain",
-                                "text/markdown",
-                                "*/*"
-                            )
-                        )
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_fn_export), contentDescription = null, modifier = Modifier.size(17.dp), tint = Color(0xFF2563EB))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Impor Dokumen", fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-                }
-
-                // Quick Scratchpad Button
-                OutlinedButton(
-                    onClick = {
-                        val newScratchpad = AcademicWorkspaceState.createScratchpad()
-                        AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_fn_pencil), contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Quick Scratchpad", fontWeight = FontWeight.SemiBold)
-                }
-
-                // New Lecture / Subject Note Button
-                Button(
-                    onClick = { showNewNoteDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Note", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
 
         // ── Search & Filter Tabs Row ──────────────────────────────────────────
         Row(
@@ -390,6 +361,24 @@ fun WorkspaceScreen(
                         onClick = { selectedFilterKey = "SCRATCHPAD" },
                         leadingIcon = { Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(13.dp)) },
                         label = { Text("Scratchpads ($scratchpadCount)", fontSize = 12.sp) },
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                }
+
+                // "Bookmarked Notes"
+                item {
+                    FilterChip(
+                        selected = selectedFilterKey == "BOOKMARKED",
+                        onClick = { selectedFilterKey = "BOOKMARKED" },
+                        leadingIcon = {
+                            Icon(
+                                painterResource(R.drawable.ic_fn_bookmark),
+                                null,
+                                tint = if (selectedFilterKey == "BOOKMARKED") AccentBlue else LernspaceTextSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        },
+                        label = { Text("Bookmarked ($bookmarkedNotesCount)", fontSize = 12.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
                 }
@@ -819,27 +808,58 @@ private fun WorkspaceNoteCard(
                 }
 
                 // Bottom Action: Open Canvas Pill
+                val noteBookmarkCount = note.pages.count { it.isBookmarked }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = when (note.canvasType) {
-                            NoteCanvasType.DOC_DOCUMENT -> "Dokumen Ketik (.doc)"
-                            NoteCanvasType.PDF_DOCUMENT -> "PDF Dokumen (${note.pdfTotalPages} Hal)"
-                            NoteCanvasType.INFINITE_SCRATCHPAD -> "Scratchpad Bebas"
-                            else -> "Buku Catatan (${note.pages.size} Hal)"
-                        },
-                        fontSize = 11.sp,
-                        color = LernspaceTextSecondary
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = when (note.canvasType) {
+                                NoteCanvasType.DOC_DOCUMENT -> "Typed Document (.doc)"
+                                NoteCanvasType.PDF_DOCUMENT -> "PDF Document (${note.pdfTotalPages} Pages)"
+                                NoteCanvasType.INFINITE_SCRATCHPAD -> "Free Scratchpad"
+                                else -> "Notebook (${note.pages.size} Pages)"
+                            },
+                            fontSize = 11.sp,
+                            color = LernspaceTextSecondary
+                        )
+                        if (noteBookmarkCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentBlue.copy(alpha = 0.1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_fn_bookmark),
+                                        contentDescription = "Bookmark",
+                                        tint = AccentBlue,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                    Text(
+                                        text = "$noteBookmarkCount",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = AccentBlue
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = if (note.canvasType == NoteCanvasType.DOC_DOCUMENT) "Buka Dokumen" else "Open Canvas",
+                            text = if (note.canvasType == NoteCanvasType.DOC_DOCUMENT) "Open Document" else "Open Canvas",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = subjectColor

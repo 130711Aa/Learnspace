@@ -15,7 +15,11 @@ import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
@@ -33,6 +37,8 @@ object AcademicDatabaseManager {
     private var db: LernspaceDatabase? = null
     private var storageManager: NoteStorageManager? = null
     private val pendingNoteSaves = ConcurrentHashMap<String, Job>()
+    private val _savingNoteIds = MutableStateFlow<Set<String>>(emptySet())
+    val savingNoteIds: StateFlow<Set<String>> = _savingNoteIds.asStateFlow()
     private val noteWriteMutexes = ConcurrentHashMap<String, Mutex>()
     private val inFlightNoteLoads = ConcurrentHashMap<String, Deferred<LoadedNoteContent?>>()
     private var preloadJob: Job? = null
@@ -341,6 +347,7 @@ object AcademicDatabaseManager {
 
         val shouldSaveContent = note.isContentLoaded
         pendingNoteSaves.remove(note.id)?.cancel()
+        _savingNoteIds.update { it + note.id }
         val mutex = noteWriteMutexes.getOrPut(note.id) { Mutex() }
         lateinit var launchedJob: Job
         launchedJob = scope.launch {
@@ -362,7 +369,9 @@ object AcademicDatabaseManager {
                     }
                 }
             } finally {
-                pendingNoteSaves.remove(note.id, launchedJob)
+                if (pendingNoteSaves.remove(note.id, launchedJob)) {
+                    _savingNoteIds.update { it - note.id }
+                }
             }
         }
         pendingNoteSaves[note.id] = launchedJob
