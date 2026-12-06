@@ -75,6 +75,7 @@ fun WorkspaceScreen(
     var showNewNoteDialog by remember { mutableStateOf(false) }
     var noteToEditLink by remember { mutableStateOf<NoteUiModel?>(null) }
     var noteToEditCover by remember { mutableStateOf<NoteUiModel?>(null) }
+    var coverRevision by remember { mutableIntStateOf(0) }
 
     // Direct Document (PDF, Word, PPTX, Text) Import Launcher
     val importDocumentLauncher = rememberLauncherForActivityResult(
@@ -211,7 +212,8 @@ fun WorkspaceScreen(
         selectedFilterKey,
         searchQuery,
         pinnedIds,
-        sortOrder
+        sortOrder,
+        coverRevision
     ) {
         val base = notes.filter { note ->
             val matchesFilter = when (selectedFilterKey) {
@@ -476,6 +478,7 @@ fun WorkspaceScreen(
                     WorkspaceNoteCard(
                         note = note,
                         subjectColor = subjectColor,
+                        coverRevision = coverRevision,
                         isPinned = pinnedIds.contains(note.id),
                         onTogglePin = { AppSettingsManager.togglePinNote(note.id) },
                         onOpen = { AcademicWorkspaceState.openNoteEditor(note) },
@@ -636,6 +639,7 @@ fun WorkspaceScreen(
                             coverColorArgb = newColorArgb
                         )
                         notes[idx] = updated
+                        coverRevision++
                         AcademicDatabaseManager.persistNote(updated, immediate = true)
                     }
                 }
@@ -651,6 +655,7 @@ fun WorkspaceScreen(
 private fun WorkspaceNoteCard(
     note: NoteUiModel,
     subjectColor: Color,
+    coverRevision: Int = 0,
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     onOpen: () -> Unit,
@@ -671,7 +676,8 @@ private fun WorkspaceNoteCard(
         initialValue = null,
         note.id,
         note.coverStyle,
-        note.date
+        note.date,
+        coverRevision
     ) {
         value = if (coverStyle == CoverStyle.CUSTOM_IMAGE) {
             withContext(Dispatchers.IO) {
@@ -753,9 +759,10 @@ private fun WorkspaceNoteCard(
             color = LernspaceSurfaceCard,
             shadowElevation = 3.dp
         ) {
+            val canUseCover = note.canvasType == NoteCanvasType.PAGED_NOTE
             Box(modifier = Modifier.fillMaxSize()) {
-                if (coverStyle == CoverStyle.NONE) {
-                    if (pageThumbBitmap != null) {
+                if (!canUseCover || coverStyle == CoverStyle.NONE) {
+                    if (canUseCover && pageThumbBitmap != null) {
                         Image(
                             bitmap = pageThumbBitmap!!,
                             contentDescription = note.title,
@@ -893,14 +900,16 @@ private fun WorkspaceNoteCard(
                             expanded = showMenu,
                             onDismissRequest = { showMenu = false }
                         ) {
-                            DropdownMenuItem(
-                                text = { Text("Ubah Cover") },
-                                leadingIcon = { Icon(Icons.Filled.Palette, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
-                                onClick = {
-                                    showMenu = false
-                                    onEditCover()
-                                }
-                            )
+                            if (canUseCover) {
+                                DropdownMenuItem(
+                                    text = { Text("Ubah Cover") },
+                                    leadingIcon = { Icon(Icons.Filled.Palette, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onEditCover()
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(if (isPinned) "Lepas Pin" else "Sematkan (Pin)") },
                                 leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
@@ -1355,20 +1364,22 @@ private fun CreateNoteDialog(
                     }
                 }
 
-                // 6. DIGITAL COVER PICKER
-                CoverPickerSection(
-                    title = title.ifBlank { "Judul Buku" },
-                    subjectName = selectedSubject?.name ?: "General Study",
-                    selectedCoverStyle = selectedCoverStyle,
-                    selectedColorArgb = selectedCoverColorArgb,
-                    customCoverUri = selectedCustomCoverUri,
-                    onSelectStyle = { selectedCoverStyle = it },
-                    onSelectColor = { selectedCoverColorArgb = it },
-                    onPickCustomUri = { uri ->
-                        selectedCustomCoverUri = uri
-                        selectedCoverStyle = CoverStyle.CUSTOM_IMAGE
-                    }
-                )
+                // 6. DIGITAL COVER PICKER (Only for Paged Notes)
+                if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) {
+                    CoverPickerSection(
+                        title = title.ifBlank { "Judul Buku" },
+                        subjectName = selectedSubject?.name ?: "General Study",
+                        selectedCoverStyle = selectedCoverStyle,
+                        selectedColorArgb = selectedCoverColorArgb,
+                        customCoverUri = selectedCustomCoverUri,
+                        onSelectStyle = { selectedCoverStyle = it },
+                        onSelectColor = { selectedCoverColorArgb = it },
+                        onPickCustomUri = { uri ->
+                            selectedCustomCoverUri = uri
+                            selectedCoverStyle = CoverStyle.CUSTOM_IMAGE
+                        }
+                    )
+                }
 
                 Spacer(modifier = Modifier.height(4.dp))
 
@@ -1390,6 +1401,9 @@ private fun CreateNoteDialog(
                                     NoteCanvasType.PAGED_NOTE -> selectedTopic?.title ?: "Buku Catatan"
                                 }
                             }
+                            val effectiveCoverStyle = if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) selectedCoverStyle else CoverStyle.NONE
+                            val effectiveCoverColor = if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) selectedCoverColorArgb else null
+                            val effectiveCustomUri = if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) selectedCustomCoverUri else null
                             onConfirm(
                                 finalTitle.trim(),
                                 selectedSubject,
@@ -1398,9 +1412,9 @@ private fun CreateNoteDialog(
                                 selectedPaperStyle,
                                 selectedPdfUri,
                                 selectedPdfPages,
-                                selectedCoverStyle,
-                                selectedCoverColorArgb,
-                                selectedCustomCoverUri
+                                effectiveCoverStyle,
+                                effectiveCoverColor,
+                                effectiveCustomUri
                             )
                         },
                         shape = RoundedCornerShape(8.dp),
