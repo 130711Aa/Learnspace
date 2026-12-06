@@ -14,6 +14,7 @@ import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperStyle
+import com.lernspace.app.widget.WidgetUpdateHelper
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -34,6 +35,7 @@ import java.util.concurrent.ConcurrentHashMap
 object AcademicDatabaseManager {
 
     private val scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+    private var appContext: Context? = null
     private var db: LernspaceDatabase? = null
     private var storageManager: NoteStorageManager? = null
     private val pendingNoteSaves = ConcurrentHashMap<String, Job>()
@@ -44,12 +46,18 @@ object AcademicDatabaseManager {
     private var preloadJob: Job? = null
 
     fun init(database: LernspaceDatabase, context: Context) {
+        appContext = context.applicationContext
         db = database
         storageManager = NoteStorageManager(context)
 
         scope.launch {
             loadAllFromDatabase()
+            notifyWidgetRefresh()
         }
+    }
+
+    private fun notifyWidgetRefresh() {
+        appContext?.let { WidgetUpdateHelper.requestRefresh(it) }
     }
 
     /**
@@ -161,6 +169,8 @@ object AcademicDatabaseManager {
                 },
                 paperStyle = paperStyle,
                 isDarkPaper = false,
+                coverStyle = entity.coverStyle,
+                coverColorArgb = entity.coverColorArgb,
                 pdfUri = entity.pdfUri,
                 pdfTotalPages = entity.pdfTotalPages,
                 pages = mutableListOf(NotePageData(pageIndex = 0)),
@@ -340,6 +350,8 @@ object AcademicDatabaseManager {
             topicName = note.topicName,
             isScratchpad = note.isScratchpad,
             paperStyle = if (note.canvasType == NoteCanvasType.DOC_DOCUMENT) "DOC_DOCUMENT" else note.paperStyle.name,
+            coverStyle = note.coverStyle,
+            coverColorArgb = note.coverColorArgb,
             pdfUri = note.pdfUri,
             pdfTotalPages = note.pdfTotalPages,
             updatedAt = System.currentTimeMillis()
@@ -457,6 +469,7 @@ object AcademicDatabaseManager {
         scope.launch {
             database.noteDao().deleteNoteById(noteId)
             storage.deleteNoteStorage(noteId)
+            notifyWidgetRefresh()
         }
     }
 
@@ -481,6 +494,7 @@ object AcademicDatabaseManager {
                 updatedAt = System.currentTimeMillis()
             )
             database.taskDao().insertTask(entity)
+            notifyWidgetRefresh()
         }
     }
 
@@ -493,6 +507,7 @@ object AcademicDatabaseManager {
                 completedAt = if (isCompleted) System.currentTimeMillis() else null,
                 updatedAt = System.currentTimeMillis()
             )
+            notifyWidgetRefresh()
         }
     }
 
@@ -500,6 +515,7 @@ object AcademicDatabaseManager {
         val database = db ?: return
         scope.launch {
             database.taskDao().deleteTaskById(taskId)
+            notifyWidgetRefresh()
         }
     }
 
@@ -666,6 +682,7 @@ object AcademicDatabaseManager {
         val database = db ?: return
         scope.launch {
             database.calendarEventDao().deleteEventById(id)
+            notifyWidgetRefresh()
         }
     }
 
@@ -732,6 +749,7 @@ object AcademicDatabaseManager {
                     createdAt = card.createdAt
                 )
             )
+            notifyWidgetRefresh()
         }
     }
 
@@ -739,6 +757,7 @@ object AcademicDatabaseManager {
         val database = db ?: return
         scope.launch {
             database.flashcardDao().deleteCardById(cardId)
+            notifyWidgetRefresh()
         }
     }
 

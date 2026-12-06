@@ -24,8 +24,8 @@ import com.lernspace.app.data.local.entity.*
         FlashcardEntity::class,
         MimoSimulationEntity::class
     ],
-    version = 4,
-    exportSchema = false
+    version = 6,
+    exportSchema = true
 )
 abstract class LernspaceDatabase : RoomDatabase() {
 
@@ -117,6 +117,20 @@ abstract class LernspaceDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE notes ADD COLUMN `coverStyle` TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE notes ADD COLUMN `coverColorArgb` INTEGER")
+            }
+        }
+
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                // Restore existing notes that inadvertently received MINIMAL_SPINE during v4->v5
+                db.execSQL("UPDATE notes SET coverStyle = 'NONE' WHERE coverStyle = 'MINIMAL_SPINE'")
+            }
+        }
+
         fun getInstance(context: Context): LernspaceDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -124,7 +138,7 @@ abstract class LernspaceDatabase : RoomDatabase() {
                     LernspaceDatabase::class.java,
                     "lernspace_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                 INSTANCE = instance

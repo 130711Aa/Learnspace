@@ -15,8 +15,10 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -43,6 +45,9 @@ import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.theme.*
+import com.lernspace.app.ui.workspace.cover.CoverPalette
+import com.lernspace.app.ui.workspace.cover.CoverStyle
+import com.lernspace.app.ui.workspace.cover.NotebookCoverCanvas
 import com.lernspace.app.ui.workspace.model.*
 import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import kotlinx.coroutines.Dispatchers
@@ -69,6 +74,7 @@ fun WorkspaceScreen(
     var searchQuery by remember { mutableStateOf("") }
     var showNewNoteDialog by remember { mutableStateOf(false) }
     var noteToEditLink by remember { mutableStateOf<NoteUiModel?>(null) }
+    var noteToEditCover by remember { mutableStateOf<NoteUiModel?>(null) }
 
     // Direct Document (PDF, Word, PPTX, Text) Import Launcher
     val importDocumentLauncher = rememberLauncherForActivityResult(
@@ -453,16 +459,16 @@ fun WorkspaceScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                columns = GridCells.Adaptive(minSize = 185.dp),
+                horizontalArrangement = Arrangement.spacedBy(18.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
                 items(
                     items = filteredNotes,
-                    key = { "${it.id}_${it.title}_${it.subjectId}_${it.topicId}" }
+                    key = { "${it.id}_${it.title}_${it.subjectId}_${it.topicId}_${it.coverStyle}_${it.coverColorArgb}" }
                 ) { note ->
                     val matchingSubject = subjects.find { it.id == note.subjectId }
                     val subjectColor = matchingSubject?.color ?: if (note.isScratchpad) Color(0xFF64748B) else AccentBlue
@@ -473,6 +479,7 @@ fun WorkspaceScreen(
                         isPinned = pinnedIds.contains(note.id),
                         onTogglePin = { AppSettingsManager.togglePinNote(note.id) },
                         onOpen = { AcademicWorkspaceState.openNoteEditor(note) },
+                        onEditCover = { noteToEditCover = note },
                         onEditLink = { noteToEditLink = note },
                         onViewInSyllabus = {
                             if (note.subjectId != null) {
@@ -494,10 +501,15 @@ fun WorkspaceScreen(
             subjects = subjects,
             topics = topics,
             onDismiss = { showNewNoteDialog = false },
-            onConfirm = { title, subject, topic, canvasType, paperStyle, pdfUri, pdfPages ->
+            onConfirm = { title, subject, topic, canvasType, paperStyle, pdfUri, pdfPages, coverStyle, coverColorArgb, customCoverUri ->
                 showNewNoteDialog = false
                 coroutineScope.launch {
                     val noteId = UUID.randomUUID().toString()
+                    if (coverStyle == CoverStyle.CUSTOM_IMAGE && customCoverUri != null) {
+                        withContext(Dispatchers.IO) {
+                            NoteStorageManager.saveCoverImage(context, noteId, customCoverUri)
+                        }
+                    }
                     val finalPdfUri = if (canvasType == NoteCanvasType.PDF_DOCUMENT && !pdfUri.isNullOrBlank()) {
                         withContext(Dispatchers.IO) {
                             val parsedUri = Uri.parse(pdfUri)
@@ -559,9 +571,15 @@ fun WorkspaceScreen(
                         topicName = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) null else topic?.title,
                         canvasType = canvasType,
                         paperStyle = paperStyle,
+                        coverStyle = coverStyle.name,
+                        coverColorArgb = coverColorArgb,
                         pdfUri = finalPdfUri,
                         pdfTotalPages = pdfPages,
-                        pages = mutableListOf(NotePageData(pageIndex = 0)),
+                        pages = if (canvasType == NoteCanvasType.PAGED_NOTE && coverStyle != CoverStyle.NONE) {
+                            mutableListOf(NotePageData(pageIndex = 0, label = "Cover"), NotePageData(pageIndex = 1))
+                        } else {
+                            mutableListOf(NotePageData(pageIndex = 0))
+                        },
                         isScratchpad = (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD),
                         documentContent = if (canvasType == NoteCanvasType.DOC_DOCUMENT) "# $title\n\n" else ""
                     )
@@ -590,10 +608,44 @@ fun WorkspaceScreen(
             }
         )
     }
+
+    noteToEditCover?.let { targetNote ->
+        EditCoverDialog(
+            note = targetNote,
+            onDismiss = { noteToEditCover = null },
+            onConfirm = { newStyle, newColorArgb, customUri ->
+                noteToEditCover = null
+                coroutineScope.launch {
+                    if (newStyle == CoverStyle.CUSTOM_IMAGE && customUri != null) {
+                        withContext(Dispatchers.IO) {
+                            NoteStorageManager.saveCoverImage(context, targetNote.id, customUri)
+                        }
+                    }
+                    val idx = notes.indexOfFirst { it.id == targetNote.id }
+                    if (idx >= 0) {
+                        val current = notes[idx]
+                        val wasNoCover = CoverStyle.fromString(current.coverStyle) == CoverStyle.NONE
+                        val nowHasCover = newStyle != CoverStyle.NONE
+                        if (wasNoCover && nowHasCover && current.canvasType == NoteCanvasType.PAGED_NOTE) {
+                            AcademicDatabaseManager.ensureNoteLoaded(current)
+                            current.pages.add(0, NotePageData(pageIndex = 0, label = "Cover"))
+                            current.pages.forEachIndexed { pageIdx, page -> page.pageIndex = pageIdx }
+                        }
+                        val updated = current.copy(
+                            coverStyle = newStyle.name,
+                            coverColorArgb = newColorArgb
+                        )
+                        notes[idx] = updated
+                        AcademicDatabaseManager.persistNote(updated, immediate = true)
+                    }
+                }
+            }
+        )
+    }
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// COMPONENT: Workspace Note Card with Syllabus Sub-bab link
+// COMPONENT: GoodNotes-Style Portrait Bookshelf Card
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun WorkspaceNoteCard(
@@ -602,277 +654,347 @@ private fun WorkspaceNoteCard(
     isPinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     onOpen: () -> Unit,
+    onEditCover: () -> Unit = {},
     onEditLink: () -> Unit,
     onViewInSyllabus: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
     var showMenu by remember { mutableStateOf(false) }
-    val thumbnailBitmap by produceState<ImageBitmap?>(initialValue = null, note.id, note.date) {
-        value = withContext(Dispatchers.IO) {
-            val file = NoteStorageManager.getThumbnailFile(context, note.id)
-            if (file.exists()) {
-                android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
-            } else {
-                null
+
+    val coverStyle = remember(note.coverStyle) { CoverStyle.fromString(note.coverStyle) }
+    val resolvedCoverColor = remember(note.coverColorArgb, subjectColor) {
+        CoverPalette.resolveColor(note.coverColorArgb, subjectColor)
+    }
+
+    val customCoverBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        note.id,
+        note.coverStyle,
+        note.date
+    ) {
+        value = if (coverStyle == CoverStyle.CUSTOM_IMAGE) {
+            withContext(Dispatchers.IO) {
+                val file = NoteStorageManager.getCoverFile(context, note.id)
+                if (file.exists()) {
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                } else {
+                    null
+                }
             }
+        } else {
+            null
         }
     }
 
-    Surface(
+    val pageThumbBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        note.id,
+        note.coverStyle,
+        note.date
+    ) {
+        value = if (coverStyle == CoverStyle.NONE) {
+            withContext(Dispatchers.IO) {
+                val file = NoteStorageManager.getThumbnailFile(context, note.id)
+                if (file.exists()) {
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                } else {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+    }
+
+    val coverStrokesBitmap by produceState<ImageBitmap?>(
+        initialValue = null,
+        note.id,
+        note.coverStyle,
+        note.date,
+        note.pages.firstOrNull()?.strokes?.size
+    ) {
+        value = if (coverStyle != CoverStyle.NONE) {
+            withContext(Dispatchers.IO) {
+                val file = NoteStorageManager.getCoverStrokesFile(context, note.id)
+                if (file.exists()) {
+                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                } else {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+    }
+
+    val noteBookmarkCount = note.pages.count { it.isBookmarked }
+    val bookShape = RoundedCornerShape(
+        topStart = 4.dp,
+        bottomStart = 4.dp,
+        topEnd = 12.dp,
+        bottomEnd = 12.dp
+    )
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp))
             .clickable(onClick = onOpen),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Column(
-            modifier = Modifier.fillMaxSize()
+        // Portrait Book Cover (3:4 Aspect Ratio)
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.75f)
+                .clip(bookShape)
+                .border(1.dp, LernspaceBorder, bookShape),
+            shape = bookShape,
+            color = LernspaceSurfaceCard,
+            shadowElevation = 3.dp
         ) {
-            // Top Accent Bar (Colored by Subject)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(4.dp)
-                    .background(subjectColor)
-            )
-
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Header: Subject Tag + Date + Options
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        // Subject Tag
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = subjectColor.copy(alpha = 0.12f)
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (coverStyle == CoverStyle.NONE) {
+                    if (pageThumbBitmap != null) {
+                        Image(
+                            bitmap = pageThumbBitmap!!,
+                            contentDescription = note.title,
+                            contentScale = ContentScale.Crop,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.White)
+                                .padding(14.dp),
+                            contentAlignment = Alignment.TopStart
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (note.isScratchpad) {
-                                    Icon(painterResource(R.drawable.ic_fn_pencil), null, tint = subjectColor, modifier = Modifier.size(11.dp))
-                                } else {
-                                    Icon(Icons.Filled.Folder, null, tint = subjectColor, modifier = Modifier.size(11.dp))
-                                }
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(28.dp)
+                                        .height(3.dp)
+                                        .background(subjectColor, RoundedCornerShape(2.dp))
+                                )
                                 Text(
-                                    text = note.subject,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = subjectColor,
-                                    fontWeight = FontWeight.Bold
+                                    text = note.title,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LernspaceDark,
+                                    maxLines = 3,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = note.displaySnippet,
+                                    fontSize = 10.sp,
+                                    color = LernspaceTextSecondary,
+                                    maxLines = 4,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                 )
                             }
                         }
+                    }
+                } else {
+                    NotebookCoverCanvas(
+                        coverStyle = coverStyle,
+                        accentColor = resolvedCoverColor,
+                        title = note.title,
+                        subjectName = note.subject,
+                        customImageBitmap = customCoverBitmap,
+                        showCoverTypography = false,
+                        isEditorCanvas = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    coverStrokesBitmap?.let { strokesBmp ->
+                        Image(
+                            bitmap = strokesBmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.FillBounds,
+                            filterQuality = androidx.compose.ui.graphics.FilterQuality.High,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
 
-                        // Date, Pin badge & Dropdown Menu
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                // Top-right action & pin badges
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isPinned) {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.90f),
+                            shadowElevation = 1.dp
                         ) {
-                            if (isPinned) {
+                            Icon(
+                                imageVector = Icons.Filled.PushPin,
+                                contentDescription = "Pinned",
+                                tint = AccentBlue,
+                                modifier = Modifier
+                                    .padding(5.dp)
+                                    .size(12.dp)
+                            )
+                        }
+                    }
+
+                    if (noteBookmarkCount > 0) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = Color.White.copy(alpha = 0.90f),
+                            shadowElevation = 1.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Filled.PushPin,
-                                    contentDescription = "Pinned",
+                                    painter = painterResource(R.drawable.ic_fn_bookmark),
+                                    contentDescription = "Bookmark",
                                     tint = AccentBlue,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                                Text(
+                                    text = "$noteBookmarkCount",
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentBlue
+                                )
+                            }
+                        }
+                    }
+
+                    Box {
+                        Surface(
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.90f),
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clickable { showMenu = true }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    painterResource(R.drawable.ic_fn_more),
+                                    contentDescription = "Menu catatan",
+                                    tint = Color(0xFF18181B),
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
-                            Text(
-                                text = note.date,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = LernspaceTextSecondary
-                            )
-
-                            Box {
-                                IconButton(onClick = { showMenu = true }, modifier = Modifier.size(32.dp)) {
-                                    Icon(painterResource(R.drawable.ic_fn_more), "Menu catatan", tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
-                                }
-
-                                DropdownMenu(
-                                    expanded = showMenu,
-                                    onDismissRequest = { showMenu = false }
-                                ) {
-                                    DropdownMenuItem(
-                                        text = { Text(if (isPinned) "Lepas Pin" else "Sematkan (Pin)") },
-                                        leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
-                                        onClick = {
-                                            showMenu = false
-                                            onTogglePin()
-                                        }
-                                    )
-                                    DropdownMenuItem(
-                                        text = { Text("Edit & Tautkan Silabus") },
-                                        leadingIcon = { Icon(painterResource(R.drawable.ic_fn_pencil), null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
-                                        onClick = {
-                                            showMenu = false
-                                            onEditLink()
-                                        }
-                                    )
-                                    if (note.topicId != null) {
-                                        DropdownMenuItem(
-                                            text = { Text("View in Syllabus") },
-                                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null, modifier = Modifier.size(16.dp)) },
-                                            onClick = {
-                                                showMenu = false
-                                                onViewInSyllabus()
-                                            }
-                                        )
-                                    }
-                                    DropdownMenuItem(
-                                        text = { Text("Delete Note", color = Color(0xFFEF4444)) },
-                                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp)) },
-                                        onClick = {
-                                            showMenu = false
-                                            onDelete()
-                                        }
-                                    )
-                                }
-                            }
                         }
-                    }
 
-                    // Linked Sub-bab / Topic Badge (if linked to syllabus!)
-                    if (note.topicName != null) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = LernspaceSurfaceLow,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder.copy(alpha = 0.8f)),
-                            modifier = Modifier.clickable { onViewInSyllabus() }
+                        DropdownMenu(
+                            expanded = showMenu,
+                            onDismissRequest = { showMenu = false }
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                Icon(painterResource(R.drawable.ic_fn_bookmark), null, tint = subjectColor, modifier = Modifier.size(12.dp))
-                                Text(
-                                    text = "Sub-bab: ${note.topicName}",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = LernspaceDark,
-                                    maxLines = 1
+                            DropdownMenuItem(
+                                text = { Text("Ubah Cover") },
+                                leadingIcon = { Icon(Icons.Filled.Palette, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    onEditCover()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(if (isPinned) "Lepas Pin" else "Sematkan (Pin)") },
+                                leadingIcon = { Icon(Icons.Filled.PushPin, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    onTogglePin()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Edit & Tautkan Silabus") },
+                                leadingIcon = { Icon(painterResource(R.drawable.ic_fn_pencil), null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    onEditLink()
+                                }
+                            )
+                            if (note.topicId != null) {
+                                DropdownMenuItem(
+                                    text = { Text("View in Syllabus") },
+                                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.MenuBook, null, modifier = Modifier.size(16.dp)) },
+                                    onClick = {
+                                        showMenu = false
+                                        onViewInSyllabus()
+                                    }
                                 )
                             }
-                        }
-                    }
-
-                    // Note Title & Snippet + Optional Page-1 Thumbnail
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = note.title,
-                                style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = LernspaceDark,
-                                maxLines = 2
-                            )
-                            Text(
-                                text = note.displaySnippet,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = LernspaceTextSecondary,
-                                maxLines = 2
-                            )
-                        }
-                        thumbnailBitmap?.let { bmp ->
-                            Image(
-                                bitmap = bmp,
-                                contentDescription = "Preview Halaman 1",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(width = 52.dp, height = 68.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .border(1.dp, LernspaceBorder, RoundedCornerShape(8.dp))
+                            DropdownMenuItem(
+                                text = { Text("Delete Note", color = Color(0xFFEF4444)) },
+                                leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp)) },
+                                onClick = {
+                                    showMenu = false
+                                    onDelete()
+                                }
                             )
                         }
                     }
                 }
 
-                // Bottom Action: Open Canvas Pill
-                val noteBookmarkCount = note.pages.count { it.isBookmarked }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                // Bottom-right media / page badge
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = when (note.canvasType) {
-                                NoteCanvasType.DOC_DOCUMENT -> "Typed Document (.doc)"
-                                NoteCanvasType.PDF_DOCUMENT -> "PDF Document (${note.pdfTotalPages} Pages)"
-                                NoteCanvasType.INFINITE_SCRATCHPAD -> "Free Scratchpad"
-                                else -> "Notebook (${note.pages.size} Pages)"
-                            },
-                            fontSize = 11.sp,
-                            color = LernspaceTextSecondary
-                        )
-                        if (noteBookmarkCount > 0) {
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = AccentBlue.copy(alpha = 0.1f)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_fn_bookmark),
-                                        contentDescription = "Bookmark",
-                                        tint = AccentBlue,
-                                        modifier = Modifier.size(10.dp)
-                                    )
-                                    Text(
-                                        text = "$noteBookmarkCount",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = AccentBlue
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = if (note.canvasType == NoteCanvasType.DOC_DOCUMENT) "Open Document" else "Open Canvas",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = subjectColor
-                        )
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                            contentDescription = null,
-                            tint = subjectColor,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
+                    Text(
+                        text = when (note.canvasType) {
+                            NoteCanvasType.DOC_DOCUMENT -> "DOC"
+                            NoteCanvasType.PDF_DOCUMENT -> "PDF · ${note.pdfTotalPages}p"
+                            NoteCanvasType.INFINITE_SCRATCHPAD -> "SCRATCH"
+                            else -> "${note.pages.size}p"
+                        },
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
                 }
             }
+        }
+
+        // Book Title & Metadata below cover (GoodNotes bookshelf style)
+        Column(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = note.title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark,
+                maxLines = 2,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Text(
+                text = buildString {
+                    append(note.subject)
+                    if (!note.topicName.isNullOrBlank()) {
+                        append(" · ")
+                        append(note.topicName)
+                    }
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = LernspaceTextSecondary,
+                maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+            )
+            Text(
+                text = note.date,
+                fontSize = 10.sp,
+                color = LernspaceTextSecondary.copy(alpha = 0.8f),
+                maxLines = 1
+            )
         }
     }
 }
@@ -892,13 +1014,19 @@ private fun CreateNoteDialog(
         canvasType: NoteCanvasType,
         paperStyle: PaperStyle,
         pdfUri: String?,
-        pdfPages: Int
+        pdfPages: Int,
+        coverStyle: CoverStyle,
+        coverColorArgb: Long?,
+        customCoverUri: Uri?
     ) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
     var selectedCanvasType by remember { mutableStateOf(NoteCanvasType.PAGED_NOTE) }
     var selectedPaperStyle by remember { mutableStateOf(AppSettingsManager.defaultPaperStyle) }
+    var selectedCoverStyle by remember { mutableStateOf(CoverStyle.MINIMAL_SPINE) }
+    var selectedCoverColorArgb by remember { mutableStateOf<Long?>(CoverPalette.swatches.first()) }
+    var selectedCustomCoverUri by remember { mutableStateOf<Uri?>(null) }
 
     var selectedPdfUri by remember { mutableStateOf<String?>(null) }
     var selectedPdfName by remember { mutableStateOf<String?>(null) }
@@ -950,10 +1078,14 @@ private fun CreateNoteDialog(
             shape = RoundedCornerShape(16.dp),
             color = Color.White,
             shadowElevation = 6.dp,
-            modifier = Modifier.width(520.dp)
+            modifier = Modifier
+                .width(560.dp)
+                .heightIn(max = 700.dp)
         ) {
             Column(
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier
+                    .padding(24.dp)
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(
@@ -1089,12 +1221,24 @@ private fun CreateNoteDialog(
                 if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Template Kertas (Terkunci Permanen):", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
-                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             PaperStyle.values().forEach { style ->
                                 FilterChip(
                                     selected = selectedPaperStyle == style,
                                     onClick = { selectedPaperStyle = style },
-                                    label = { Text(style.displayName, fontSize = 11.sp) },
+                                    label = {
+                                        Text(
+                                            text = style.displayName,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
                                     shape = RoundedCornerShape(8.dp)
                                 )
                             }
@@ -1211,6 +1355,21 @@ private fun CreateNoteDialog(
                     }
                 }
 
+                // 6. DIGITAL COVER PICKER
+                CoverPickerSection(
+                    title = title.ifBlank { "Judul Buku" },
+                    subjectName = selectedSubject?.name ?: "General Study",
+                    selectedCoverStyle = selectedCoverStyle,
+                    selectedColorArgb = selectedCoverColorArgb,
+                    customCoverUri = selectedCustomCoverUri,
+                    onSelectStyle = { selectedCoverStyle = it },
+                    onSelectColor = { selectedCoverColorArgb = it },
+                    onPickCustomUri = { uri ->
+                        selectedCustomCoverUri = uri
+                        selectedCoverStyle = CoverStyle.CUSTOM_IMAGE
+                    }
+                )
+
                 Spacer(modifier = Modifier.height(4.dp))
 
                 Row(
@@ -1238,13 +1397,254 @@ private fun CreateNoteDialog(
                                 selectedCanvasType,
                                 selectedPaperStyle,
                                 selectedPdfUri,
-                                selectedPdfPages
+                                selectedPdfPages,
+                                selectedCoverStyle,
+                                selectedCoverColorArgb,
+                                selectedCustomCoverUri
                             )
                         },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark)
                     ) {
                         Text(if (selectedCanvasType == NoteCanvasType.DOC_DOCUMENT) "Buka Dokumen" else "Buka Kanvas")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverPickerSection(
+    title: String,
+    subjectName: String,
+    selectedCoverStyle: CoverStyle,
+    selectedColorArgb: Long?,
+    customCoverUri: Uri?,
+    onSelectStyle: (CoverStyle) -> Unit,
+    onSelectColor: (Long) -> Unit,
+    onPickCustomUri: (Uri) -> Unit
+) {
+    val context = LocalContext.current
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let { onPickCustomUri(it) }
+    }
+
+    val customPreviewBitmap by produceState<ImageBitmap?>(initialValue = null, customCoverUri) {
+        value = if (customCoverUri != null) {
+            withContext(Dispatchers.IO) {
+                try {
+                    context.contentResolver.openInputStream(customCoverUri)?.use { stream ->
+                        android.graphics.BitmapFactory.decodeStream(stream)?.asImageBitmap()
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+    }
+
+    val accentColor = CoverPalette.resolveColor(selectedColorArgb, AccentBlue)
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "Sampul Buku Digital (Halaman 0):",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceTextSecondary
+            )
+            OutlinedButton(
+                onClick = { imagePicker.launch("image/*") },
+                shape = RoundedCornerShape(8.dp),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Filled.Image, null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Upload Galeri", fontSize = 11.sp)
+            }
+        }
+
+        // Preset Cover Thumbnails Row
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(CoverStyle.selectablePresets) { style ->
+                val isSelected = selectedCoverStyle == style
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.clickable { onSelectStyle(style) }
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (isSelected) 2.5.dp else 1.dp,
+                            color = if (isSelected) AccentBlue else LernspaceBorder
+                        ),
+                        modifier = Modifier.size(width = 66.dp, height = 88.dp)
+                    ) {
+                        if (style == CoverStyle.NONE) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color(0xFFFAFAFA)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("Polos", fontSize = 10.sp, color = LernspaceTextSecondary)
+                            }
+                        } else {
+                            NotebookCoverCanvas(
+                                coverStyle = style,
+                                accentColor = accentColor,
+                                title = title,
+                                subjectName = subjectName,
+                                showCoverTypography = false,
+                                isEditorCanvas = false
+                            )
+                        }
+                    }
+                    Text(
+                        text = style.displayName,
+                        fontSize = 10.sp,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                        color = if (isSelected) AccentBlue else LernspaceTextSecondary
+                    )
+                }
+            }
+
+            if (customPreviewBitmap != null || selectedCoverStyle == CoverStyle.CUSTOM_IMAGE) {
+                item {
+                    val isSelected = selectedCoverStyle == CoverStyle.CUSTOM_IMAGE
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.clickable { onSelectStyle(CoverStyle.CUSTOM_IMAGE) }
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) AccentBlue else LernspaceBorder
+                            ),
+                            modifier = Modifier.size(width = 66.dp, height = 88.dp)
+                        ) {
+                            NotebookCoverCanvas(
+                                coverStyle = CoverStyle.CUSTOM_IMAGE,
+                                accentColor = accentColor,
+                                title = title,
+                                subjectName = subjectName,
+                                customImageBitmap = customPreviewBitmap,
+                                showCoverTypography = false,
+                                isEditorCanvas = false
+                            )
+                        }
+                        Text(
+                            text = "Custom",
+                            fontSize = 10.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            color = if (isSelected) AccentBlue else LernspaceTextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Accent Color Swatches
+        if (selectedCoverStyle != CoverStyle.NONE && selectedCoverStyle != CoverStyle.CUSTOM_IMAGE) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(CoverPalette.swatches) { swatch ->
+                    val isSelected = selectedColorArgb == swatch
+                    Box(
+                        modifier = Modifier
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .background(Color(swatch.toInt()))
+                            .border(
+                                width = if (isSelected) 2.5.dp else 1.dp,
+                                color = if (isSelected) Color.White else LernspaceBorder,
+                                shape = CircleShape
+                            )
+                            .clickable { onSelectColor(swatch) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditCoverDialog(
+    note: NoteUiModel,
+    onDismiss: () -> Unit,
+    onConfirm: (CoverStyle, Long?, Uri?) -> Unit
+) {
+    var selectedStyle by remember { mutableStateOf(CoverStyle.fromString(note.coverStyle)) }
+    var selectedColorArgb by remember { mutableStateOf(note.coverColorArgb ?: CoverPalette.swatches.first()) }
+    var customUri by remember { mutableStateOf<Uri?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            modifier = Modifier.width(520.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Ubah Cover · ${note.title}",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark,
+                        maxLines = 1,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Filled.Close, null)
+                    }
+                }
+
+                CoverPickerSection(
+                    title = note.title,
+                    subjectName = note.subject,
+                    selectedCoverStyle = selectedStyle,
+                    selectedColorArgb = selectedColorArgb,
+                    customCoverUri = customUri,
+                    onSelectStyle = { selectedStyle = it },
+                    onSelectColor = { selectedColorArgb = it },
+                    onPickCustomUri = {
+                        customUri = it
+                        selectedStyle = CoverStyle.CUSTOM_IMAGE
+                    }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Batal") }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { onConfirm(selectedStyle, selectedColorArgb, customUri) },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark)
+                    ) {
+                        Text("Simpan Cover")
                     }
                 }
             }

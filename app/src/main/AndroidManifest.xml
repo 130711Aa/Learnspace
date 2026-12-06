@@ -63,6 +63,20 @@
             </intent-filter>
         </receiver>
 
+        <!-- Home Screen Study Hub Widget -->
+        <receiver
+            android:name=".widget.LearnspaceStudyWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_study_hub_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_study_widget_info" />
+        </receiver>
+
         <!-- FileProvider for Sharing Exported Notes & PDFs -->
         <provider
             android:name="androidx.core.content.FileProvider"

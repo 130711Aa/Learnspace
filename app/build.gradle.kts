@@ -45,6 +45,7 @@ android {
 
     buildTypes {
         release {
+            // Keep false until AGP is upgraded to support Kotlin 2.2.x R8 metadata
             isMinifyEnabled = false
             signingConfig = if (keystorePropsFile.exists()) {
                 signingConfigs.getByName("releaseCustom")

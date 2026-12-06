@@ -83,6 +83,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
@@ -138,6 +141,9 @@ import com.lernspace.app.ui.workspace.components.NoteContextualSubToolbar
 import com.lernspace.app.ui.workspace.components.NoteFloatingToolbar
 import com.lernspace.app.ui.workspace.components.NotePrimaryToolsRow
 import com.lernspace.app.ui.workspace.components.GoodnotesDocumentTabsBar
+import com.lernspace.app.ui.workspace.cover.CoverPalette
+import com.lernspace.app.ui.workspace.cover.CoverStyle
+import com.lernspace.app.ui.workspace.cover.NotebookCoverCanvas
 import com.lernspace.app.ui.workspace.components.AddPagePosition
 import com.lernspace.app.ui.workspace.components.GoodnotesNavigationBar
 import com.lernspace.app.ui.workspace.components.GoodnotesFloatingToolOverlay
@@ -3386,6 +3392,74 @@ private fun NotePaneViewport(
                     isDarkPaper = state.isDarkPaper,
                     modifier = Modifier.fillMaxSize().clipToBounds()
                 )
+
+                // Interactive Page 0 Cover Overlay (for PAGED_NOTE with CoverStyle != NONE)
+                val editorCoverStyle = remember(state.note.coverStyle) { CoverStyle.fromString(state.note.coverStyle) }
+                if (state.canvasType == NoteCanvasType.PAGED_NOTE && editorCoverStyle != CoverStyle.NONE) {
+                    val editorCoverColor = remember(state.note.coverColorArgb) {
+                        CoverPalette.resolveColor(state.note.coverColorArgb, AccentBlue)
+                    }
+                    val editorCustomCoverBitmap by produceState<ImageBitmap?>(
+                        initialValue = null,
+                        state.note.id,
+                        state.note.coverStyle
+                    ) {
+                        value = if (editorCoverStyle == CoverStyle.CUSTOM_IMAGE) {
+                            withContext(Dispatchers.IO) {
+                                val file = NoteStorageManager.getCoverFile(context, state.note.id)
+                                if (file.exists()) {
+                                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                                } else {
+                                    null
+                                }
+                            }
+                        } else {
+                            null
+                        }
+                    }
+
+                    val strideWorld = CanvasConstants.PAGE_HEIGHT + CanvasConstants.PAGE_GAP
+                    val page0TopPx = state.panY + (0 - state.currentPageIndex) * strideWorld * state.scale
+                    val page0WidthPx = CanvasConstants.PAGE_WIDTH * state.scale
+                    val page0HeightPx = CanvasConstants.PAGE_HEIGHT * state.scale
+                    val page0BottomPx = page0TopPx + page0HeightPx
+
+                    if (page0BottomPx > -100f && page0TopPx < 4000f) {
+                        Box(
+                            modifier = Modifier.fillMaxSize().clipToBounds(),
+                            contentAlignment = Alignment.TopStart
+                        ) {
+                            NotebookCoverCanvas(
+                                coverStyle = editorCoverStyle,
+                                accentColor = editorCoverColor,
+                                title = state.note.title,
+                                subjectName = state.note.subject,
+                                customImageBitmap = editorCustomCoverBitmap,
+                                showCoverTypography = false,
+                                isEditorCanvas = true,
+                                modifier = Modifier
+                                    .layout { measurable, _ ->
+                                        val w = CanvasConstants.PAGE_WIDTH.toInt()
+                                        val h = CanvasConstants.PAGE_HEIGHT.toInt()
+                                        val placeable = measurable.measure(
+                                            androidx.compose.ui.unit.Constraints.fixed(w, h)
+                                        )
+                                        layout(0, 0) {
+                                            placeable.place(0, 0)
+                                        }
+                                    }
+                                    .graphicsLayer {
+                                        translationX = state.panX
+                                        translationY = page0TopPx
+                                        scaleX = state.scale
+                                        scaleY = state.scale
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                        }
+                    }
+                }
             }
 
             // Neighboring Pages Ink Preview Layer (renders prev/next pages' strokes seamlessly during vertical scroll)
@@ -5364,6 +5438,10 @@ private fun NotePaneViewport(
                 paperStyle = state.paperStyle,
                 isDarkPaper = state.isDarkPaper,
                 pdfUri = state.note.pdfUri,
+                noteTitle = state.note.title,
+                noteSubject = state.note.subject,
+                coverStyle = state.note.coverStyle,
+                coverColorArgb = state.note.coverColorArgb,
                 canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
                 canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
                 onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
@@ -5398,6 +5476,7 @@ private fun NotePaneViewport(
             PageNavigatorBar(
                 currentPage = state.currentPageIndex + 1,
                 totalPages = state.totalPages,
+                hasCover = state.canvasType == NoteCanvasType.PAGED_NOTE && CoverStyle.fromString(state.note.coverStyle) != CoverStyle.NONE,
                 pages = state.note.pages,
                 bookmarkVersion = state.bookmarkVersion,
                 isCurrentPageBookmarked = state.isPageBookmarked(state.currentPageIndex),
@@ -6583,11 +6662,13 @@ private fun renderPageThumbnailBitmap(
     isDarkPaper: Boolean,
     pdfUri: String?,
     targetWidth: Int = 164,
-    targetHeight: Int = 232
+    targetHeight: Int = 232,
+    transparentBackground: Boolean = false
 ): ImageBitmap {
     val strokeCount = pageData?.strokes?.size ?: 0
+    val cacheKeyExtra = if (transparentBackground) "__COVER_TRANSPARENT__" else pdfUri
     val cached = NeboThumbnailCache.get(
-        noteId, pageIndex, strokeCount, isDarkPaper, paperStyle, canvasType, pdfUri
+        noteId, pageIndex, strokeCount, isDarkPaper, paperStyle, canvasType, cacheKeyExtra
     )
     if (cached != null) return cached
 
@@ -6595,17 +6676,21 @@ private fun renderPageThumbnailBitmap(
     val canvas = android.graphics.Canvas(bitmap)
 
     val scale = targetWidth.toFloat() / CanvasConstants.PAGE_WIDTH
-    val isWarm = paperStyle == PaperStyle.WARM_CREAM
-    val bgColor = when {
-        isDarkPaper && isWarm -> android.graphics.Color.rgb(28, 25, 20)
-        isDarkPaper -> android.graphics.Color.rgb(15, 23, 42)
-        isWarm -> android.graphics.Color.rgb(253, 248, 236)
-        else -> android.graphics.Color.WHITE
+    if (!transparentBackground) {
+        val isWarm = paperStyle == PaperStyle.WARM_CREAM
+        val bgColor = when {
+            isDarkPaper && isWarm -> android.graphics.Color.rgb(28, 25, 20)
+            isDarkPaper -> android.graphics.Color.rgb(15, 23, 42)
+            isWarm -> android.graphics.Color.rgb(253, 248, 236)
+            else -> android.graphics.Color.WHITE
+        }
+        canvas.drawColor(bgColor)
     }
-    canvas.drawColor(bgColor)
 
     // 1. PDF Page Background
-    if (canvasType == NoteCanvasType.PDF_DOCUMENT && !pdfUri.isNullOrBlank()) {
+    if (transparentBackground) {
+        // Leave background transparent so NotebookCoverCanvas renders underneath
+    } else if (canvasType == NoteCanvasType.PDF_DOCUMENT && !pdfUri.isNullOrBlank()) {
         try {
             val pdfBmp = PdfNoteHelper.renderPdfPage(context, Uri.parse(pdfUri), pageIndex, targetWidth = targetWidth)
             if (pdfBmp != null) {
@@ -6773,6 +6858,10 @@ private fun NeboPageThumbnailCard(
     paperStyle: PaperStyle,
     isDarkPaper: Boolean,
     pdfUri: String?,
+    noteTitle: String = "",
+    noteSubject: String = "",
+    coverStyle: String = "NONE",
+    coverColorArgb: Long? = null,
     onSelect: () -> Unit,
     onToggleBookmark: (() -> Unit)? = null,
     onEditLabel: (() -> Unit)? = null,
@@ -6785,9 +6874,11 @@ private fun NeboPageThumbnailCard(
     val isBookmarked = pageData?.isBookmarked == true
     val pageLabel = pageData?.label.orEmpty()
 
+    val resolvedCoverStyle = remember(coverStyle) { CoverStyle.fromString(coverStyle) }
+    val isCoverPage = pageIndex == 0 && canvasType == NoteCanvasType.PAGED_NOTE && resolvedCoverStyle != CoverStyle.NONE
     val strokeCount = pageData?.strokes?.size ?: 0
     val thumbnailBitmap = remember(
-        noteId, pageIndex, strokeCount, isDarkPaper, paperStyle, canvasType, pdfUri
+        noteId, pageIndex, strokeCount, isDarkPaper, paperStyle, canvasType, pdfUri, isCoverPage
     ) {
         renderPageThumbnailBitmap(
             context = context,
@@ -6797,7 +6888,8 @@ private fun NeboPageThumbnailCard(
             canvasType = canvasType,
             paperStyle = paperStyle,
             isDarkPaper = isDarkPaper,
-            pdfUri = pdfUri
+            pdfUri = pdfUri,
+            transparentBackground = isCoverPage
         )
     }
 
@@ -6820,9 +6912,32 @@ private fun NeboPageThumbnailCard(
                 .clickable(onClick = onSelect)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
+                if (isCoverPage) {
+                    val coverAccent = remember(coverColorArgb) {
+                        CoverPalette.resolveColor(coverColorArgb, AccentBlue)
+                    }
+                    val customCoverBmp by produceState<ImageBitmap?>(initialValue = null, noteId, coverStyle) {
+                        value = if (resolvedCoverStyle == CoverStyle.CUSTOM_IMAGE) {
+                            withContext(Dispatchers.IO) {
+                                val f = NoteStorageManager.getCoverFile(context, noteId)
+                                if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                            }
+                        } else null
+                    }
+                    NotebookCoverCanvas(
+                        coverStyle = resolvedCoverStyle,
+                        accentColor = coverAccent,
+                        title = noteTitle,
+                        subjectName = noteSubject,
+                        customImageBitmap = customCoverBmp,
+                        showCoverTypography = false,
+                        isEditorCanvas = false,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
                 Image(
                     bitmap = thumbnailBitmap,
-                    contentDescription = "Halaman ${pageIndex + 1}",
+                    contentDescription = if (isCoverPage) "Cover" else "Halaman ${pageIndex + 1}",
                     contentScale = ContentScale.FillBounds,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -6854,8 +6969,13 @@ private fun NeboPageThumbnailCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val hasCoverNote = canvasType == NoteCanvasType.PAGED_NOTE && resolvedCoverStyle != CoverStyle.NONE
             Text(
-                text = "${pageIndex + 1}",
+                text = when {
+                    isCoverPage -> "Cover"
+                    hasCoverNote -> "$pageIndex"
+                    else -> "${pageIndex + 1}"
+                },
                 fontSize = 11.sp,
                 fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
                 color = if (isCurrent) AccentBlue else LernspaceDark
@@ -6989,6 +7109,10 @@ private fun NeboPageSidebar(
     paperStyle: PaperStyle,
     isDarkPaper: Boolean,
     pdfUri: String?,
+    noteTitle: String = "",
+    noteSubject: String = "",
+    coverStyle: String = "NONE",
+    coverColorArgb: Long? = null,
     canAddPage: Boolean,
     canDeletePage: Boolean,
     onClose: () -> Unit,
@@ -7330,7 +7454,11 @@ private fun NeboPageSidebar(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "Hal ${idx + 1}",
+                                                    text = if (canvasType == NoteCanvasType.PAGED_NOTE && CoverStyle.fromString(coverStyle) != CoverStyle.NONE) {
+                                                        if (idx == 0) "Cover" else "Hal $idx"
+                                                    } else {
+                                                        "Hal ${idx + 1}"
+                                                    },
                                                     fontSize = 9.5.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = if (isCurrent) AccentBlue else LernspaceTextSecondary
@@ -7421,6 +7549,10 @@ private fun NeboPageSidebar(
                                 paperStyle = paperStyle,
                                 isDarkPaper = isDarkPaper,
                                 pdfUri = pdfUri,
+                                noteTitle = noteTitle,
+                                noteSubject = noteSubject,
+                                coverStyle = coverStyle,
+                                coverColorArgb = coverColorArgb,
                                 onSelect = { onSelectPage(idx) },
                                 onToggleBookmark = if (onToggleBookmark != null) {
                                     { onToggleBookmark(idx) }
@@ -7453,6 +7585,7 @@ private fun NeboPageSidebar(
 private fun PageNavigatorBar(
     currentPage: Int,
     totalPages: Int,
+    hasCover: Boolean = false,
     pages: List<NotePageData> = emptyList(),
     bookmarkVersion: Int = 0,
     isCurrentPageBookmarked: Boolean = false,
@@ -7530,18 +7663,24 @@ private fun PageNavigatorBar(
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
+                    val displayCurrent = when {
+                        hasCover && currentPage == 1 -> "Cover"
+                        hasCover -> "${currentPage - 1}"
+                        else -> "$currentPage"
+                    }
+                    val displayTotal = if (hasCover) "${(totalPages - 1).coerceAtLeast(1)}" else "$totalPages"
                     Text(
-                        text = "$currentPage",
-                        fontSize = 12.sp,
+                        text = displayCurrent,
+                        fontSize = if (hasCover && currentPage == 1) 9.5.sp else 12.sp,
                         fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
+                        color = if (hasCover && currentPage == 1) AccentBlue else LernspaceDark
                     )
                     HorizontalDivider(
                         modifier = Modifier.width(16.dp).padding(vertical = 2.dp),
                         color = LernspaceBorder.copy(alpha = 0.8f)
                     )
                     Text(
-                        text = "$totalPages",
+                        text = displayTotal,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Medium,
                         color = LernspaceTextSecondary

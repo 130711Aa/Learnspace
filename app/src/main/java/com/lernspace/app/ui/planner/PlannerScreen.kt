@@ -42,6 +42,8 @@ import com.lernspace.app.ui.workspace.model.NoteUiModel
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.YearMonth
+import java.time.format.TextStyle
 import java.util.Locale
 import java.util.UUID
 
@@ -70,6 +72,7 @@ fun PlannerScreen(
 
     var showAddTaskDialog by remember { mutableStateOf(false) }
     var showAddWeeklyClassDialog by remember { mutableStateOf(false) }
+    var editingWeeklyClass by remember { mutableStateOf<WeeklyClassUi?>(null) }
     var showImportKrsDialog by remember { mutableStateOf(false) }
     var showHybridSuggestDialog by remember { mutableStateOf(false) }
     var showAddDayAgendaDialog by remember { mutableStateOf(false) }
@@ -246,6 +249,7 @@ fun PlannerScreen(
                     onAddClass = { showAddWeeklyClassDialog = true },
                     onOpenImportKrs = { showImportKrsDialog = true },
                     onFillFreeSlot = { showAddDayAgendaDialog = true },
+                    onEditClass = { editingWeeklyClass = it },
                     onDeleteClass = {
                         weeklyClasses.remove(it)
                         com.lernspace.app.data.local.AcademicDatabaseManager.deleteCalendarEvent(it.id)
@@ -376,26 +380,59 @@ fun PlannerScreen(
         )
     }
 
-    // ── Dialog: Set Jadwal Mapel Mingguan ─────────────────────────────────────
-    if (showAddWeeklyClassDialog) {
+    // ── Dialog: Set / Edit Jadwal Mapel Mingguan ─────────────────────────────
+    if (showAddWeeklyClassDialog || editingWeeklyClass != null) {
+        val targetEditing = editingWeeklyClass
         SetWeeklyClassDialog(
             subjects = subjects,
-            onDismiss = { showAddWeeklyClassDialog = false },
+            existingClasses = weeklyClasses,
+            editingClass = targetEditing,
+            onDismiss = {
+                showAddWeeklyClassDialog = false
+                editingWeeklyClass = null
+            },
+            onDelete = targetEditing?.let { toDelete ->
+                {
+                    weeklyClasses.removeAll { it.id == toDelete.id }
+                    com.lernspace.app.data.local.AcademicDatabaseManager.deleteCalendarEvent(toDelete.id)
+                    editingWeeklyClass = null
+                }
+            },
             onConfirm = { subject, dayOfWeek, startTime, endTime, room, lecturer, type ->
-                val newClass = WeeklyClassUi(
-                    id = UUID.randomUUID().toString(),
-                    subjectId = subject.id,
-                    subjectName = subject.name,
-                    subjectCode = subject.code,
-                    dayOfWeek = dayOfWeek,
-                    startTime = startTime,
-                    endTime = endTime,
-                    room = room.ifBlank { null },
-                    lecturer = lecturer.ifBlank { null },
-                    type = type
-                )
-                weeklyClasses.add(newClass)
-                com.lernspace.app.data.local.AcademicDatabaseManager.persistWeeklyClass(newClass, subject)
+                if (targetEditing != null) {
+                    val updatedClass = targetEditing.copy(
+                        subjectId = subject.id,
+                        subjectName = subject.name,
+                        subjectCode = subject.code,
+                        dayOfWeek = dayOfWeek,
+                        startTime = startTime,
+                        endTime = endTime,
+                        room = room.ifBlank { null },
+                        lecturer = lecturer.ifBlank { null },
+                        type = type
+                    )
+                    val idx = weeklyClasses.indexOfFirst { it.id == targetEditing.id }
+                    if (idx >= 0) {
+                        weeklyClasses[idx] = updatedClass
+                    }
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistWeeklyClass(updatedClass, subject)
+                    editingWeeklyClass = null
+                } else {
+                    val newClass = WeeklyClassUi(
+                        id = UUID.randomUUID().toString(),
+                        subjectId = subject.id,
+                        subjectName = subject.name,
+                        subjectCode = subject.code,
+                        dayOfWeek = dayOfWeek,
+                        startTime = startTime,
+                        endTime = endTime,
+                        room = room.ifBlank { null },
+                        lecturer = lecturer.ifBlank { null },
+                        type = type
+                    )
+                    weeklyClasses.add(newClass)
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistWeeklyClass(newClass, subject)
+                }
             }
         )
     }
@@ -538,11 +575,19 @@ private fun CalendarDeadlineFullView(
     onAddNewTaskForDay: () -> Unit,
     onViewSyllabus: (String?) -> Unit
 ) {
-    // Determine weekday for selected day (Nov 1, 2026 was Sunday = 7; Nov 2 was Monday = 1)
-    val dayOfWeek = ((selectedDay + 5) % 7) + 1 // 1=Mon, 2=Tue.. 7=Sun
+    val todayDate = remember { LocalDate.now() }
+    val currentMonth = remember(todayDate) { YearMonth.from(todayDate) }
+    val monthFullLabel = remember(currentMonth) {
+        "${currentMonth.month.getDisplayName(TextStyle.FULL, Locale.ENGLISH)} ${currentMonth.year}"
+    }
+    val monthShortLabel = remember(currentMonth) {
+        currentMonth.month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+    }
+    val safeSelectedDay = selectedDay.coerceIn(1, currentMonth.lengthOfMonth())
+    val dayOfWeek = currentMonth.atDay(safeSelectedDay).dayOfWeek.value // 1=Mon, 2=Tue.. 7=Sun
     val classesOnDay = weeklyClasses.filter { it.dayOfWeek == dayOfWeek }.sortedBy { it.startTime }
-    val tasksOnDay = tasks.filter { it.dueDayNumber == selectedDay }
-    val currentDayOfMonth = remember { java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH) }
+    val tasksOnDay = tasks.filter { it.dueDayNumber == safeSelectedDay }
+    val currentDayOfMonth = todayDate.dayOfMonth
     val upcomingDeadlines = remember(tasks.size, tasks.count { it.isCompleted }, currentDayOfMonth) {
         tasks.filter { !it.isCompleted && it.dueDayNumber in currentDayOfMonth..(currentDayOfMonth + 7) }
             .sortedBy { it.dueDayNumber }
@@ -575,7 +620,7 @@ private fun CalendarDeadlineFullView(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "November 2026",
+                        text = monthFullLabel,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
                         color = LernspaceDark
@@ -608,14 +653,16 @@ private fun CalendarDeadlineFullView(
                 }
                 HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))
 
-                // 30 Days Dense Grid
+                // Dynamic Monthly Grid (Sunday-first)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
                     verticalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    val weeks = (1..30).toList().chunked(7)
+                    val firstDaySunOffset = currentMonth.atDay(1).dayOfWeek.value % 7
+                    val gridSlots: List<Int?> = List(firstDaySunOffset) { null } + (1..currentMonth.lengthOfMonth()).toList()
+                    val weeks = gridSlots.chunked(7)
                     weeks.forEach { week ->
                         Row(
                             modifier = Modifier
@@ -624,82 +671,93 @@ private fun CalendarDeadlineFullView(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             week.forEach { dayNum ->
-                                val isSelected = dayNum == selectedDay
-                                val isToday = dayNum == currentDayOfMonth
-                                val dayTasks = tasks.filter { it.dueDayNumber == dayNum }
-                                val dayTasksCount = dayTasks.size
-                                val hasPendingTask = dayTasks.any { !it.isCompleted }
+                                if (dayNum == null) {
+                                    Box(modifier = Modifier.weight(1f).fillMaxHeight())
+                                } else {
+                                    val isSelected = dayNum == safeSelectedDay
+                                    val isToday = dayNum == currentDayOfMonth
+                                    val dayTasks = tasks.filter { it.dueDayNumber == dayNum }
+                                    val dayTasksCount = dayTasks.size
+                                    val hasPendingTask = dayTasks.any { !it.isCompleted }
 
-                                val dOfWeek = ((dayNum + 5) % 7) + 1
-                                val dayClass = weeklyClasses.firstOrNull { it.dayOfWeek == dOfWeek }
-                                val classColor = subjects.find { it.id == dayClass?.subjectId }?.color ?: AccentBlue
+                                    val dOfWeek = currentMonth.atDay(dayNum).dayOfWeek.value
+                                    val dayClasses = weeklyClasses.filter { it.dayOfWeek == dOfWeek }.sortedBy { it.startTime }
 
-                                Surface(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .clickable { onSelectDay(dayNum) },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelected) Color(0xFFEFF6FF) else if (isToday) Color(0xFFF0FDF4) else LernspaceSurfaceCard,
-                                    border = androidx.compose.foundation.BorderStroke(
-                                        width = if (isSelected) 2.dp else if (isToday) 1.5.dp else 1.dp,
-                                        color = if (isSelected) AccentBlue else if (isToday) Color(0xFF16A34A) else LernspaceBorder.copy(alpha = 0.7f)
-                                    )
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(5.dp),
-                                        verticalArrangement = Arrangement.SpaceBetween
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .clickable { onSelectDay(dayNum) },
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSelected) Color(0xFFEFF6FF) else if (isToday) Color(0xFFF0FDF4) else LernspaceSurfaceCard,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            width = if (isSelected) 2.dp else if (isToday) 1.5.dp else 1.dp,
+                                            color = if (isSelected) AccentBlue else if (isToday) Color(0xFF16A34A) else LernspaceBorder.copy(alpha = 0.7f)
+                                        )
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        Column(
+                                            modifier = Modifier.padding(5.dp),
+                                            verticalArrangement = Arrangement.spacedBy(3.dp)
                                         ) {
-                                            Text(
-                                                text = "$dayNum",
-                                                fontSize = 11.5.sp,
-                                                fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold,
-                                                color = if (isSelected) AccentBlue else if (isToday) Color(0xFF16A34A) else LernspaceDark
-                                            )
-                                            if (isToday) {
-                                                Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF16A34A)) {
-                                                    Text("TODAY", fontSize = 7.5.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "$dayNum",
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = if (isSelected || isToday) FontWeight.Bold else FontWeight.SemiBold,
+                                                    color = if (isSelected) AccentBlue else if (isToday) Color(0xFF16A34A) else LernspaceDark
+                                                )
+                                                if (isToday) {
+                                                    Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF16A34A)) {
+                                                        Text("TODAY", fontSize = 7.5.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                                                    }
                                                 }
                                             }
-                                        }
 
-                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                            if (dayTasksCount > 0) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(3.dp),
-                                                    color = if (hasPendingTask) Color(0xFFFEF2F2) else Color(0xFFD1FAE5),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text(
-                                                        text = if (dayTasksCount == 1) dayTasks.first().title else "$dayTasksCount Deadline",
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = if (hasPendingTask) Color(0xFFDC2626) else Color(0xFF047857),
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                                                    )
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .weight(1f, fill = false)
+                                                    .verticalScroll(rememberScrollState()),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                if (dayTasksCount > 0) {
+                                                    Surface(
+                                                        shape = RoundedCornerShape(3.dp),
+                                                        color = if (hasPendingTask) Color(0xFFFEF2F2) else Color(0xFFD1FAE5),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = if (dayTasksCount == 1) dayTasks.first().title else "$dayTasksCount Deadline",
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.Bold,
+                                                            color = if (hasPendingTask) Color(0xFFDC2626) else Color(0xFF047857),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
-                                            } else if (dayClass != null) {
-                                                Surface(
-                                                    shape = RoundedCornerShape(3.dp),
-                                                    color = classColor.copy(alpha = 0.14f),
-                                                    modifier = Modifier.fillMaxWidth()
-                                                ) {
-                                                    Text(
-                                                        text = dayClass.subjectName,
-                                                        fontSize = 8.5.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = classColor,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis,
-                                                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
-                                                    )
+                                                dayClasses.forEach { dayClass ->
+                                                    val classColor = subjects.find { it.id == dayClass.subjectId }?.color ?: AccentBlue
+                                                    Surface(
+                                                        shape = RoundedCornerShape(3.dp),
+                                                        color = classColor.copy(alpha = 0.14f),
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    ) {
+                                                        Text(
+                                                            text = dayClass.subjectName,
+                                                            fontSize = 8.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = classColor,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                                                        )
+                                                    }
                                                 }
                                             }
                                         }
@@ -745,7 +803,7 @@ private fun CalendarDeadlineFullView(
                     ) {
                         Column {
                             Text(
-                                text = "$selectedDay Nov 2026",
+                                text = "$safeSelectedDay $monthShortLabel ${currentMonth.year}",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 color = LernspaceDark
@@ -781,7 +839,7 @@ private fun CalendarDeadlineFullView(
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFEF4444)))
                                 Text(
-                                    text = "TASK DEADLINES ($selectedDay NOV)",
+                                    text = "TASK DEADLINES ($safeSelectedDay ${monthShortLabel.uppercase()})",
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = Color(0xFFDC2626)
@@ -1026,7 +1084,7 @@ private fun CalendarDeadlineFullView(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${task.subjectName ?: "Umum"} · ${task.dueDayNumber} Nov, ${task.dueTime}",
+                                            text = "${task.subjectName ?: "Umum"} · ${task.dueDayNumber} $monthShortLabel, ${task.dueTime}",
                                             fontSize = 10.5.sp,
                                             color = LernspaceTextSecondary
                                         )
@@ -1579,7 +1637,11 @@ private fun TaskListView(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Tgl $quickDay Nov", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                                val currentMonthShort = remember {
+                                    YearMonth.now().month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)
+                                }
+                                val maxDaysInMonth = remember { YearMonth.now().lengthOfMonth() }
+                                Text("Tgl $quickDay $currentMonthShort", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Icon(
                                         Icons.Filled.Remove,
@@ -1595,7 +1657,7 @@ private fun TaskListView(
                                         tint = AccentBlue,
                                         modifier = Modifier
                                             .size(16.dp)
-                                            .clickable { if (quickDay < 30) quickDay++ }
+                                            .clickable { if (quickDay < maxDaysInMonth) quickDay++ }
                                     )
                                 }
                             }
@@ -1613,7 +1675,7 @@ private fun TaskListView(
                                     subjectName = quickSubject?.name,
                                     topicId = null,
                                     topicName = null,
-                                    dueDate = "$quickDay Nov",
+                                    dueDate = "$quickDay ${YearMonth.now().month.getDisplayName(TextStyle.SHORT, Locale.ENGLISH)}",
                                     dueDayNumber = quickDay,
                                     dueTime = "23:59",
                                     priority = "MEDIUM",
@@ -1925,6 +1987,7 @@ private fun WeeklyTimetableBuilderView(
     onAddClass: () -> Unit,
     onOpenImportKrs: () -> Unit = {},
     onFillFreeSlot: () -> Unit = {},
+    onEditClass: (WeeklyClassUi) -> Unit = {},
     onDeleteClass: (WeeklyClassUi) -> Unit
 ) {
     val weekDays = listOf(
@@ -2251,6 +2314,7 @@ private fun WeeklyTimetableBuilderView(
                                             colIndex = colIndex,
                                             colCount = colCount,
                                             dayWidth = dayColWidth,
+                                            onClick = { onEditClass(c) },
                                             onDelete = { onDeleteClass(c) }
                                         )
                                     }
@@ -2453,6 +2517,7 @@ private fun WeeklyClassDurationCard(
     colIndex: Int,
     colCount: Int,
     dayWidth: androidx.compose.ui.unit.Dp,
+    onClick: () -> Unit = {},
     onDelete: () -> Unit
 ) {
     val usableDayWidth = dayWidth - 4.dp
@@ -2466,6 +2531,7 @@ private fun WeeklyClassDurationCard(
             .height(blockHeightDp)
             .padding(1.dp)
             .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
             .border(
                 width = 1.dp,
                 color = subjectColor.copy(alpha = 0.5f),
@@ -2497,6 +2563,7 @@ private fun WeeklyClassDurationCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
+                        modifier = Modifier.weight(1f, fill = false),
                         shape = RoundedCornerShape(4.dp),
                         color = subjectColor.copy(alpha = 0.18f)
                     ) {
@@ -2505,6 +2572,8 @@ private fun WeeklyClassDurationCard(
                             fontSize = 8.sp,
                             fontWeight = FontWeight.Bold,
                             color = LernspaceDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
                         )
                     }
@@ -3993,7 +4062,10 @@ internal fun InputTaskDialog(
 @Composable
 private fun SetWeeklyClassDialog(
     subjects: List<com.lernspace.app.ui.learning.SubjectUi>,
+    existingClasses: List<WeeklyClassUi> = emptyList(),
+    editingClass: WeeklyClassUi? = null,
     onDismiss: () -> Unit,
+    onDelete: (() -> Unit)? = null,
     onConfirm: (
         subject: com.lernspace.app.ui.learning.SubjectUi,
         dayOfWeek: Int,
@@ -4004,21 +4076,33 @@ private fun SetWeeklyClassDialog(
         type: String
     ) -> Unit
 ) {
-    var selectedSubject by remember { mutableStateOf(subjects.firstOrNull()) }
-    var subjectNameInput by remember { mutableStateOf(selectedSubject?.name ?: "") }
-    var subjectCodeInput by remember { mutableStateOf(selectedSubject?.code ?: "") }
+    var selectedSubject by remember(editingClass?.id) {
+        mutableStateOf(
+            if (editingClass != null) {
+                subjects.find { it.id == editingClass.subjectId }
+            } else {
+                subjects.firstOrNull()
+            }
+        )
+    }
+    var subjectNameInput by remember(editingClass?.id) {
+        mutableStateOf(editingClass?.subjectName ?: selectedSubject?.name ?: "")
+    }
+    var subjectCodeInput by remember(editingClass?.id) {
+        mutableStateOf(editingClass?.subjectCode ?: selectedSubject?.code ?: "")
+    }
 
-    var dayOfWeek by remember { mutableIntStateOf(1) } // 1=Senin, 2=Selasa...
-    var startTime by remember { mutableStateOf("08:00") }
-    var endTime by remember { mutableStateOf("09:40") }
+    var dayOfWeek by remember(editingClass?.id) { mutableIntStateOf(editingClass?.dayOfWeek ?: 1) } // 1=Senin, 2=Selasa...
+    var startTime by remember(editingClass?.id) { mutableStateOf(editingClass?.startTime ?: "08:00") }
+    var endTime by remember(editingClass?.id) { mutableStateOf(editingClass?.endTime ?: "09:40") }
     var activeTimeTarget by remember { mutableStateOf("START") } // "START" or "END"
     var showManualTimeInput by remember { mutableStateOf(false) }
     var minuteIntervalStep by remember { mutableIntStateOf(5) } // 5 or 1
     var savedFeedback by remember { mutableStateOf<String?>(null) }
 
-    var room by remember { mutableStateOf("") }
-    var lecturer by remember { mutableStateOf("") }
-    var classType by remember { mutableStateOf("Reguler / Teori") }
+    var room by remember(editingClass?.id) { mutableStateOf(editingClass?.room ?: "") }
+    var lecturer by remember(editingClass?.id) { mutableStateOf(editingClass?.lecturer ?: "") }
+    var classType by remember(editingClass?.id) { mutableStateOf(editingClass?.type ?: "Reguler / Teori") }
 
     // Helper functions for time calculation
     fun parseH(t: String) = t.split(":").getOrNull(0)?.toIntOrNull() ?: 8
@@ -4071,7 +4155,7 @@ private fun SetWeeklyClassDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        "Set Jadwal Mapel / Kuliah",
+                        if (editingClass != null) "Edit Jadwal Mapel / Kuliah" else "Set Jadwal Mapel / Kuliah",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         color = LernspaceDark
@@ -4505,6 +4589,42 @@ private fun SetWeeklyClassDialog(
                     }
                 }
 
+                // ── Live Conflict Detection Banner ────────────────────────────
+                val candidateStartMins = parseH(startTime) * 60 + parseM(startTime)
+                val candidateEndMins = parseH(endTime) * 60 + parseM(endTime)
+                val conflictingClasses = existingClasses.filter { other ->
+                    other.id != editingClass?.id &&
+                        other.dayOfWeek == dayOfWeek &&
+                        candidateEndMins > candidateStartMins &&
+                        maxOf(candidateStartMins, parseTimeToMinutes(other.startTime)) < minOf(candidateEndMins, parseTimeToMinutes(other.endTime))
+                }
+                if (conflictingClasses.isNotEmpty()) {
+                    val dayLabel = weekDays.find { it.first == dayOfWeek }?.second ?: ""
+                    val conflictSummary = conflictingClasses.joinToString(", ") { "${it.subjectName} (${it.startTime}-${it.endTime})" }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xFFFFFBEB),
+                        border = BorderStroke(1.dp, Color(0xFFF59E0B)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Warning, null, tint = Color(0xFFD97706), modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Bentrok di hari $dayLabel dengan: $conflictSummary. Cek lagi hari/jam sebelum menyimpan.",
+                                fontSize = 11.sp,
+                                color = Color(0xFF92400E),
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
                 // ── 6. Sticky Bottom Action Bar (Selalu Tampil) ──────────────────
                 HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.5f), modifier = Modifier.padding(top = 8.dp, bottom = 10.dp))
                 Row(
@@ -4512,14 +4632,22 @@ private fun SetWeeklyClassDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onDismiss) { Text("Batal", color = LernspaceTextSecondary) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = onDismiss) { Text("Batal", color = LernspaceTextSecondary) }
+                        if (editingClass != null && onDelete != null) {
+                            TextButton(onClick = onDelete) {
+                                Text("Hapus", color = Color(0xFFDC2626), fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
 
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        // Quick Rapid Entry: "Simpan & Lanjut Tambah"
-                        OutlinedButton(
+                        // Quick Rapid Entry: "Simpan & Lanjut Tambah" (only when creating new)
+                        if (editingClass == null) {
+                            OutlinedButton(
                             onClick = {
                                 if (subjectNameInput.isNotBlank()) {
                                     val finalSubject = resolveSubject()
@@ -4553,6 +4681,7 @@ private fun SetWeeklyClassDialog(
                             Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Simpan & Lanjut Tambah", fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                        }
                         }
 
                         // Normal Save: "Simpan & Tutup"

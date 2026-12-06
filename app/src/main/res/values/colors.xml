@@ -2,7 +2,16 @@
 <resources>
     <color name="primary">#2563EB</color>
     <color name="primary_dark">#1D4ED8</color>
-    <color name="background_light">#F8FAFC</color>
-    <color name="background_dark">#0F172A</color>
-</resources>
+    <color name="background_light">#FAFAFA</color>
+    <color name="background_dark">#000000</color>
 
+    <!-- Widget Minimalist Monochrome White Palette (matching Color.kt) -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_card_bg">#F4F4F5</color>
+    <color name="widget_border">#E4E4E7</color>
+    <color name="widget_text_primary">#09090B</color>
+    <color name="widget_text_secondary">#71717A</color>
+    <color name="widget_accent">#18181B</color>
+    <color name="widget_accent_soft">#F4F4F5</color>
+    <color name="widget_accent_on_primary">#FFFFFF</color>
+</resources>

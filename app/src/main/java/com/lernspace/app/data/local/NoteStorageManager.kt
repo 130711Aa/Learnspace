@@ -65,6 +65,47 @@ class NoteStorageManager(private val context: Context) {
             return File(thumbsDir, "$noteId.png")
         }
 
+        fun getCoverStrokesFile(context: Context, noteId: String): File {
+            val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
+            val thumbsDir = File(notesDir, "thumbs").apply { if (!exists()) mkdirs() }
+            return File(thumbsDir, "${noteId}_strokes.png")
+        }
+
+        fun getCoverFile(context: Context, noteId: String): File {
+            val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
+            val coversDir = File(notesDir, "covers").apply { if (!exists()) mkdirs() }
+            return File(coversDir, "$noteId.jpg")
+        }
+
+        fun saveCoverImage(context: Context, noteId: String, uri: Uri): Boolean {
+            return try {
+                val targetFile = getCoverFile(context, noteId)
+                val inputStream = context.contentResolver.openInputStream(uri) ?: return false
+                val bitmap = inputStream.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return false
+                val maxDim = 1200
+                val scale = minOf(1f, maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
+                val scaled = if (scale < 1f) {
+                    android.graphics.Bitmap.createScaledBitmap(
+                        bitmap,
+                        (bitmap.width * scale).toInt().coerceAtLeast(1),
+                        (bitmap.height * scale).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    bitmap
+                }
+                java.io.FileOutputStream(targetFile).use { out ->
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                }
+                if (scaled !== bitmap) scaled.recycle()
+                bitmap.recycle()
+                true
+            } catch (e: Exception) {
+                android.util.Log.e("NoteStorageManager", "Failed to save cover image: ${e.message}", e)
+                false
+            }
+        }
+
         /**
          * Safely copies an external PDF Uri into the app's internal private storage directory
          * (files/notes/pdfs/<noteId>.pdf) so it stays permanently readable across app restarts.
@@ -417,12 +458,13 @@ class NoteStorageManager(private val context: Context) {
                     tempFile.delete()
                 }
             }
-            // Generate lightweight Page-1 thumbnail for Workspace cards (throttled to avoid PNG re-encode on every stroke)
+            // Generate lightweight Page-1 / Cover thumbnail for Workspace cards
             pages.firstOrNull()?.let { firstPage ->
                 val thumbFile = getThumbnailFile(context, noteId)
+                val strokesFile = getCoverStrokesFile(context, noteId)
                 val now = System.currentTimeMillis()
                 val lastSaved = lastThumbnailSavedAt[noteId] ?: 0L
-                if (!thumbFile.exists() || now - lastSaved >= 12_000L) {
+                if (!thumbFile.exists() || !strokesFile.exists() || now - lastSaved >= 3_000L) {
                     savePageThumbnail(noteId, firstPage, isDarkPaper)
                     lastThumbnailSavedAt[noteId] = now
                 }
@@ -666,16 +708,27 @@ class NoteStorageManager(private val context: Context) {
         if (thumbFile.exists()) {
             thumbFile.delete()
         }
+        val strokesFile = getCoverStrokesFile(context, noteId)
+        if (strokesFile.exists()) {
+            strokesFile.delete()
+        }
+        val coverFile = getCoverFile(context, noteId)
+        if (coverFile.exists()) {
+            coverFile.delete()
+        }
     }
 
     private fun savePageThumbnail(noteId: String, pageData: NotePageData, isDarkPaper: Boolean) {
-        if (pageData.strokes.isEmpty() && pageData.textBoxes.isEmpty()) return
+        val strokesFile = getCoverStrokesFile(context, noteId)
+        if (pageData.strokes.isEmpty() && pageData.textBoxes.isEmpty()) {
+            if (strokesFile.exists()) strokesFile.delete()
+            return
+        }
         try {
-            val w = 180
-            val h = 240
-            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-            val canvas = android.graphics.Canvas(bmp)
-            canvas.drawColor(if (isDarkPaper) 0xFF131822.toInt() else 0xFFFCFCFD.toInt())
+            val w = 540
+            val h = 764
+            val strokesBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val strokesCanvas = android.graphics.Canvas(strokesBmp)
 
             val scale = w.toFloat() / com.lernspace.app.ui.workspace.model.CanvasConstants.PAGE_WIDTH
             val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -696,19 +749,31 @@ class NoteStorageManager(private val context: Context) {
                     baseColor
                 }
                 paint.alpha = if (isHigh) 95 else 255
-                paint.strokeWidth = (stroke.brush.size * scale).coerceIn(1f, if (isHigh) 8f else 2.5f)
+                paint.strokeWidth = (stroke.brush.size * scale).coerceIn(1.5f, if (isHigh) 24f else 8f)
                 path.reset()
                 stroke.inputs.populate(0, reusableInput)
                 path.moveTo(reusableInput.x * scale, reusableInput.y * scale)
-                val step = if (count > 60) 2 else 1
-                var idx = step
+                var idx = 1
                 while (idx < count) {
                     stroke.inputs.populate(idx, reusableInput)
                     path.lineTo(reusableInput.x * scale, reusableInput.y * scale)
-                    idx += step
+                    idx++
                 }
-                canvas.drawPath(path, paint)
+                strokesCanvas.drawPath(path, paint)
             }
+
+            // 1. Save transparent strokes overlay (for Cover Page 0 thumbnail)
+            FileOutputStream(strokesFile).use { out ->
+                strokesBmp.compress(Bitmap.CompressFormat.PNG, 85, out)
+            }
+
+            // 2. Save opaque page thumbnail (for non-cover notes)
+            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+            val canvas = android.graphics.Canvas(bmp)
+            canvas.drawColor(if (isDarkPaper) 0xFF131822.toInt() else 0xFFFCFCFD.toInt())
+            canvas.drawBitmap(strokesBmp, 0f, 0f, null)
+            strokesBmp.recycle()
+
             val thumbFile = getThumbnailFile(context, noteId)
             FileOutputStream(thumbFile).use { out ->
                 bmp.compress(Bitmap.CompressFormat.PNG, 85, out)

@@ -1,2 +1,32 @@
 # Proguard rules for Lernspace
 
+# Preserve WebView JavaScript interfaces (Math3DWebView & DocumentEditorViewport)
+-keepattributes JavascriptInterface
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
+-keep class com.lernspace.app.ui.math3d.components.** { *; }
+
+# Preserve Room entities, DAOs, and generated implementations
+-keep class * extends androidx.room.RoomDatabase
+-keep class com.lernspace.app.data.local.entity.** { *; }
+-dontwarn androidx.room.paging.**
+
+# Preserve AppWidgetProvider & BroadcastReceivers
+-keep class com.lernspace.app.widget.** { *; }
+-keep class com.lernspace.app.core.notifications.** { *; }
+
+# Preserve Jetpack Ink native JNI bindings
+-keep class androidx.ink.** { *; }
+-dontwarn androidx.ink.**
+
+# Preserve ML Kit Text Recognition & Digital Ink
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-dontwarn com.google.android.gms.**
+
+# Kotlin Coroutines
+-keepnames class kotlinx.coroutines.internal.MainDispatcherFactory {}
+-keepnames class kotlinx.coroutines.CoroutineExceptionHandler {}
+-dontwarn kotlinx.coroutines.flow.**

@@ -37,6 +37,8 @@ data class NoteEntity(
     val topicName: String? = null,
     val isScratchpad: Boolean = false,
     val paperStyle: String = "RULED",
+    val coverStyle: String = "NONE",
+    val coverColorArgb: Long? = null,
     val pdfUri: String? = null,
     val pdfTotalPages: Int = 1,
     val createdAt: Long = System.currentTimeMillis(),

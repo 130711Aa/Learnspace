@@ -42,6 +42,8 @@ import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperStyle
+import com.lernspace.app.widget.LearnspaceStudyWidgetProvider
+import com.lernspace.app.widget.WidgetUpdateHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -59,10 +61,13 @@ class MainActivity : ComponentActivity() {
         HomeViewModel.provideFactory(app.taskRepository, app.subjectRepository)
     }
 
+    private val pendingWidgetIntent = mutableStateOf<Intent?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         handleIncomingDocumentIntent(intent)
+        captureWidgetIntent(intent)
         setContent {
             val isDarkTheme = when (AppSettingsManager.themeMode) {
                 AppThemeMode.SYSTEM -> isSystemInDarkTheme()
@@ -89,6 +94,43 @@ class MainActivity : ComponentActivity() {
                         backStack.add(route)
                     }
                     currentRoute = route
+                }
+
+                val widgetIntent = pendingWidgetIntent.value
+                LaunchedEffect(widgetIntent) {
+                    val incoming = widgetIntent ?: return@LaunchedEffect
+                    pendingWidgetIntent.value = null
+                    when (incoming.action) {
+                        LearnspaceStudyWidgetProvider.ACTION_WIDGET_OPEN_ROUTE -> {
+                            val targetRoute = incoming.getStringExtra(LearnspaceStudyWidgetProvider.EXTRA_WIDGET_ROUTE)
+                            if (!targetRoute.isNullOrBlank()) {
+                                AcademicWorkspaceState.closeNoteEditor()
+                                navigateTo(targetRoute)
+                            }
+                        }
+                        LearnspaceStudyWidgetProvider.ACTION_WIDGET_START_FOCUS -> {
+                            AcademicWorkspaceState.closeNoteEditor()
+                            navigateTo(Screen.Home.route)
+                            AcademicWorkspaceState.showFocusSetupDialog = true
+                        }
+                        LearnspaceStudyWidgetProvider.ACTION_WIDGET_NEW_NOTE -> {
+                            navigateTo(Screen.Workspace.route)
+                            val timeStr = "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+                            val newNote = NoteUiModel(
+                                id = UUID.randomUUID().toString(),
+                                title = "Quick Note",
+                                subject = "General",
+                                date = timeStr,
+                                snippet = "Handwritten note...",
+                                canvasType = NoteCanvasType.PAGED_NOTE,
+                                paperStyle = PaperStyle.RULED,
+                                pages = mutableListOf(NotePageData(pageIndex = 0))
+                            )
+                            AcademicWorkspaceState.notes.add(0, newNote)
+                            AcademicDatabaseManager.persistNote(newNote)
+                            AcademicWorkspaceState.openNoteEditor(newNote)
+                        }
+                    }
                 }
 
                 // ── 1-Second Focus Session Timer Engine ─────────────────────
@@ -216,6 +258,17 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIncomingDocumentIntent(intent)
+        captureWidgetIntent(intent)
+    }
+
+    private fun captureWidgetIntent(incomingIntent: Intent?) {
+        when (incomingIntent?.action) {
+            LearnspaceStudyWidgetProvider.ACTION_WIDGET_OPEN_ROUTE,
+            LearnspaceStudyWidgetProvider.ACTION_WIDGET_NEW_NOTE,
+            LearnspaceStudyWidgetProvider.ACTION_WIDGET_START_FOCUS -> {
+                pendingWidgetIntent.value = Intent(incomingIntent)
+            }
+        }
     }
 
     private fun handleIncomingDocumentIntent(incomingIntent: Intent?) {
@@ -277,6 +330,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         val appCtx = applicationContext
+        WidgetUpdateHelper.requestRefresh(appCtx)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             BackupRestoreManager.maybeCreateAutoRestorePoint(appCtx)
         }

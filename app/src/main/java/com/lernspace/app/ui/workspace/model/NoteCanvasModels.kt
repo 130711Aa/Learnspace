@@ -138,6 +138,8 @@ data class NoteUiModel(
     val canvasType: NoteCanvasType = if (isScratchpad) NoteCanvasType.INFINITE_SCRATCHPAD else NoteCanvasType.PAGED_NOTE,
     var paperStyle: PaperStyle = PaperStyle.RULED,
     var isDarkPaper: Boolean = false,
+    var coverStyle: String = "NONE",
+    var coverColorArgb: Long? = null,
     var pdfUri: String? = null,
     var pdfTotalPages: Int = 1,
     var lastOpenedPageIndex: Int = 0,
