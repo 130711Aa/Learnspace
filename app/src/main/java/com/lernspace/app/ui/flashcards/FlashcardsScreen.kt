@@ -116,130 +116,108 @@ fun FlashcardsScreen() {
         allCards.filter { it.deckId == activeDeck.id }
     } else emptyList()
 
+    var isDeckSidebarCollapsed by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // â”€â”€ Top Header Bar â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = "Flashcards",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = LernspaceDark,
-                    fontWeight = FontWeight.Bold
-                )
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = LernspaceSurfaceLow,
-                    border = BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Text(
-                        text = "${decks.size} Deck",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = LernspaceTextSecondary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                if (totalDueCount > 0) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFFEF3C7),
-                        border = BorderStroke(1.dp, Color(0xFFF59E0B).copy(alpha = 0.4f))
-                    ) {
-                        Text(
-                            text = "$totalDueCount Perlu Review",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFB45309),
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { showAiGenerateDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, LernspaceBorder),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                        tint = LernspaceDark
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Generate dari Catatan", fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-                }
-
-                Button(
-                    onClick = { showCreateDeckDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                ) {
-                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("New Deck", fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // â”€â”€ Search & Filter Row â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // Compact Single-Row Toolbar: Sidebar Toggle + Search + Filters + Actions
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Cari deck, mata kuliah, atau kartu...", fontSize = 13.sp) },
-                leadingIcon = {
-                    Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
-                },
-                trailingIcon = {
+            IconButton(
+                onClick = { isDeckSidebarCollapsed = !isDeckSidebarCollapsed },
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(LernspaceSurfaceCard)
+                    .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+            ) {
+                Icon(
+                    imageVector = if (isDeckSidebarCollapsed) Icons.Filled.MenuOpen else Icons.Filled.ViewSidebar,
+                    contentDescription = if (isDeckSidebarCollapsed) "Tampilkan Daftar Deck" else "Sembunyikan Daftar Deck",
+                    tint = LernspaceDark,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = LernspaceSurfaceLow,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                modifier = Modifier
+                    .width(230.dp)
+                    .height(38.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        painterResource(R.drawable.ic_fn_search),
+                        contentDescription = null,
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Cari deck atau kartu...",
+                                fontSize = 12.5.sp,
+                                color = LernspaceTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 12.5.sp,
+                                color = LernspaceDark
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(LernspaceDark),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(24.dp)) {
-                            Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(14.dp))
+                        IconButton(
+                            onClick = { searchQuery = "" },
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_fn_eraser),
+                                contentDescription = "Hapus pencarian",
+                                tint = LernspaceTextSecondary,
+                                modifier = Modifier.size(13.dp)
+                            )
                         }
                     }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(10.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = LernspaceDark,
-                    unfocusedBorderColor = LernspaceBorder,
-                    focusedContainerColor = LernspaceSurfaceCard,
-                    unfocusedContainerColor = LernspaceSurfaceLow
-                ),
-                modifier = Modifier
-                    .width(320.dp)
-                    .height(48.dp)
-            )
+                }
+            }
 
             LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.weight(1f)
             ) {
                 item {
                     FilterChip(
                         selected = selectedFilter == "ALL",
                         onClick = { selectedFilter = "ALL" },
-                        label = { Text("Semua (${decks.size})", fontSize = 12.sp) },
+                        label = { Text("Semua (${decks.size})", fontSize = 11.5.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
                 }
@@ -250,7 +228,7 @@ fun FlashcardsScreen() {
                         leadingIcon = {
                             Icon(Icons.Filled.Schedule, null, modifier = Modifier.size(13.dp))
                         },
-                        label = { Text("Perlu Review ($totalDueCount)", fontSize = 12.sp) },
+                        label = { Text("Review ($totalDueCount)", fontSize = 11.5.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
                 }
@@ -267,26 +245,55 @@ fun FlashcardsScreen() {
                                     .background(subject.color)
                             )
                         },
-                        label = { Text("${subject.name} ($count)", fontSize = 12.sp) },
+                        label = { Text("${subject.name} ($count)", fontSize = 11.5.sp) },
                         shape = RoundedCornerShape(8.dp)
                     )
                 }
             }
+
+            OutlinedButton(
+                onClick = { showAiGenerateDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, LernspaceBorder),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.height(38.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = LernspaceDark
+                )
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("AI Generate", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+            }
+
+            Button(
+                onClick = { showCreateDeckDialog = true },
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                modifier = Modifier.height(38.dp)
+            ) {
+                Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Deck", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
 
-        // â”€â”€ Main 2-Column Tablet Viewport â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        // Main 2-Column Tablet Viewport (Maximized for Active Deck & Cards)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // â”€â”€ Left Column: Deck List â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            if (!isDeckSidebarCollapsed) {
             Surface(
                 modifier = Modifier
-                    .weight(0.78f)
+                    .weight(0.58f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = LernspaceSurfaceCard,
                 border = BorderStroke(1.dp, LernspaceBorder),
                 shadowElevation = 1.dp
@@ -294,8 +301,8 @@ fun FlashcardsScreen() {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -378,13 +385,14 @@ fun FlashcardsScreen() {
                     }
                 }
             }
+            }
 
-            // â”€â”€ Right Column: Selected Deck Detail & Cards â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+            // Right Column: Selected Deck Detail & Cards
             Surface(
                 modifier = Modifier
-                    .weight(1.22f)
+                    .weight(1.42f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = LernspaceSurfaceCard,
                 border = BorderStroke(1.dp, LernspaceBorder),
                 shadowElevation = 1.dp

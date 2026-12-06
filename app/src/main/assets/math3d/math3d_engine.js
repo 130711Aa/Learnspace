@@ -179,8 +179,8 @@
      */
     function init() {
         const container = document.getElementById('viewport');
-        const width = container.clientWidth || window.innerWidth;
-        const height = container.clientHeight || window.innerHeight;
+        const width = Math.max(1, container.clientWidth || window.innerWidth || 800);
+        const height = Math.max(1, container.clientHeight || window.innerHeight || 600);
 
         scene = new THREE.Scene();
         scene.background = new THREE.Color(construction.view.theme === 'dark' ? 0x0F131C : 0xFFFFFF);
@@ -275,6 +275,69 @@
         texture.minFilter = THREE.LinearFilter;
         const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
         sprite.renderOrder = 20;
+        return sprite;
+    }
+
+    function formatIntegralNumber(val) {
+        if (!isFinite(val) || isNaN(val)) return '0';
+        if (Math.abs(val) < 1e-6) return '0';
+        const rounded = Math.round(val * 1000) / 1000;
+        if (Math.abs(rounded - Math.round(rounded)) < 1e-5) {
+            return Math.round(rounded).toString();
+        }
+        return Number(rounded.toFixed(2)).toString();
+    }
+
+    function makeIntegralBadgeSprite(message, accentColor, isDark) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = 160;
+        const ctx = canvas.getContext('2d');
+
+        const font = 'bold 54px Inter, system-ui, -apple-system, sans-serif';
+        ctx.font = font;
+        const textWidth = ctx.measureText(message).width;
+        const padX = 36;
+        const boxW = Math.min(492, Math.max(180, textWidth + padX * 2));
+        const boxH = 96;
+        const boxX = (512 - boxW) / 2;
+        const boxY = (160 - boxH) / 2;
+        const r = 24;
+
+        const strokeHex = typeof accentColor === 'number'
+            ? `#${accentColor.toString(16).padStart(6, '0')}`
+            : (accentColor || '#2563EB');
+
+        ctx.beginPath();
+        ctx.moveTo(boxX + r, boxY);
+        ctx.lineTo(boxX + boxW - r, boxY);
+        ctx.quadraticCurveTo(boxX + boxW, boxY, boxX + boxW, boxY + r);
+        ctx.lineTo(boxX + boxW, boxY + boxH - r);
+        ctx.quadraticCurveTo(boxX + boxW, boxY + boxH, boxX + boxW - r, boxY + boxH);
+        ctx.lineTo(boxX + r, boxY + boxH);
+        ctx.quadraticCurveTo(boxX, boxY + boxH, boxX, boxY + boxH - r);
+        ctx.lineTo(boxX, boxY + r);
+        ctx.quadraticCurveTo(boxX, boxY, boxX + r, boxY);
+        ctx.closePath();
+
+        ctx.fillStyle = isDark ? 'rgba(15, 23, 42, 0.88)' : 'rgba(255, 255, 255, 0.90)';
+        ctx.fill();
+        ctx.lineWidth = 4.5;
+        ctx.strokeStyle = strokeHex;
+        ctx.stroke();
+
+        ctx.font = font;
+        ctx.fillStyle = strokeHex;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(message, 256, 82);
+
+        const texture = new THREE.CanvasTexture(canvas);
+        texture.minFilter = THREE.LinearFilter;
+        const sprite = new THREE.Sprite(
+            new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false })
+        );
+        sprite.renderOrder = 25;
         return sprite;
     }
 
@@ -594,11 +657,15 @@
      */
     function buildFunction2D(elem) {
         const group = new THREE.Group();
-        const expr = elem.expr || 'x^2';
+        const expr = elem.expr || elem.definition || 'x^2';
         const isDualBranch = /y(\^2|\^\{2\}|²|\*y)/i.test(elem.expr || '') ||
                              /y(\^2|\^\{2\}|²|\*y)/i.test(elem.definition || '');
         const fn = compileMath(expr, ['x']);
         if (!fn) return group;
+
+        const is2DMode = construction.view.mode === 'graphing';
+        const isDark = construction.view.theme === 'dark';
+        const curveZ = is2DMode ? 0.15 : 0.0;
 
         const mediaBound = 10;
         const xMin = elem.xMin !== undefined ? Math.max(-mediaBound, elem.xMin) : -mediaBound;
@@ -609,7 +676,7 @@
         const curveColor = elem.color ? new THREE.Color(elem.color) : new THREE.Color(0x00E5FF);
         const mat = new THREE.LineBasicMaterial({
             color: curveColor,
-            linewidth: 1.5
+            linewidth: 2
         });
 
         function clipAndAddBranch(evalFn, branchMultiplier) {
@@ -631,20 +698,20 @@
                 if (prevX !== null) {
                     const prevInBounds = Math.abs(prevY) <= mediaBound;
                     if (prevInBounds && inBounds) {
-                        lineSegments.push(new THREE.Vector3(prevX, prevY, 0.15));
-                        lineSegments.push(new THREE.Vector3(x, y, 0.15));
+                        lineSegments.push(new THREE.Vector3(prevX, prevY, curveZ));
+                        lineSegments.push(new THREE.Vector3(x, y, curveZ));
                     } else if (prevInBounds && !inBounds) {
                         const targetY = y > mediaBound ? mediaBound : -mediaBound;
                         const t = (targetY - prevY) / (y - prevY);
                         const interX = prevX + t * (x - prevX);
-                        lineSegments.push(new THREE.Vector3(prevX, prevY, 0.15));
-                        lineSegments.push(new THREE.Vector3(interX, targetY, 0.15));
+                        lineSegments.push(new THREE.Vector3(prevX, prevY, curveZ));
+                        lineSegments.push(new THREE.Vector3(interX, targetY, curveZ));
                     } else if (!prevInBounds && inBounds) {
                         const targetY = prevY > mediaBound ? mediaBound : -mediaBound;
                         const t = (targetY - prevY) / (y - prevY);
                         const interX = prevX + t * (x - prevX);
-                        lineSegments.push(new THREE.Vector3(interX, targetY, 0.15));
-                        lineSegments.push(new THREE.Vector3(x, y, 0.15));
+                        lineSegments.push(new THREE.Vector3(interX, targetY, curveZ));
+                        lineSegments.push(new THREE.Vector3(x, y, curveZ));
                     }
                 }
                 prevX = x;
@@ -671,42 +738,45 @@
                 const x = xMin + i * dx;
                 const y = fn(x);
                 if (!isNaN(y) && isFinite(y) && Math.abs(y) <= mediaBound * 0.85) {
-                    const sprite = makeTextSprite(labelText, { textColor: elem.color || '#00E5FF', fontSize: 26 });
-                    sprite.scale.set(1.0, 0.5, 1);
+                    const sprite = makeTextSprite(labelText, { textColor: elem.color || '#00E5FF', fontSize: 38 });
+                    sprite.scale.set(1.1, 0.55, 1);
                     sprite.renderOrder = 12;
-                    sprite.position.set(x + 0.3, y + 0.4, 0.2);
+                    sprite.position.set(x + 0.35, y + 0.4, curveZ);
                     group.add(sprite);
                     break;
                 }
             }
         }
 
-        // ── 3D DEFINITE INTEGRAL REGION & AREA SHADING (Identik Notes 2D & 3D) ──
+        // ── 3D DEFINITE INTEGRAL REGION & RIEMANN PARTITIONS (XY Plane in 3D Space) ──
         if (elem.hasIntegral) {
-            const intA = elem.a !== undefined ? elem.a : 0;
-            const intB = elem.b !== undefined ? elem.b : 2;
-            const xStart = Math.min(intA, intB);
-            const xEnd = Math.max(intA, intB);
+            const intA = elem.a !== undefined ? Number(elem.a) : 0;
+            const intB = elem.b !== undefined ? Number(elem.b) : 2;
+            const rawStart = Math.min(intA, intB);
+            const rawEnd = Math.max(intA, intB);
+            const xStart = Math.max(-mediaBound, rawStart);
+            const xEnd = Math.min(mediaBound, rawEnd);
 
             if (xEnd - xStart > 1e-4) {
-                const riemannType = elem.integralRiemannType || 'SMOOTH';
-                const intZ = 0.05; // Slightly above ground plane to prevent z-fighting
+                const riemannType = (elem.integralRiemannType || 'SMOOTH').toUpperCase();
 
                 if (riemannType === 'SMOOTH') {
-                    const sampleN = 120;
+                    const sampleN = 160;
                     const h = (xEnd - xStart) / sampleN;
                     const areaPositions = [];
                     const areaIndices = [];
+                    const topCurvePts = [];
 
                     for (let i = 0; i <= sampleN; i++) {
                         const curX = xStart + i * h;
                         const rawY = fn(curX);
-                        const curY = (!isNaN(rawY) && isFinite(rawY)) ? Math.max(-mediaBound, Math.min(mediaBound, rawY)) : 0;
+                        const curY = (!isNaN(rawY) && isFinite(rawY))
+                            ? Math.max(-mediaBound, Math.min(mediaBound, rawY))
+                            : 0;
 
-                        // Base point on x-axis
-                        areaPositions.push(curX, 0, intZ);
-                        // Point on function curve
-                        areaPositions.push(curX, curY, intZ);
+                        areaPositions.push(curX, 0, curveZ);
+                        areaPositions.push(curX, curY, curveZ);
+                        topCurvePts.push(new THREE.Vector3(curX, curY, curveZ));
 
                         if (i < sampleN) {
                             const p0 = i * 2;
@@ -726,19 +796,51 @@
                     const areaMat = new THREE.MeshBasicMaterial({
                         color: curveColor,
                         transparent: true,
-                        opacity: 0.38,
+                        opacity: isDark ? 0.38 : 0.32,
                         side: THREE.DoubleSide,
-                        depthWrite: false
+                        depthWrite: false,
+                        polygonOffset: true,
+                        polygonOffsetFactor: 1,
+                        polygonOffsetUnits: 1
                     });
                     const areaMesh = new THREE.Mesh(areaGeom, areaMat);
                     areaMesh.renderOrder = 4;
                     group.add(areaMesh);
+
+                    // Crisp baseline & top-curve highlight for the bounded integral area
+                    if (topCurvePts.length > 1) {
+                        const topGeom = new THREE.BufferGeometry().setFromPoints(topCurvePts);
+                        const topLine = new THREE.Line(topGeom, new THREE.LineBasicMaterial({ color: curveColor }));
+                        topLine.renderOrder = 11;
+                        group.add(topLine);
+                    }
+                    const baseGeom = new THREE.BufferGeometry().setFromPoints([
+                        new THREE.Vector3(xStart, 0, curveZ),
+                        new THREE.Vector3(xEnd, 0, curveZ)
+                    ]);
+                    const baseLine = new THREE.Line(baseGeom, new THREE.LineBasicMaterial({ color: curveColor }));
+                    baseLine.renderOrder = 11;
+                    group.add(baseLine);
                 } else {
-                    // Riemann sum approximation bars (Trapezoidal, Left, Right, Midpoint)
+                    // 3D Riemann Sum Partition Slabs (Trapezoidal, Left, Right, Midpoint)
                     const n = Math.min(60, Math.max(2, elem.integralPartitions || 12));
                     const dxR = (xEnd - xStart) / n;
-                    const rPositions = [];
-                    const rIndices = [];
+                    const slabDepth = is2DMode ? 0.02 : 0.28;
+                    const halfD = slabDepth / 2;
+
+                    const slabMat = new THREE.MeshPhongMaterial({
+                        color: curveColor,
+                        transparent: true,
+                        opacity: 0.52,
+                        side: THREE.DoubleSide,
+                        shininess: 45,
+                        depthWrite: false
+                    });
+                    const edgeMat = new THREE.LineBasicMaterial({
+                        color: curveColor,
+                        transparent: true,
+                        opacity: 0.9
+                    });
 
                     for (let i = 0; i < n; i++) {
                         const x0 = xStart + i * dxR;
@@ -753,90 +855,149 @@
                             y0 = yH;
                             y1 = yH;
                         }
-                        if (isNaN(y0) || !isFinite(y0)) y0 = 0;
-                        if (isNaN(y1) || !isFinite(y1)) y1 = 0;
+                        y0 = (!isNaN(y0) && isFinite(y0)) ? Math.max(-mediaBound, Math.min(mediaBound, y0)) : 0;
+                        y1 = (!isNaN(y1) && isFinite(y1)) ? Math.max(-mediaBound, Math.min(mediaBound, y1)) : 0;
 
-                        const baseIdx = rPositions.length / 3;
-                        rPositions.push(x0, 0, intZ);
-                        rPositions.push(x0, y0, intZ);
-                        rPositions.push(x1, 0, intZ);
-                        rPositions.push(x1, y1, intZ);
+                        if (Math.abs(y0) < 1e-4 && Math.abs(y1) < 1e-4) continue;
 
-                        rIndices.push(baseIdx, baseIdx + 1, baseIdx + 2);
-                        rIndices.push(baseIdx + 1, baseIdx + 3, baseIdx + 2);
+                        if (riemannType !== 'TRAPEZOIDAL') {
+                            const hBar = Math.abs(y0);
+                            const boxGeom = new THREE.BoxGeometry(dxR, hBar, slabDepth);
+                            boxGeom.translate((x0 + x1) / 2, y0 / 2, curveZ);
+                            const barMesh = new THREE.Mesh(boxGeom, slabMat);
+                            barMesh.renderOrder = 5;
+                            group.add(barMesh);
+
+                            const barEdges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeom), edgeMat);
+                            barEdges.renderOrder = 6;
+                            group.add(barEdges);
+                        } else {
+                            // 3D Trapezoidal Prism
+                            const zF = curveZ + halfD;
+                            const zB = curveZ - halfD;
+                            const verts = new Float32Array([
+                                x0, 0, zF,   x1, 0, zF,   x1, y1, zF,   x0, y0, zF, // 0..3 Front
+                                x0, 0, zB,   x1, 0, zB,   x1, y1, zB,   x0, y0, zB  // 4..7 Back
+                            ]);
+                            const idx = [
+                                0, 1, 2,  0, 2, 3, // Front
+                                4, 6, 5,  4, 7, 6, // Back
+                                3, 2, 6,  3, 6, 7, // Top slope
+                                0, 5, 1,  0, 4, 5, // Bottom
+                                0, 3, 7,  0, 7, 4, // Left
+                                1, 5, 6,  1, 6, 2  // Right
+                            ];
+                            const trapGeom = new THREE.BufferGeometry();
+                            trapGeom.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+                            trapGeom.setIndex(idx);
+                            trapGeom.computeVertexNormals();
+
+                            const trapMesh = new THREE.Mesh(trapGeom, slabMat);
+                            trapMesh.renderOrder = 5;
+                            group.add(trapMesh);
+
+                            const perimPts = [
+                                x0, 0, zF,  x1, 0, zF,   x1, 0, zF,  x1, y1, zF,
+                                x1, y1, zF, x0, y0, zF,  x0, y0, zF, x0, 0, zF,
+                                x0, 0, zB,  x1, 0, zB,   x1, 0, zB,  x1, y1, zB,
+                                x1, y1, zB, x0, y0, zB,  x0, y0, zB, x0, 0, zB,
+                                x0, 0, zF,  x0, 0, zB,   x1, 0, zF,  x1, 0, zB,
+                                x1, y1, zF, x1, y1, zB,  x0, y0, zF, x0, y0, zB
+                            ];
+                            const perimGeom = new THREE.BufferGeometry();
+                            perimGeom.setAttribute('position', new THREE.Float32BufferAttribute(perimPts, 3));
+                            const trapEdges = new THREE.LineSegments(perimGeom, edgeMat);
+                            trapEdges.renderOrder = 6;
+                            group.add(trapEdges);
+                        }
                     }
-
-                    const rGeom = new THREE.BufferGeometry();
-                    rGeom.setAttribute('position', new THREE.Float32BufferAttribute(rPositions, 3));
-                    rGeom.setIndex(rIndices);
-                    rGeom.computeVertexNormals();
-
-                    const rMat = new THREE.MeshBasicMaterial({
-                        color: curveColor,
-                        transparent: true,
-                        opacity: 0.40,
-                        side: THREE.DoubleSide,
-                        depthWrite: false
-                    });
-                    const rMesh = new THREE.Mesh(rGeom, rMat);
-                    rMesh.renderOrder = 4;
-                    group.add(rMesh);
-
-                    // Outlines for Riemann rectangles
-                    const wireMat = new THREE.LineBasicMaterial({ color: curveColor, linewidth: 1.5, transparent: true, opacity: 0.7 });
-                    group.add(new THREE.LineSegments(new THREE.WireframeGeometry(rGeom), wireMat));
                 }
 
-                // Boundary Dashed/Solid lines at x = intA and x = intB
-                function addBoundLine(bx) {
+                // Boundary Dashed Lines & 3D Keypoint Spheres at x = intA and x = intB
+                function addBoundMarker(bx) {
+                    if (bx < -mediaBound || bx > mediaBound) return;
                     const by = fn(bx);
                     const safeY = (!isNaN(by) && isFinite(by)) ? Math.max(-mediaBound, Math.min(mediaBound, by)) : 0;
-                    const pts = [new THREE.Vector3(bx, 0, intZ + 0.02), new THREE.Vector3(bx, safeY, intZ + 0.02)];
-                    const bGeom = new THREE.BufferGeometry().setFromPoints(pts);
-                    const boundLineMat = new THREE.LineBasicMaterial({ color: curveColor, linewidth: 2 });
-                    const line = new THREE.Line(bGeom, boundLineMat);
-                    line.renderOrder = 11;
-                    group.add(line);
 
-                    // Keypoint dot at (bx, by)
-                    const dotGeom = new THREE.SphereGeometry(0.12, 16, 16);
-                    const dotMat = new THREE.MeshBasicMaterial({ color: 0xFFFFFF });
-                    const dot = new THREE.Mesh(dotGeom, dotMat);
-                    dot.position.set(bx, safeY, intZ + 0.02);
-                    dot.renderOrder = 12;
-                    group.add(dot);
+                    if (Math.abs(safeY) > 1e-3) {
+                        const pts = [
+                            new THREE.Vector3(bx, 0, curveZ),
+                            new THREE.Vector3(bx, safeY, curveZ)
+                        ];
+                        const bGeom = new THREE.BufferGeometry().setFromPoints(pts);
+                        const dashedMat = new THREE.LineDashedMaterial({
+                            color: curveColor,
+                            dashSize: 0.24,
+                            gapSize: 0.14,
+                            transparent: true,
+                            opacity: 0.95
+                        });
+                        const dashedLine = new THREE.Line(bGeom, dashedMat);
+                        dashedLine.computeLineDistances();
+                        dashedLine.renderOrder = 11;
+                        group.add(dashedLine);
+                    }
+
+                    // Colored 3D sphere + crisp contrasting halo shell at (bx, safeY, curveZ)
+                    const dotGroup = new THREE.Group();
+                    dotGroup.position.set(bx, safeY, curveZ);
+
+                    const haloGeom = new THREE.SphereGeometry(0.18, 20, 20);
+                    const haloMat = new THREE.MeshBasicMaterial({
+                        color: isDark ? 0x0F172A : 0xFFFFFF,
+                        side: THREE.BackSide
+                    });
+                    const haloMesh = new THREE.Mesh(haloGeom, haloMat);
+                    haloMesh.renderOrder = 12;
+                    dotGroup.add(haloMesh);
+
+                    const dotGeom = new THREE.SphereGeometry(0.135, 20, 20);
+                    const dotMat = new THREE.MeshBasicMaterial({ color: curveColor });
+                    const dotMesh = new THREE.Mesh(dotGeom, dotMat);
+                    dotMesh.renderOrder = 13;
+                    dotGroup.add(dotMesh);
+
+                    group.add(dotGroup);
                 }
 
-                addBoundLine(intA);
-                addBoundLine(intB);
+                addBoundMarker(intA);
+                if (Math.abs(intB - intA) > 1e-4) {
+                    addBoundMarker(intB);
+                }
 
-                // 3D Evaluated Integral Badge (e.g. ∫ = 16)
-                let netInt = 0;
-                const simN = 80;
-                const simH = (xEnd - xStart) / simN;
+                // Exact Simpson's Rule Integral Value & Crisp 3D Floating Badge (e.g. ∫ = 4)
+                const simN = 100;
+                const simH = (rawEnd - rawStart) / simN;
                 let simSum = 0;
                 for (let k = 0; k <= simN; k++) {
-                    const sX = xStart + k * simH;
+                    const sX = rawStart + k * simH;
                     const sY = fn(sX);
                     const val = (!isNaN(sY) && isFinite(sY)) ? sY : 0;
                     const w = (k === 0 || k === simN) ? 1 : (k % 2 === 1 ? 4 : 2);
                     simSum += w * val;
                 }
-                netInt = (simH / 3) * simSum;
+                let netInt = (simH / 3) * simSum;
                 if (intA > intB) netInt = -netInt;
+                elem.metrics = { area: netInt };
 
-                const midX = (intA + intB) / 2;
-                const midY = fn(midX);
-                const safeMidY = (!isNaN(midY) && isFinite(midY)) ? midY / 2 : 1;
-                const labelStr = "∫ = " + (Math.round(netInt * 100) / 100);
-                const badgeSprite = makeTextSprite(labelStr, {
-                    textColor: '#FFFFFF',
-                    backgroundColor: elem.color || '#2563EB',
-                    fontSize: 22
-                });
-                badgeSprite.scale.set(1.4, 0.6, 1);
-                badgeSprite.position.set(midX, safeMidY, intZ + 0.15);
-                badgeSprite.renderOrder = 15;
+                const midX = (xStart + xEnd) / 2;
+                const yA = fn(xStart);
+                const yMid = fn(midX);
+                const yB = fn(xEnd);
+                const avgCurveY = (
+                    ((!isNaN(yA) && isFinite(yA)) ? yA : 0) +
+                    2 * ((!isNaN(yMid) && isFinite(yMid)) ? yMid : 0) +
+                    ((!isNaN(yB) && isFinite(yB)) ? yB : 0)
+                ) / 4;
+                let badgeY = Math.max(-mediaBound * 0.85, Math.min(mediaBound * 0.85, avgCurveY * 0.45));
+                if (Math.abs(badgeY) < 0.55) {
+                    badgeY = avgCurveY >= 0 ? 0.65 : -0.65;
+                }
+
+                const labelStr = '∫ = ' + formatIntegralNumber(netInt);
+                const badgeSprite = makeIntegralBadgeSprite(labelStr, elem.color || '#2563EB', isDark);
+                badgeSprite.scale.set(2.3, 0.72, 1);
+                badgeSprite.position.set(midX, badgeY, curveZ);
                 group.add(badgeSprite);
             }
         }
@@ -1369,6 +1530,7 @@
         const container = document.getElementById('viewport');
         const w = container.clientWidth || window.innerWidth;
         const h = container.clientHeight || window.innerHeight;
+        if (!w || !h || w <= 0 || h <= 0) return;
         camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
@@ -1453,7 +1615,6 @@
 
     window.Math3D.setMode = function (mode) {
         construction.view.mode = mode; // 'graphing' (2D) | '3d'
-        lastCamX = null; lastCamY = null; lastCamZ = null;
         if (controls) {
             if (mode === 'graphing') {
                 controls.enableRotate = false;
@@ -1495,6 +1656,7 @@
         construction.view.theme = theme;
         if (scene) scene.background = new THREE.Color(theme === 'dark' ? 0x0F131C : 0xFFFFFF);
         buildGridAndAxes();
+        renderConstruction();
     };
 
     if (document.readyState === 'loading') {

@@ -62,7 +62,7 @@ fun PracticeHubScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -73,13 +73,13 @@ fun PracticeHubScreen(
                 ) {
                     Text(
                         text = "Practice Hub",
-                        fontSize = 17.sp,
+                        fontSize = 15.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = LernspaceDark
                     )
                     Text(
                         text = "•  Latihan & Evaluasi",
-                        fontSize = 13.sp,
+                        fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -87,8 +87,7 @@ fun PracticeHubScreen(
                 // Segmented Switcher Chips
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = if (isDark) Color(0xFF1E2430) else Color(0xFFF1F3F5),
-                    modifier = Modifier.padding(vertical = 2.dp)
+                    color = if (isDark) Color(0xFF1E2430) else Color(0xFFF1F3F5)
                 ) {
                     Row(
                         modifier = Modifier.padding(3.dp),
@@ -109,13 +108,13 @@ fun PracticeHubScreen(
 
                             Row(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(7.dp))
                                     .background(chipBg)
                                     .clickable {
                                         activeTab = tab
                                         PracticeHubState.selectedTab = tab
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    .padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -123,11 +122,11 @@ fun PracticeHubScreen(
                                     imageVector = tab.icon,
                                     contentDescription = null,
                                     tint = chipFg,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = tab.label,
-                                    fontSize = 12.5.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = chipFg
                                 )

@@ -241,67 +241,33 @@ fun QuizScreen() {
         else -> attachedDocument?.fileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Materi Kuis"
     }
 
+    var showSourcePanel by remember { mutableStateOf(true) }
+    LaunchedEffect(quizQuestions.isNotEmpty()) {
+        if (quizQuestions.isNotEmpty()) {
+            showSourcePanel = false
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(LernspaceSurface)
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // Header
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Kuis AI",
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = LernspaceDark
-                )
-                Text(
-                    text = "Latihan pilihan ganda otomatis dari catatan, sub-bab, atau materi teks.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LernspaceTextSecondary
-                )
-            }
-            if (quizQuestions.isNotEmpty()) {
-                OutlinedButton(
-                    onClick = {
-                        quizQuestions = emptyList()
-                        currentIndex = 0
-                        selectedOptionIdx = null
-                        correctCount = 0
-                        detectedCanonicalSubject = null
-                        detectedCanonicalTopic = null
-                        detectedCanonicalSubtopic = null
-                        uploadStatusText = null
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Icon(Icons.Filled.Refresh, null, tint = LernspaceDark, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Buat Kuis Baru", color = LernspaceDark, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-
-        // 2-Column Tablet Layout
+        // 2-Column Tablet Layout (Config auto-collapses during active quiz for 100% focus)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (showSourcePanel) {
             // Left Column: Source & Generator Config
             Surface(
                 modifier = Modifier
                     .weight(0.75f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = LernspaceSurfaceCard,
                 border = BorderStroke(1.dp, LernspaceBorder),
                 shadowElevation = 1.dp
@@ -309,9 +275,9 @@ fun QuizScreen() {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(18.dp)
+                        .padding(14.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
                         text = "Sumber Materi",
@@ -735,17 +701,90 @@ fun QuizScreen() {
                     }
                 }
             }
+            }
 
-            // Right Column: Interactive Quiz Viewport
+            // Right Column: Interactive Quiz Viewport (Expands to 100% when source panel collapsed)
             Surface(
                 modifier = Modifier
                     .weight(1.25f)
                     .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
+                shape = RoundedCornerShape(14.dp),
                 color = LernspaceSurfaceCard,
                 border = BorderStroke(1.dp, LernspaceBorder),
                 shadowElevation = 1.dp
             ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    // Slim Top Action Strip inside Quiz Viewport
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { showSourcePanel = !showSourcePanel },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (showSourcePanel) Icons.Filled.ChevronLeft else Icons.Filled.Tune,
+                                    contentDescription = null,
+                                    tint = LernspaceDark,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (showSourcePanel) "Tutup Sumber" else "Sumber Materi",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceDark
+                                )
+                            }
+                            if (quizQuestions.isNotEmpty() && activeQuizTitle.isNotBlank()) {
+                                Text(
+                                    text = activeQuizTitle,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LernspaceDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (quizQuestions.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = {
+                                    quizQuestions = emptyList()
+                                    currentIndex = 0
+                                    selectedOptionIdx = null
+                                    correctCount = 0
+                                    detectedCanonicalSubject = null
+                                    detectedCanonicalTopic = null
+                                    detectedCanonicalSubtopic = null
+                                    uploadStatusText = null
+                                    showSourcePanel = true
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Icon(Icons.Filled.Refresh, null, tint = LernspaceDark, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Kuis Baru", fontSize = 11.5.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     quizQuestions.isEmpty() -> {
                         Box(
@@ -987,6 +1026,8 @@ fun QuizScreen() {
                             }
                         }
                     }
+                }
+                }
                 }
             }
         }

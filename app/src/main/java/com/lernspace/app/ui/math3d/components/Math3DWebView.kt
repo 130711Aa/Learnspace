@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lernspace.app.core.math3d.GeoElementModel
+import com.lernspace.app.core.math3d.geoElementToJson
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -41,35 +42,11 @@ class Math3DWebViewController(
         val wv = webViewProvider() ?: return
         val jsonArray = JSONArray()
         elements.forEach { elem ->
-            val obj = JSONObject().apply {
-                put("id", elem.id)
-                put("type", elem.type.name)
-                put("name", elem.name)
-                put("color", elem.color)
-                put("visible", elem.visible)
-                put("expr", elem.expr)
-                put("a", elem.a)
-                put("b", elem.b)
-                put("axis", elem.axis)
-                put("angle", elem.angle)
-                put("range", elem.range)
-                put("x", elem.x)
-                put("y", elem.y)
-                put("z", elem.z)
-                put("coeffA", elem.coeffA)
-                put("coeffB", elem.coeffB)
-                put("coeffC", elem.coeffC)
-                put("coeffD", elem.coeffD)
-                put("subType", elem.subType)
-                put("size", elem.size)
-                put("height", elem.height)
-                put("radius", elem.radius)
-            }
-            jsonArray.put(obj)
+            jsonArray.put(geoElementToJson(elem))
         }
-        val escapedJson = jsonArray.toString().replace("'", "\\'")
+        val quotedJson = JSONObject.quote(jsonArray.toString())
         wv.post {
-            wv.evaluateJavascript("window.Math3D && window.Math3D.setElements('$escapedJson');", null)
+            wv.evaluateJavascript("window.Math3D && window.Math3D.setElements($quotedJson);", null)
         }
     }
 

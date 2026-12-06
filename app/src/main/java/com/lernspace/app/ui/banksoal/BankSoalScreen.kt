@@ -374,87 +374,71 @@ private fun BankSoalCompactBrowseView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        // Top Bar: Title & Mode Switcher (Katalog vs Koleksi)
+        // Slim Mode Switcher & Actions Row (no redundant title/subtitle)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                Column {
-                    Text(
-                        text = "Bank Soal",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
-                    )
-                    Text(
-                        text = "Katalog soal terstandarisasi untuk menguji pemahaman konsep.",
-                        fontSize = 12.sp,
-                        color = LernspaceTextSecondary
-                    )
-                }
-
-                // Modern Pill Tab Switcher
-                Surface(
-                    color = LernspaceSurfaceCard,
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, LernspaceBorder)
-                ) {
-                    Row(modifier = Modifier.padding(3.dp)) {
-                        val isCatalog = activeTab == BankSoalMainTab.CATALOG
-                        Surface(
-                            modifier = Modifier.clickable { onTabChange(BankSoalMainTab.CATALOG) },
-                            shape = RoundedCornerShape(7.dp),
-                            color = if (isCatalog) LernspaceDark else Color.Transparent
+            // Modern Pill Tab Switcher
+            Surface(
+                color = LernspaceSurfaceCard,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, LernspaceBorder)
+            ) {
+                Row(modifier = Modifier.padding(3.dp)) {
+                    val isCatalog = activeTab == BankSoalMainTab.CATALOG
+                    Surface(
+                        modifier = Modifier.clickable { onTabChange(BankSoalMainTab.CATALOG) },
+                        shape = RoundedCornerShape(7.dp),
+                        color = if (isCatalog) LernspaceDark else Color.Transparent
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.FolderOpen,
-                                    null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (isCatalog) Color.White else LernspaceDark
-                                )
-                                Text(
-                                    "Katalog Soal",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isCatalog) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isCatalog) Color.White else LernspaceDark
-                                )
-                            }
+                            Icon(
+                                Icons.Filled.FolderOpen,
+                                null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (isCatalog) Color.White else LernspaceDark
+                            )
+                            Text(
+                                "Katalog Soal",
+                                fontSize = 12.sp,
+                                fontWeight = if (isCatalog) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCatalog) Color.White else LernspaceDark
+                            )
                         }
+                    }
 
-                        val isCollection = activeTab == BankSoalMainTab.COLLECTION
-                        Surface(
-                            modifier = Modifier.clickable { onTabChange(BankSoalMainTab.COLLECTION) },
-                            shape = RoundedCornerShape(7.dp),
-                            color = if (isCollection) LernspaceDark else Color.Transparent
+                    val isCollection = activeTab == BankSoalMainTab.COLLECTION
+                    Surface(
+                        modifier = Modifier.clickable { onTabChange(BankSoalMainTab.COLLECTION) },
+                        shape = RoundedCornerShape(7.dp),
+                        color = if (isCollection) LernspaceDark else Color.Transparent
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Icon(
-                                    Icons.Filled.LockOpen,
-                                    null,
-                                    modifier = Modifier.size(14.dp),
-                                    tint = if (isCollection) Color.White else LernspaceDark
-                                )
-                                Text(
-                                    "Koleksi & Pembahasan (${attemptedQuestions.size})",
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isCollection) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isCollection) Color.White else LernspaceDark
-                                )
-                            }
+                            Icon(
+                                Icons.Filled.LockOpen,
+                                null,
+                                modifier = Modifier.size(14.dp),
+                                tint = if (isCollection) Color.White else LernspaceDark
+                            )
+                            Text(
+                                "Koleksi & Pembahasan (${attemptedQuestions.size})",
+                                fontSize = 12.sp,
+                                fontWeight = if (isCollection) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isCollection) Color.White else LernspaceDark
+                            )
                         }
                     }
                 }

@@ -5388,7 +5388,7 @@ private fun NotePaneViewport(
         // ── 3. Floating Page Navigator Bar (Right Edge, animates left when Active Tool Bar docks/previews on Right) ──
         if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
             val navBarEndPadding by animateDpAsState(
-                targetValue = if (isRightToolBarOccupied) 64.dp else 12.dp,
+                targetValue = if (isRightToolBarOccupied) 68.dp else 12.dp,
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMedium
@@ -5414,7 +5414,8 @@ private fun NotePaneViewport(
                 onDuplicatePage = { pageIdx -> state.duplicatePage(pageIdx) },
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .padding(end = navBarEndPadding)
+                    .statusBarsPadding()
+                    .padding(top = 86.dp, end = navBarEndPadding)
                     .zIndex(15f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )

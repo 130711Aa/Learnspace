@@ -1710,38 +1710,66 @@ private fun ActiveToolMenuContent(
     when (activeTool) {
         NoteTool.ERASER -> {
             // Mode Pill (tap to open Eraser Type Popover: Standard vs Stroke)
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onToggleDetailConfig)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = if (isVertical) 5.dp else 8.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+            if (isVertical) {
+                Box(
+                    modifier = Modifier
+                        .width(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9))
+                        .clickable(onClick = onToggleDetailConfig)
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_fn_eraser),
-                        contentDescription = "Tipe Penghapus",
-                        tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    if (!isVertical) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fn_eraser),
+                            contentDescription = "Tipe Penghapus",
+                            tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = "Pengaturan Penghapus",
+                            tint = if (showDetailConfig) AccentBlue else Color(0xFF64748B),
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color(0xFFF1F5F9),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onToggleDetailConfig)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fn_eraser),
+                            contentDescription = "Tipe Penghapus",
+                            tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
+                            modifier = Modifier.size(16.dp)
+                        )
                         Text(
                             text = if (eraserMode == EraserMode.STROKE) "Stroke" else "Standard",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = if (showDetailConfig) AccentBlue else Color(0xFF1E293B)
                         )
+                        Icon(
+                            imageVector = Icons.Filled.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = if (showDetailConfig) AccentBlue else Color(0xFF64748B),
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.KeyboardArrowDown,
-                        contentDescription = null,
-                        tint = if (showDetailConfig) AccentBlue else Color(0xFF64748B),
-                        modifier = Modifier.size(14.dp)
-                    )
                 }
             }
 

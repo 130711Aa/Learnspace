@@ -231,9 +231,68 @@ fun Math3DLabScreen(
             if (!elem.visible || elem.type != GeoElementType.FUNCTION_2D) continue
             val raw = if (elem.expr.isNotBlank()) elem.expr else elem.definition
             val clean = cleanEquationForEval(raw)
+            val c = try { android.graphics.Color.parseColor(elem.color) } catch (_: Exception) { android.graphics.Color.BLUE }
+
+            if (elem.hasIntegral) {
+                val a = elem.a
+                val b = elem.b
+                val xStart = minOf(a, b)
+                val xEnd = maxOf(a, b)
+                val compiled = MathPlotHelper.compile(clean)
+                if (compiled != null && xEnd - xStart > 1e-4f) {
+                    val syZero = toSy(0f)
+                    val shadePaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.argb(
+                            72,
+                            android.graphics.Color.red(c),
+                            android.graphics.Color.green(c),
+                            android.graphics.Color.blue(c)
+                        )
+                        isAntiAlias = true
+                        style = android.graphics.Paint.Style.FILL
+                    }
+                    val shadePath = android.graphics.Path()
+                    shadePath.moveTo(toSx(xStart), syZero)
+                    val sampleSteps = 150
+                    val dxInt = (xEnd - xStart) / sampleSteps
+                    for (step in 0..sampleSteps) {
+                        val curX = xStart + step * dxInt
+                        val curY = compiled.eval(curX.toDouble()).takeIf { !it.isNaN() && !it.isInfinite() }?.toFloat() ?: 0f
+                        shadePath.lineTo(toSx(curX), toSy(curY))
+                    }
+                    shadePath.lineTo(toSx(xEnd), syZero)
+                    shadePath.close()
+                    canvas.drawPath(shadePath, shadePaint)
+
+                    val ya = compiled.eval(a.toDouble()).takeIf { !it.isNaN() && !it.isInfinite() }?.toFloat() ?: 0f
+                    val yb = compiled.eval(b.toDouble()).takeIf { !it.isNaN() && !it.isInfinite() }?.toFloat() ?: 0f
+                    val dashPaint = android.graphics.Paint().apply {
+                        color = c
+                        strokeWidth = 3f
+                        style = android.graphics.Paint.Style.STROKE
+                        isAntiAlias = true
+                        pathEffect = android.graphics.DashPathEffect(floatArrayOf(10f, 8f), 0f)
+                    }
+                    canvas.drawLine(toSx(a), syZero, toSx(a), toSy(ya), dashPaint)
+                    canvas.drawLine(toSx(b), syZero, toSx(b), toSy(yb), dashPaint)
+
+                    val intRes = MathPlotHelper.calculateDefiniteIntegral(clean, a, b)
+                    val labelVal = "∫ = " + MathPlotHelper.formatNumber(intRes.netIntegral.toFloat())
+                    val valPaint = android.graphics.Paint().apply {
+                        color = c
+                        textSize = 34f
+                        isFakeBoldText = true
+                        isAntiAlias = true
+                        textAlign = android.graphics.Paint.Align.CENTER
+                    }
+                    val midX = (toSx(a) + toSx(b)) / 2f
+                    val midY = (syZero + toSy((ya + yb) / 2f)) / 2f
+                    canvas.drawText(labelVal, midX, midY.coerceIn(36f, viewH - 36f), valPaint)
+                }
+            }
+
             val pts = MathPlotHelper.sampleFunctionDynamic(clean, xMin, xMax, steps = 500)
             if (pts.isNotEmpty()) {
-                val c = try { android.graphics.Color.parseColor(elem.color) } catch (_: Exception) { android.graphics.Color.BLUE }
                 val cPaint = android.graphics.Paint().apply {
                     color = c
                     strokeWidth = 3.2f
@@ -808,7 +867,9 @@ fun Math3DLabScreen(
                 syncWithEngine()
             }
             editingElement = null
-            mathRoot = latexToMathExpr("")
+            val emptyRoot = latexToMathExpr("")
+            mathRoot = emptyRoot
+            mathActiveSeqId = emptyRoot.id
             mathCursorOffset = 0
         } else {
             val palette = listOf("#2563EB", "#059669", "#D97706", "#DC2626", "#7C3AED", "#DB2777")
@@ -827,7 +888,9 @@ fun Math3DLabScreen(
             )
             elements.add(newElem)
             syncWithEngine()
-            mathRoot = latexToMathExpr("")
+            val emptyRoot = latexToMathExpr("")
+            mathRoot = emptyRoot
+            mathActiveSeqId = emptyRoot.id
             mathCursorOffset = 0
         }
     }
@@ -1157,6 +1220,9 @@ fun Math3DLabScreen(
                     Math3DWebView(
                         onControllerReady = { controller ->
                             webViewController = controller
+                            controller.toggleGrid(isGridEnabled)
+                            controller.toggleAxes(isAxesEnabled)
+                            controller.setTheme(if (isDarkCanvas) "dark" else "light")
                             controller.setElements(elements.toList())
                         },
                         onMetricsUpdated = { _ -> },
@@ -1746,7 +1812,9 @@ fun Math3DLabScreen(
                         elements.removeAll { it.id == id }
                         if (editingElement?.id == id) {
                             editingElement = null
-                            mathRoot = latexToMathExpr("")
+                            val emptyRoot = latexToMathExpr("")
+                            mathRoot = emptyRoot
+                            mathActiveSeqId = emptyRoot.id
                             mathCursorOffset = 0
                         }
                         syncWithEngine()
@@ -1795,14 +1863,16 @@ fun Math3DLabScreen(
                         currentMode = CalculatorSuiteMode.CALCULATOR_3D
                     },
                     onConvertToSolidOfRevolution = { elem ->
+                        val boundA = if (elem.hasIntegral) elem.a else 0f
+                        val boundB = if (elem.hasIntegral) elem.b else 4f
                         val solidElem = GeoElementModel(
                             id = java.util.UUID.randomUUID().toString(),
                             type = GeoElementType.SOLID_OF_REVOLUTION,
                             name = "Putar ${elem.name}",
-                            definition = "Putar(${elem.name}, 360°, SumbuX)",
+                            definition = "Putar ${elem.expr.ifBlank { elem.definition }} [${boundA.toInt()}, ${boundB.toInt()}] 360° Sumbu-X",
                             expr = elem.expr.ifBlank { elem.definition },
-                            a = 0f,
-                            b = 4f,
+                            a = boundA,
+                            b = boundB,
                             axis = "x",
                             angle = 360f,
                             color = elem.color,
@@ -1842,12 +1912,22 @@ fun Math3DLabScreen(
                             latexToMathExpr(elem.definition.ifBlank { elem.expr })
                         }
                         mathRoot = parsed
-                        mathActiveSeqId = parsed.id
-                        mathCursorOffset = parsed.items.size
+                        val singleExpr = parsed.items.singleOrNull()
+                        if (singleExpr is MathExpr.Integral) {
+                            mathActiveSeqId = singleExpr.integrand.id
+                            mathCursorOffset = singleExpr.integrand.items.size
+                        } else {
+                            mathActiveSeqId = parsed.id
+                            mathCursorOffset = parsed.items.size
+                        }
                         showMathKeypad = true
                     },
                     onCancelEdit = {
                         editingElement = null
+                        val emptyRoot = latexToMathExpr("")
+                        mathRoot = emptyRoot
+                        mathActiveSeqId = emptyRoot.id
+                        mathCursorOffset = 0
                     },
                     onSaveEquation = {
                         saveEquation()

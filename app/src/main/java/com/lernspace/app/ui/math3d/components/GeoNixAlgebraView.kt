@@ -372,7 +372,7 @@ private fun GeoNixEquationItemRow(
         }
     }
 
-    val formulaLatex = remember(element.definition, element.expr) {
+    val formulaLatex = remember(element.definition, element.expr, element.a, element.b, element.hasIntegral) {
         if (element.type == GeoElementType.SOLID_OF_REVOLUTION) {
             val raw = if (element.definition.contains("Putar ")) {
                 element.definition.substringAfter("Putar ").substringBefore(" [").trim()
@@ -382,7 +382,12 @@ private fun GeoNixEquationItemRow(
             val displayExpr = if (raw.contains("=") || raw.startsWith("f(x)")) raw else "f(x) = $raw"
             formatFormulaToLatex(displayExpr)
         } else {
-            formatFormulaToLatex(element.definition.ifBlank { element.expr })
+            val rawDef = if (element.type == GeoElementType.FUNCTION_2D && element.hasIntegral) {
+                syncIntegralDefinitionBounds(element.definition, element.a, element.b)
+            } else {
+                element.definition
+            }
+            formatFormulaToLatex(rawDef.ifBlank { element.expr })
         }
     }
     val mathExpr = remember(formulaLatex) {
@@ -545,7 +550,7 @@ private fun GeoNixEquationItemRow(
                         DropdownMenuItem(
                             text = {
                                 Text(
-                                    if (element.hasIntegral) "Sembunyikan Batas Integral (2D)" else "Hitung Integral / Batas Area (2D)",
+                                    if (element.hasIntegral) "Sembunyikan Batas Integral" else "Hitung Integral / Batas Area (2D & 3D)",
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = Color(0xFF2563EB)
@@ -1092,7 +1097,12 @@ private fun GeoNixEquationItemRow(
                                         if (clean.isEmpty() || clean == "-" || clean.matches(Regex("""^-?\d*\.?\d*$"""))) {
                                             rawAText = clean
                                             clean.toFloatOrNull()?.let { newA ->
-                                                onPropertyChange { cur -> cur.copy(a = newA) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        a = newA,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, newA, cur.b)
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -1116,7 +1126,12 @@ private fun GeoNixEquationItemRow(
                                             .clickable {
                                                 val newA = ((element.a - 0.5f) * 10f).let { kotlin.math.round(it) }.toInt() / 10f
                                                 rawAText = com.lernspace.app.core.math.MathPlotHelper.formatNumber(newA)
-                                                onPropertyChange { cur -> cur.copy(a = newA) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        a = newA,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, newA, cur.b)
+                                                    )
+                                                }
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     )
@@ -1129,7 +1144,12 @@ private fun GeoNixEquationItemRow(
                                             .clickable {
                                                 val newA = ((element.a + 0.5f) * 10f).let { kotlin.math.round(it) }.toInt() / 10f
                                                 rawAText = com.lernspace.app.core.math.MathPlotHelper.formatNumber(newA)
-                                                onPropertyChange { cur -> cur.copy(a = newA) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        a = newA,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, newA, cur.b)
+                                                    )
+                                                }
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     )
@@ -1159,7 +1179,12 @@ private fun GeoNixEquationItemRow(
                                         if (clean.isEmpty() || clean == "-" || clean.matches(Regex("""^-?\d*\.?\d*$"""))) {
                                             rawBText = clean
                                             clean.toFloatOrNull()?.let { newB ->
-                                                onPropertyChange { cur -> cur.copy(b = newB) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        b = newB,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, cur.a, newB)
+                                                    )
+                                                }
                                             }
                                         }
                                     },
@@ -1183,7 +1208,12 @@ private fun GeoNixEquationItemRow(
                                             .clickable {
                                                 val newB = ((element.b - 0.5f) * 10f).let { kotlin.math.round(it) }.toInt() / 10f
                                                 rawBText = com.lernspace.app.core.math.MathPlotHelper.formatNumber(newB)
-                                                onPropertyChange { cur -> cur.copy(b = newB) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        b = newB,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, cur.a, newB)
+                                                    )
+                                                }
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     )
@@ -1196,7 +1226,12 @@ private fun GeoNixEquationItemRow(
                                             .clickable {
                                                 val newB = ((element.b + 0.5f) * 10f).let { kotlin.math.round(it) }.toInt() / 10f
                                                 rawBText = com.lernspace.app.core.math.MathPlotHelper.formatNumber(newB)
-                                                onPropertyChange { cur -> cur.copy(b = newB) }
+                                                onPropertyChange { cur ->
+                                                    cur.copy(
+                                                        b = newB,
+                                                        definition = syncIntegralDefinitionBounds(cur.definition, cur.a, newB)
+                                                    )
+                                                }
                                             }
                                             .padding(horizontal = 4.dp, vertical = 2.dp)
                                     )
@@ -1218,7 +1253,13 @@ private fun GeoNixEquationItemRow(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clickable {
-                                        onPropertyChange { cur -> cur.copy(a = pa, b = pb) }
+                                        onPropertyChange { cur ->
+                                            cur.copy(
+                                                a = pa,
+                                                b = pb,
+                                                definition = syncIntegralDefinitionBounds(cur.definition, pa, pb)
+                                            )
+                                        }
                                     }
                             ) {
                                 Text(
@@ -1267,6 +1308,38 @@ private fun GeoNixEquationItemRow(
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp)
                                 )
                             }
+                        }
+                    }
+
+                    // Riemann Partition Count Slider (when Riemann mode is active)
+                    if (element.integralRiemannType != "SMOOTH") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Partisi n = ${element.integralPartitions}",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = parsedColor,
+                                modifier = Modifier.width(82.dp)
+                            )
+                            Slider(
+                                value = element.integralPartitions.toFloat(),
+                                onValueChange = { newN ->
+                                    onPropertyChange { cur -> cur.copy(integralPartitions = newN.roundToInt().coerceIn(2, 60)) }
+                                },
+                                valueRange = 2f..40f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = parsedColor,
+                                    activeTrackColor = parsedColor,
+                                    inactiveTrackColor = parsedColor.copy(alpha = 0.25f)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(24.dp)
+                            )
                         }
                     }
                 }
@@ -1351,43 +1424,61 @@ private fun GeoNixToolsPalette(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Text("Peralatan 2D Kartesius", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary)
+            Text("Peralatan 2D & Kalkulus Integral", fontWeight = FontWeight.Bold, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.primary)
             Spacer(Modifier.height(6.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                GeoNixToolButton("Garis y=mx+c", Icons.Default.LinearScale, Modifier.weight(1f)) {
-                    onAddElement(
-                        GeoElementModel(
-                            type = GeoElementType.FUNCTION_2D,
-                            name = "g",
-                            definition = "y = 2/4 x + 5",
-                            expr = "0.5*x + 5",
-                            color = "#E53935"
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GeoNixToolButton("Garis y=mx+c", Icons.Default.LinearScale, Modifier.weight(1f)) {
+                        onAddElement(
+                            GeoElementModel(
+                                type = GeoElementType.FUNCTION_2D,
+                                name = "g",
+                                definition = "y = 2/4 x + 5",
+                                expr = "0.5*x + 5",
+                                color = "#E53935"
+                            )
                         )
-                    )
+                    }
+                    GeoNixToolButton("f(x) = x²", Icons.AutoMirrored.Filled.ShowChart, Modifier.weight(1f)) {
+                        onAddElement(
+                            GeoElementModel(
+                                type = GeoElementType.FUNCTION_2D,
+                                name = "f",
+                                definition = "y = x^2 - 4",
+                                expr = "x^2 - 4",
+                                color = "#00897B"
+                            )
+                        )
+                    }
                 }
-                GeoNixToolButton("f(x) = x²", Icons.AutoMirrored.Filled.ShowChart, Modifier.weight(1f)) {
-                    onAddElement(
-                        GeoElementModel(
-                            type = GeoElementType.FUNCTION_2D,
-                            name = "f",
-                            definition = "y = x^2 - 4",
-                            expr = "x^2 - 4",
-                            color = "#00897B"
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    GeoNixToolButton("Integral ∫ f(x)", Icons.Default.Functions, Modifier.weight(1f)) {
+                        onAddElement(
+                            GeoElementModel(
+                                type = GeoElementType.FUNCTION_2D,
+                                name = "f_int",
+                                definition = "\\int_{0}^{2} 2x \\, dx",
+                                expr = "2*x",
+                                a = 0f,
+                                b = 2f,
+                                hasIntegral = true,
+                                color = "#2563EB"
+                            )
                         )
-                    )
-                }
-                GeoNixToolButton("Slider a", Icons.Default.Tune, Modifier.weight(1f)) {
-                    onAddElement(
-                        GeoElementModel(
-                            type = GeoElementType.VARIABLE_SLIDER,
-                            name = "a",
-                            definition = "a = 2.0",
-                            varName = "a",
-                            sliderValue = 2f,
-                            sliderMin = -5f,
-                            sliderMax = 5f
+                    }
+                    GeoNixToolButton("Slider a", Icons.Default.Tune, Modifier.weight(1f)) {
+                        onAddElement(
+                            GeoElementModel(
+                                type = GeoElementType.VARIABLE_SLIDER,
+                                name = "a",
+                                definition = "a = 2.0",
+                                varName = "a",
+                                sliderValue = 2f,
+                                sliderMin = -5f,
+                                sliderMax = 5f
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
@@ -1890,6 +1981,26 @@ fun latexToJsExpr(latex: String): String {
     return s.trim()
 }
 
+
+private fun syncIntegralDefinitionBounds(definition: String, a: Float, b: Float): String {
+    val trimmed = definition.trim()
+    if (trimmed.isEmpty()) return definition
+    val aStr = com.lernspace.app.core.math.MathPlotHelper.formatNumber(a)
+    val bStr = com.lernspace.app.core.math.MathPlotHelper.formatNumber(b)
+    if (trimmed.contains("\\int")) {
+        val latexIntRegex = Regex("""\\int(?:_\{[^}]*\}|_[+-]?\d*\.?\d*)?(?:\^\{[^}]*\}|\^[+-]?\d*\.?\d*)?""")
+        if (latexIntRegex.containsMatchIn(trimmed)) {
+            return latexIntRegex.replaceFirst(trimmed, Regex.escapeReplacement("\\int_{$aStr}^{$bStr}"))
+        }
+    }
+    if (trimmed.contains("∫")) {
+        val uniIntRegex = Regex("""∫\s*(?:\[\s*[^,\]]*\s*,\s*[^\]]*\s*\]|[^ \n\r]*\.\.[^ \n\r]*|(?:_\{[^}]*\})?(?:\^\{[^}]*\})?)""")
+        if (uniIntRegex.containsMatchIn(trimmed)) {
+            return uniIntRegex.replaceFirst(trimmed, Regex.escapeReplacement("\\int_{$aStr}^{$bStr}"))
+        }
+    }
+    return definition
+}
 
 private fun cleanEquationForEval(raw: String): String {
     var text = raw.trim()
