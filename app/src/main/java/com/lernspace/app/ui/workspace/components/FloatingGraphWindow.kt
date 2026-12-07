@@ -68,6 +68,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -1122,15 +1124,18 @@ fun FloatingGraphWindow(
         graphItems.firstOrNull { it.id == selectedItemId } ?: graphItems.firstOrNull()
     }
 
-    // Theme Palette (GeoGebra Minimalist)
-    val bgColor = if (isDarkTheme) Color(0xFF111827) else Color(0xFFFFFFFF)
-    val cardBg = if (isDarkTheme) Color(0xFF1F2937) else Color(0xFFF8FAFC)
-    val borderColor = if (isDarkTheme) Color(0xFF374151) else Color(0xFFE2E8F0)
-    val gridColor = if (isDarkTheme) Color(0x2894A3B8) else Color(0x3094A3B8)
-    val axisColor = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF64748B)
-    val textPrimary = if (isDarkTheme) Color(0xFFF9FAFB) else Color(0xFF0F172A)
-    val textSecondary = if (isDarkTheme) Color(0xFF9CA3AF) else Color(0xFF64748B)
-    val inputBg = if (isDarkTheme) Color(0xFF111827) else Color(0xFFFFFFFF)
+    // Theme Palette (Monochrome Black & White)
+    val bgColor = if (isDarkTheme) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
+    val cardBg = if (isDarkTheme) Color(0xFF141414) else Color(0xFFFAFAFA)
+    val borderColor = if (isDarkTheme) Color(0xFF262626) else Color(0xFFE5E7EB)
+    val gridColor = if (isDarkTheme) Color(0x2894A3B8) else Color(0x2894A3B8)
+    val axisColor = if (isDarkTheme) Color(0xFFA3A3A3) else Color(0xFF52525B)
+    val textPrimary = if (isDarkTheme) Color(0xFFFAFAFA) else Color(0xFF0A0A0A)
+    val textSecondary = if (isDarkTheme) Color(0xFFA3A3A3) else Color(0xFF6B7280)
+    val inputBg = if (isDarkTheme) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
+    val accentPrimary = if (isDarkTheme) Color(0xFFFAFAFA) else Color(0xFF111827)
+    val onAccentPrimary = if (isDarkTheme) Color(0xFF0A0A0A) else Color(0xFFFFFFFF)
+    val accentSoftBg = if (isDarkTheme) Color(0xFF262626) else Color(0xFFF3F4F6)
 
     val density = LocalDensity.current.density
 
@@ -1158,7 +1163,7 @@ fun FloatingGraphWindow(
                     .height(48.dp)
                     .shadow(12.dp, RoundedCornerShape(24.dp))
                     .clip(RoundedCornerShape(24.dp))
-                    .border(1.2.dp, Color(0xFF2563EB), RoundedCornerShape(24.dp)),
+                    .border(1.2.dp, accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
                 color = cardBg
             ) {
                 Row(
@@ -1190,7 +1195,7 @@ fun FloatingGraphWindow(
                         Icon(
                             Icons.AutoMirrored.Filled.ShowChart,
                             contentDescription = null,
-                            tint = activeItem?.color ?: Color(0xFF2563EB),
+                            tint = activeItem?.color ?: accentPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
@@ -1208,7 +1213,7 @@ fun FloatingGraphWindow(
                             onClick = { isMinimized = false },
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Filled.OpenInFull, contentDescription = "Buka", tint = Color(0xFF2563EB), modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.OpenInFull, contentDescription = "Buka", tint = textPrimary, modifier = Modifier.size(15.dp))
                         }
                         IconButton(
                             onClick = onClose,
@@ -1383,10 +1388,10 @@ fun FloatingGraphWindow(
                             // GeoGebra-style Algebra Sidebar Toggle Button
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (isSidebarOpen) Color(0xFF2563EB).copy(alpha = 0.14f) else inputBg,
+                                color = if (isSidebarOpen) accentSoftBg else inputBg,
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
-                                    if (isSidebarOpen) Color(0xFF2563EB) else borderColor
+                                    if (isSidebarOpen) accentPrimary else borderColor
                                 ),
                                 modifier = Modifier.clickable { isSidebarOpen = !isSidebarOpen }
                             ) {
@@ -1398,14 +1403,14 @@ fun FloatingGraphWindow(
                                     Icon(
                                         Icons.AutoMirrored.Filled.ShowChart,
                                         contentDescription = "Aljabar",
-                                        tint = if (isSidebarOpen) Color(0xFF2563EB) else textSecondary,
+                                        tint = if (isSidebarOpen) accentPrimary else textSecondary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Aljabar",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isSidebarOpen) Color(0xFF2563EB) else textSecondary
+                                        color = if (isSidebarOpen) accentPrimary else textSecondary
                                     )
                                 }
                             }
@@ -1414,10 +1419,10 @@ fun FloatingGraphWindow(
                             if (onOpen3DLab != null) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF7C3AED).copy(alpha = 0.12f),
+                                    color = inputBg,
                                     border = androidx.compose.foundation.BorderStroke(
                                         1.dp,
-                                        Color(0xFF7C3AED).copy(alpha = 0.4f)
+                                        borderColor
                                     ),
                                     modifier = Modifier.clickable { onOpen3DLab() }
                                 ) {
@@ -1429,14 +1434,14 @@ fun FloatingGraphWindow(
                                         Icon(
                                             Icons.Default.ViewInAr,
                                             contentDescription = "GeoNix 3D",
-                                            tint = Color(0xFF7C3AED),
+                                            tint = textPrimary,
                                             modifier = Modifier.size(14.dp)
                                         )
                                         Text(
                                             text = "GeoNix 3D",
                                             fontSize = 10.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = Color(0xFF7C3AED)
+                                            color = textPrimary
                                         )
                                     }
                                 }
@@ -1477,7 +1482,11 @@ fun FloatingGraphWindow(
                                         onInsertInteractiveModule(primaryEq, paramsMap)
                                     },
                                     shape = RoundedCornerShape(7.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF0F766E)),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = inputBg,
+                                        contentColor = textPrimary
+                                    ),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                     modifier = Modifier.height(28.dp)
                                 ) {
@@ -1491,7 +1500,10 @@ fun FloatingGraphWindow(
                             Button(
                                 onClick = { insertCurrentToNote() },
                                 shape = RoundedCornerShape(7.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2563EB)),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = accentPrimary,
+                                    contentColor = onAccentPrimary
+                                ),
                                 contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {
@@ -1575,18 +1587,18 @@ fun FloatingGraphWindow(
                                         if (visibleCurvesDef.size >= 2) {
                                             Surface(
                                                 shape = RoundedCornerShape(5.dp),
-                                                color = if (showIntersections) Color(0xFF2563EB).copy(alpha = 0.15f) else inputBg,
+                                                color = if (showIntersections) accentSoftBg else inputBg,
                                                 border = androidx.compose.foundation.BorderStroke(
                                                     0.8.dp,
-                                                    if (showIntersections) Color(0xFF2563EB) else borderColor
+                                                    if (showIntersections) accentPrimary else borderColor
                                                 ),
                                                 modifier = Modifier.clickable { showIntersections = !showIntersections }
                                             ) {
                                                 Text(
-                                                    text = if (intersections.isNotEmpty()) "🎯 Titik Potong (${intersections.size})" else "🎯 Potong",
+                                                    text = if (intersections.isNotEmpty()) "Titik Potong (${intersections.size})" else "Titik Potong",
                                                     fontSize = 10.sp,
                                                     fontWeight = if (showIntersections) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (showIntersections) Color(0xFF2563EB) else textSecondary,
+                                                    color = if (showIntersections) accentPrimary else textSecondary,
                                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                                 )
                                             }
@@ -1614,21 +1626,21 @@ fun FloatingGraphWindow(
                                                         Icon(
                                                             Icons.Filled.Edit,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF2563EB),
+                                                            tint = textPrimary,
                                                             modifier = Modifier.size(12.dp)
                                                         )
                                                         Text(
                                                             text = "Edit Persamaan",
                                                             fontSize = 10.5.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = Color(0xFF2563EB)
+                                                            color = textPrimary
                                                         )
                                                     }
                                                     Text(
                                                         text = "Batal",
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.SemiBold,
-                                                        color = Color(0xFFDC2626),
+                                                        color = textSecondary,
                                                         modifier = Modifier.clickable { cancelEdit() }
                                                     )
                                                 }
@@ -1649,7 +1661,7 @@ fun FloatingGraphWindow(
                                                     .background(inputBg, RoundedCornerShape(8.dp))
                                                     .border(
                                                         if (editingItemId != null) 1.5.dp else 1.dp,
-                                                        if (editingItemId != null) Color(0xFF2563EB) else borderColor,
+                                                        if (editingItemId != null) accentPrimary else borderColor,
                                                         RoundedCornerShape(8.dp)
                                                     )
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1719,7 +1731,7 @@ fun FloatingGraphWindow(
                                                 if (editingItemId != null) {
                                                     Surface(
                                                         shape = RoundedCornerShape(5.dp),
-                                                        color = Color(0xFF059669),
+                                                        color = accentPrimary,
                                                         modifier = Modifier.clickable(enabled = hasContent) {
                                                             saveEquation()
                                                         }
@@ -1732,24 +1744,24 @@ fun FloatingGraphWindow(
                                                             Icon(
                                                                 Icons.Filled.Check,
                                                                 contentDescription = "Simpan",
-                                                                tint = Color.White,
+                                                                tint = onAccentPrimary,
                                                                 modifier = Modifier.size(13.dp)
                                                             )
                                                             Text(
                                                                 text = "Simpan",
                                                                 fontSize = 10.sp,
                                                                 fontWeight = FontWeight.Bold,
-                                                                color = Color.White
+                                                                color = onAccentPrimary
                                                             )
                                                         }
                                                     }
                                                 } else {
                                                     Surface(
                                                         shape = RoundedCornerShape(5.dp),
-                                                        color = if (hasContent) Color(0xFF2563EB) else cardBg,
+                                                        color = if (hasContent) accentPrimary else cardBg,
                                                         border = androidx.compose.foundation.BorderStroke(
                                                             0.8.dp,
-                                                            if (hasContent) Color(0xFF2563EB) else borderColor
+                                                            if (hasContent) accentPrimary else borderColor
                                                         ),
                                                         modifier = Modifier.clickable(enabled = hasContent) {
                                                             saveEquation()
@@ -1758,7 +1770,7 @@ fun FloatingGraphWindow(
                                                         Icon(
                                                             Icons.Filled.Add,
                                                             contentDescription = "Tambah",
-                                                            tint = if (hasContent) Color.White else textSecondary,
+                                                            tint = if (hasContent) onAccentPrimary else textSecondary,
                                                             modifier = Modifier.padding(3.dp).size(14.dp)
                                                         )
                                                     }
@@ -1845,10 +1857,10 @@ fun FloatingGraphWindow(
                                             ) {
                                                 Column(modifier = Modifier.padding(8.dp)) {
                                                     Text(
-                                                        text = "🎛️ Parameter Slider",
+                                                        text = "Parameter Slider",
                                                         fontSize = 10.5.sp,
                                                         fontWeight = FontWeight.Bold,
-                                                        color = Color(0xFF2563EB)
+                                                        color = textPrimary
                                                     )
                                                     Spacer(Modifier.height(4.dp))
                                                     detectedParams.forEach { param ->
@@ -1896,6 +1908,11 @@ fun FloatingGraphWindow(
                                                                 paramValues[param] = ((newVal * 10f).roundToInt() / 10f).coerceIn(minVal, maxVal)
                                                             },
                                                             valueRange = minVal..maxVal,
+                                                            colors = SliderDefaults.colors(
+                                                                thumbColor = accentPrimary,
+                                                                activeTrackColor = accentPrimary,
+                                                                inactiveTrackColor = borderColor
+                                                            ),
                                                             modifier = Modifier.height(24.dp)
                                                         )
                                                     }
@@ -1909,10 +1926,10 @@ fun FloatingGraphWindow(
                                             val isEditingThis = item.id == editingItemId
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = if (isEditingThis) Color(0xFF2563EB).copy(alpha = 0.08f) else inputBg,
+                                                color = if (isEditingThis) accentSoftBg else inputBg,
                                                 border = androidx.compose.foundation.BorderStroke(
-                                                    if (isEditingThis) 1.8.dp else if (isSelected) 1.5.dp else 0.8.dp,
-                                                    if (isEditingThis) Color(0xFF2563EB) else if (isSelected) item.color else borderColor
+                                                    if (isEditingThis) 1.5.dp else if (isSelected) 1.4.dp else 0.8.dp,
+                                                    if (isEditingThis) accentPrimary else if (isSelected) item.color else borderColor
                                                 ),
                                                 modifier = Modifier.fillMaxWidth().clickable {
                                                     selectedItemId = item.id
@@ -1995,10 +2012,10 @@ fun FloatingGraphWindow(
                                                                 }
                                                                 if (isEditingThis) {
                                                                     Text(
-                                                                        text = "✏️ Sedang diedit...",
+                                                                        text = "Sedang diedit...",
                                                                         fontSize = 9.sp,
                                                                         fontWeight = FontWeight.Bold,
-                                                                        color = Color(0xFF2563EB),
+                                                                        color = textPrimary,
                                                                         modifier = Modifier.padding(top = 2.dp)
                                                                     )
                                                                 }
@@ -2013,10 +2030,10 @@ fun FloatingGraphWindow(
                                                             // Edit ✏️
                                                             Surface(
                                                                 shape = RoundedCornerShape(4.dp),
-                                                                color = if (isEditingThis) Color(0xFF2563EB).copy(alpha = 0.15f) else cardBg,
+                                                                color = if (isEditingThis) accentSoftBg else cardBg,
                                                                 border = androidx.compose.foundation.BorderStroke(
                                                                     0.8.dp,
-                                                                    if (isEditingThis) Color(0xFF2563EB) else borderColor
+                                                                    if (isEditingThis) accentPrimary else borderColor
                                                                 ),
                                                                 modifier = Modifier.clickable {
                                                                     if (isEditingThis) cancelEdit() else startEdit(item)
@@ -2025,7 +2042,7 @@ fun FloatingGraphWindow(
                                                                 Icon(
                                                                     Icons.Filled.Edit,
                                                                     contentDescription = "Edit Persamaan",
-                                                                    tint = if (isEditingThis) Color(0xFF2563EB) else textSecondary,
+                                                                    tint = if (isEditingThis) accentPrimary else textSecondary,
                                                                     modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).size(13.dp)
                                                                 )
                                                             }
@@ -2760,6 +2777,10 @@ fun FloatingGraphWindow(
                                 // Zoom In
                                 FilledTonalIconButton(
                                     onClick = { worldSpanX = (worldSpanX / 1.35f).coerceAtLeast(0.2f) },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = accentSoftBg,
+                                        contentColor = textPrimary
+                                    ),
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Filled.Add, contentDescription = "Perbesar", modifier = Modifier.size(14.dp))
@@ -2768,6 +2789,10 @@ fun FloatingGraphWindow(
                                 // Zoom Out
                                 FilledTonalIconButton(
                                     onClick = { worldSpanX = (worldSpanX * 1.35f).coerceAtMost(250f) },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = accentSoftBg,
+                                        contentColor = textPrimary
+                                    ),
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Filled.Remove, contentDescription = "Perkecil", modifier = Modifier.size(14.dp))
@@ -2776,8 +2801,8 @@ fun FloatingGraphWindow(
                                 // Toggle Pi-Grid Mode
                                 Surface(
                                     shape = RoundedCornerShape(7.dp),
-                                    color = if (isPiGridMode) Color(0xFF2563EB).copy(alpha = 0.15f) else Color.Transparent,
-                                    border = if (isPiGridMode) androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF2563EB)) else null,
+                                    color = if (isPiGridMode) accentSoftBg else Color.Transparent,
+                                    border = if (isPiGridMode) androidx.compose.foundation.BorderStroke(1.dp, accentPrimary) else null,
                                     modifier = Modifier
                                         .size(28.dp)
                                         .clickable { isPiGridMode = !isPiGridMode }
@@ -2788,7 +2813,7 @@ fun FloatingGraphWindow(
                                             fontSize = 15.sp,
                                             fontWeight = FontWeight.Bold,
                                             fontFamily = FontFamily.Serif,
-                                            color = if (isPiGridMode) Color(0xFF2563EB) else textSecondary
+                                            color = if (isPiGridMode) accentPrimary else textSecondary
                                         )
                                     }
                                 }
@@ -2800,6 +2825,10 @@ fun FloatingGraphWindow(
                                         centerWorldY = 0f
                                         worldSpanX = 18f
                                     },
+                                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                        containerColor = accentSoftBg,
+                                        contentColor = textPrimary
+                                    ),
                                     modifier = Modifier.size(28.dp)
                                 ) {
                                     Icon(Icons.Filled.Home, contentDescription = "Pusat Awal", modifier = Modifier.size(14.dp))
@@ -2841,12 +2870,10 @@ fun FloatingGraphWindow(
                                         val isSelected = keyboardTab == idx
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
-                                            color = if (isSelected) {
-                                                if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0)
-                                            } else inputBg,
+                                            color = if (isSelected) accentSoftBg else inputBg,
                                             border = androidx.compose.foundation.BorderStroke(
                                                 0.8.dp,
-                                                if (isSelected) Color(0xFF2563EB) else borderColor
+                                                if (isSelected) accentPrimary else borderColor
                                             ),
                                             modifier = Modifier
                                                 .weight(1f)
@@ -2858,9 +2885,7 @@ fun FloatingGraphWindow(
                                                     text = label,
                                                     fontSize = 11.5.sp,
                                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (isSelected) {
-                                                        if (isDarkTheme) Color(0xFF93C5FD) else Color(0xFF2563EB)
-                                                    } else textSecondary
+                                                    color = if (isSelected) accentPrimary else textSecondary
                                                 )
                                             }
                                         }

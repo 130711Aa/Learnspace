@@ -1152,34 +1152,29 @@ private fun OfflineSlmSection() {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
 
-    var geminiKeyInput by remember { mutableStateOf(GeminiApiClient.apiKey) }
-    var showGeminiKey by remember { mutableStateOf(false) }
     var geminiTestResult by remember { mutableStateOf<String?>(null) }
     var isTestingGemini by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "AI Belajar: Gemini Cloud API",
+                text = "AI Belajar: Learnspace Cloud AI",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = LernspaceDark
             )
             Text(
-                text = "Gunakan Gemini Flash & Flash-Lite (BYOK) untuk asisten belajar cerdas, pembuatan flashcard otomatis, dan analisis rumus tulisan tangan.",
+                text = "Disediakan otomatis tanpa perlu API Key untuk asisten belajar cerdas, pembuatan flashcard otomatis, dan analisis rumus tulisan tangan.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = LernspaceTextSecondary
             )
         }
 
-        // Gemini Flash-Lite API Card (BYOK)
+        // Learnspace Managed Cloud AI Card
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = LernspaceSurfaceLow,
-            border = BorderStroke(
-                1.dp,
-                if (GeminiApiClient.isConfigured()) AccentBlue.copy(alpha = 0.45f) else LernspaceBorder
-            ),
+            border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.45f)),
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1194,57 +1189,35 @@ private fun OfflineSlmSection() {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Gemini Flash-Lite API (Opsional / BYOK)",
+                                text = "Learnspace Cloud AI (Gemini Flash-Lite)",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 14.sp,
                                 color = LernspaceDark
                             )
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = if (GeminiApiClient.isConfigured()) AccentTeal.copy(alpha = 0.14f) else LernspaceBorder.copy(alpha = 0.5f)
+                                color = AccentTeal.copy(alpha = 0.14f)
                             ) {
                                 Text(
-                                    text = if (GeminiApiClient.isConfigured()) "Aktif" else "Belum Diisi",
+                                    text = "Aktif",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = if (GeminiApiClient.isConfigured()) AccentTeal else LernspaceTextSecondary,
+                                    color = AccentTeal,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
                         Text(
-                            text = "Masukkan API key dari Google AI Studio (aistudio.google.com). Disimpan lokal di perangkat untuk asisten belajar, vision math, dan pembuatan flashcard.",
+                            text = "Seluruh fitur AI Side Panel, Lasso Tutor/LaTeX, Flashcards, Quiz, dan OCR KRS langsung siap pakai melalui server Learnspace.",
                             fontSize = 11.sp,
                             color = LernspaceTextSecondary
                         )
                     }
                 }
 
-                OutlinedTextField(
-                    value = geminiKeyInput,
-                    onValueChange = {
-                        geminiKeyInput = it
-                        geminiTestResult = null
-                    },
-                    label = { Text("Gemini API Key (AIza...)", fontSize = 12.sp) },
-                    placeholder = { Text("Tempel API key dari Google AI Studio", fontSize = 12.sp) },
-                    singleLine = true,
-                    visualTransformation = if (showGeminiKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showGeminiKey = !showGeminiKey }) {
-                            Icon(
-                                imageVector = if (showGeminiKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                contentDescription = if (showGeminiKey) "Sembunyikan" else "Tampilkan"
-                            )
-                        }
-                    },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Model Flash-Lite",
+                        text = "Model AI",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = LernspaceDark
@@ -1268,25 +1241,9 @@ private fun OfflineSlmSection() {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            GeminiApiClient.updateApiKey(context, geminiKeyInput)
-                            geminiTestResult = if (geminiKeyInput.isBlank()) {
-                                "API key dihapus."
-                            } else {
-                                "API key tersimpan secara lokal."
-                            }
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
-                    ) {
-                        Text("Simpan Key", fontSize = 12.sp)
-                    }
-
                     OutlinedButton(
-                        enabled = !isTestingGemini && geminiKeyInput.trim().isNotEmpty(),
+                        enabled = !isTestingGemini,
                         onClick = {
-                            GeminiApiClient.updateApiKey(context, geminiKeyInput)
                             isTestingGemini = true
                             geminiTestResult = null
                             coroutineScope.launch {
@@ -1305,18 +1262,6 @@ private fun OfflineSlmSection() {
                             Spacer(modifier = Modifier.width(6.dp))
                         }
                         Text("Tes Koneksi", fontSize = 12.sp)
-                    }
-
-                    if (GeminiApiClient.isConfigured()) {
-                        TextButton(
-                            onClick = {
-                                geminiKeyInput = ""
-                                GeminiApiClient.updateApiKey(context, "")
-                                geminiTestResult = "API key dihapus."
-                            }
-                        ) {
-                            Text("Hapus", fontSize = 12.sp, color = AccentRed)
-                        }
                     }
                 }
 
@@ -1368,10 +1313,10 @@ private fun OfflineSlmSection() {
                         border = BorderStroke(1.dp, if (isAiReady) Color(0xFF10B981).copy(alpha = 0.3f) else Color(0xFFEF4444).copy(alpha = 0.3f))
                     ) {
                         Text(
-                            text = if (isAiReady) "AKTIF (AI)" else "API KEY BELUM DIATUR",
+                            text = "AKTIF (CLOUD AI)",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (isAiReady) Color(0xFF059669) else Color(0xFFDC2626),
+                            color = Color(0xFF059669),
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }

@@ -1874,7 +1874,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                             Text(
                                 text = when {
                                     activeProviderResult != null -> "Hasil terakhir: $activeProviderResult"
-                                    hasGeminiReady -> "Engine aktif: ${GeminiApiClient.selectedModelId} (BYOK)"
+                                    hasGeminiReady -> "Engine aktif: ${GeminiApiClient.selectedModelId} (Learnspace Cloud AI)"
                                     else -> "Aktifkan Gemini API di Settings untuk generate otomatis"
                                 },
                                 style = MaterialTheme.typography.labelSmall,

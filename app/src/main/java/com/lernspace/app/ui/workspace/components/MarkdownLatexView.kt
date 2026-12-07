@@ -262,7 +262,7 @@ object LatexMathFormatter {
                                 i = j
                             }
                         }
-                        "textbf", "mathbf" -> {
+                        "textbf", "mathbf", "boldsymbol", "bm" -> {
                             val grp = readBracedGroup(expr, j)
                             if (grp != null) {
                                 builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold, fontStyle = FontStyle.Normal))
@@ -290,6 +290,24 @@ object LatexMathFormatter {
                                 val bbMap = mapOf('R' to "ℝ", 'N' to "ℕ", 'Z' to "ℤ", 'Q' to "ℚ", 'C' to "ℂ", 'P' to "ℙ")
                                 val mapped = grp.first.map { bbMap[it] ?: it.toString() }.joinToString("")
                                 builder.append(mapped)
+                                i = grp.second
+                            } else {
+                                i = j
+                            }
+                        }
+                        "mathcal", "mathscr" -> {
+                            val grp = readBracedGroup(expr, j)
+                            if (grp != null) {
+                                val calMap = mapOf(
+                                    'B' to "ℬ", 'C' to "𝒞", 'E' to "ℰ", 'F' to "ℱ",
+                                    'H' to "ℋ", 'I' to "ℐ", 'L' to "ℒ", 'M' to "ℳ",
+                                    'N' to "𝒩", 'O' to "𝒪", 'P' to "𝒫", 'R' to "ℛ",
+                                    'S' to "𝒮"
+                                )
+                                builder.pushStyle(SpanStyle(fontFamily = FontFamily.Serif, fontStyle = FontStyle.Italic))
+                                val mapped = grp.first.map { calMap[it] ?: it.toString() }.joinToString("")
+                                builder.append(mapped)
+                                builder.pop()
                                 i = grp.second
                             } else {
                                 i = j
@@ -553,7 +571,7 @@ object LatexMathFormatter {
                 while (k < raw.length && raw[k].isLetter()) k++
                 val word = raw.substring(i + 1, k)
                 val isMathCmd = word in SYMBOL_MAP || word in MATH_FUNCTIONS ||
-                        word in setOf("frac", "dfrac", "tfrac", "sqrt", "binom", "mathbb", "text", "mathrm", "vec", "hat", "bar", "overline")
+                        word in setOf("frac", "dfrac", "tfrac", "sqrt", "binom", "mathbb", "mathcal", "mathscr", "text", "mathrm", "textbf", "mathbf", "boldsymbol", "bm", "vec", "hat", "bar", "overline")
                 if (isMathCmd) {
                     var end = k
                     var braceDepth = 0
@@ -845,12 +863,36 @@ private sealed class MdBlock {
     data class Quote(val text: String) : MdBlock()
     data class Code(val code: String) : MdBlock()
     data class DisplayMath(val latex: String) : MdBlock()
+    data class Table(val headers: List<String>, val rows: List<List<String>>) : MdBlock()
     object Divider : MdBlock()
+}
+
+private val BR_TAG_REGEX = Regex("""<br\s*/?>""", RegexOption.IGNORE_CASE)
+private val TABLE_SEP_REGEX = Regex("""^\|[\s:\-|]+\|$""")
+
+private fun isMarkdownTableRow(trimmed: String): Boolean =
+    trimmed.startsWith("|") && trimmed.count { it == '|' } >= 2
+
+private fun parseTableCells(line: String): List<String> {
+    val trimmed = line.trim().removePrefix("|").removeSuffix("|")
+    return trimmed.split(Regex("""(?<!\\)\|""")).map { cell ->
+        cell.replace("\\|", "|")
+            .replace(BR_TAG_REGEX, "\n")
+            .trim()
+    }
 }
 
 private fun parseMarkdownLatexBlocks(input: String): List<MdBlock> {
     val blocks = mutableListOf<MdBlock>()
-    val lines = input.replace("\r\n", "\n").lines()
+    val lines = input.replace("\r\n", "\n")
+        .lines()
+        .flatMap { rawLine ->
+            if (isMarkdownTableRow(rawLine.trim())) {
+                listOf(rawLine)
+            } else {
+                rawLine.replace(BR_TAG_REGEX, "\n").lines()
+            }
+        }
     var i = 0
     while (i < lines.size) {
         val line = lines[i]
@@ -917,6 +959,31 @@ private fun parseMarkdownLatexBlocks(input: String): List<MdBlock> {
             continue
         }
 
+        // Markdown Pipe Table
+        if (isMarkdownTableRow(trimmed)) {
+            val tableLines = mutableListOf<String>()
+            while (i < lines.size && isMarkdownTableRow(lines[i].trim())) {
+                tableLines.add(lines[i].trim())
+                i++
+            }
+            if (tableLines.isNotEmpty()) {
+                val nonSepRows = tableLines
+                    .filterNot { TABLE_SEP_REGEX.matches(it) }
+                    .map { parseTableCells(it) }
+                if (nonSepRows.isNotEmpty()) {
+                    val colCount = nonSepRows.maxOf { it.size }.coerceAtLeast(1)
+                    val headers = nonSepRows.first().let { row ->
+                        if (row.size < colCount) row + List(colCount - row.size) { "" } else row
+                    }
+                    val dataRows = nonSepRows.drop(1).map { row ->
+                        if (row.size < colCount) row + List(colCount - row.size) { "" } else row
+                    }
+                    blocks.add(MdBlock.Table(headers = headers, rows = dataRows))
+                }
+            }
+            continue
+        }
+
         // Headings
         val headingMatch = Regex("""^(#{1,4})\s+(.+)$""").matchEntire(trimmed)
         if (headingMatch != null) {
@@ -970,7 +1037,7 @@ private fun parseMarkdownLatexBlocks(input: String): List<MdBlock> {
             val next = lines[i].trim()
             if (next.isEmpty() || next.startsWith("#") || next.startsWith("- ") ||
                 next.startsWith("* ") || next.startsWith("```") || next.startsWith("$$") ||
-                next.startsWith("\\[") || next.startsWith("> ") ||
+                next.startsWith("\\[") || next.startsWith("> ") || isMarkdownTableRow(next) ||
                 Regex("""^\d+\.\s+.*""").matches(next)
             ) {
                 break
@@ -1575,6 +1642,81 @@ fun MarkdownLatexContent(
                             fontSize = baseFontSize * 0.90f,
                             color = textColor
                         )
+                    }
+                }
+                is MdBlock.Table -> {
+                    val tableShape = RoundedCornerShape(10.dp)
+                    val headerBg = if (isDarkSurface) Color(0xFF1F2937) else Color(0xFFF3F4F6)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(tableShape)
+                            .border(BorderStroke(1.dp, LernspaceBorder), tableShape)
+                    ) {
+                        // Header row
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(headerBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            block.headers.forEachIndexed { colIdx, headerText ->
+                                val colWeight = if (block.headers.size == 2) {
+                                    if (colIdx == 0) 0.32f else 0.68f
+                                } else 1f
+                                Column(
+                                    modifier = Modifier.weight(colWeight),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    headerText.split('\n').forEach { subLine ->
+                                        val segs = remember(subLine) { parseLineSegments(subLine) }
+                                        RenderLineSegments(
+                                            segments = segs,
+                                            baseFontSize = baseFontSize * 0.94f,
+                                            textColor = accentColor,
+                                            accentColor = accentColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Data rows
+                        block.rows.forEach { rowCells ->
+                            HorizontalDivider(color = LernspaceBorder)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                rowCells.forEachIndexed { colIdx, cellText ->
+                                    val colWeight = if (block.headers.size == 2) {
+                                        if (colIdx == 0) 0.32f else 0.68f
+                                    } else 1f
+                                    Column(
+                                        modifier = Modifier.weight(colWeight),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        cellText.split('\n').forEach { subLine ->
+                                            val trimmedSub = subLine.trim()
+                                            if (trimmedSub.isNotEmpty()) {
+                                                val segs = remember(trimmedSub) { parseLineSegments(trimmedSub) }
+                                                RenderLineSegments(
+                                                    segments = segs,
+                                                    baseFontSize = baseFontSize * 0.94f,
+                                                    textColor = textColor,
+                                                    accentColor = accentColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 is MdBlock.Divider -> {

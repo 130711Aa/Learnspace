@@ -293,6 +293,99 @@
                 android:textColor="@color/widget_text_primary"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <!-- Item 4 -->
+        <LinearLayout
+            android:id="@+id/widget_event_row_4"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_event_time_4"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:text="15:30"
+                android:textColor="@color/widget_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_event_title_4"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Class 4"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Item 5 -->
+        <LinearLayout
+            android:id="@+id/widget_event_row_5"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_event_time_5"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:text="17:00"
+                android:textColor="@color/widget_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_event_title_5"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Class 5"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Item 6 -->
+        <LinearLayout
+            android:id="@+id/widget_event_row_6"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/widget_event_time_6"
+                android:layout_width="44dp"
+                android:layout_height="wrap_content"
+                android:text="19:00"
+                android:textColor="@color/widget_accent"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/widget_event_title_6"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Class 6"
+                android:textColor="@color/widget_text_primary"
+                android:textSize="12sp" />
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Quick Action Footer -->

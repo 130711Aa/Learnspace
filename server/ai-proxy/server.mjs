@@ -1,0 +1,662 @@
+import crypto from "node:crypto";
+import http from "node:http";
+
+const PORT = Number(process.env.PORT || 8080);
+const HOST = process.env.HOST || "127.0.0.1";
+
+const GROQ_BASE_URL = (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
+const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
+const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
+const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "llama-3.3-70b-versatile").trim();
+const PREFER_GROQ_TEXT = (process.env.PREFER_GROQ_TEXT || "true").trim().toLowerCase() !== "false";
+
+const TOKENROUTER_BASE_URL = (process.env.TOKENROUTER_BASE_URL || "https://api.tokenrouter.com/v1").replace(/\/+$/, "");
+const TOKENROUTER_API_KEY = (process.env.TOKENROUTER_API_KEY || "").trim();
+const TOKENROUTER_TEXT_MODEL = (process.env.TOKENROUTER_TEXT_MODEL || "deepseek/deepseek-v4.1-flash-1017-free").trim();
+const TOKENROUTER_VISION_MODEL = (process.env.TOKENROUTER_VISION_MODEL || "").trim();
+
+const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
+
+// SHA-256 LRU Cache for Vision OCR transcriptions
+const OCR_CACHE_MAX_ENTRIES = 200;
+const OCR_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
+const ocrCache = new Map(); // sha256 -> { text, expiresAt }
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+class UpstreamHttpError extends Error {
+  constructor(status, rawBody, message) {
+    super(message || `Upstream HTTP ${status}`);
+    this.status = status;
+    this.rawBody = rawBody;
+  }
+}
+
+function sendJson(res, status, obj) {
+  res.writeHead(status, {
+    ...CORS_HEADERS,
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  res.end(JSON.stringify(obj));
+}
+
+function readJsonBody(req, maxBytes = 25 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > maxBytes) {
+        reject(new Error("Payload too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      try {
+        const text = Buffer.concat(chunks).toString("utf8");
+        resolve(JSON.parse(text));
+      } catch {
+        reject(new Error("Invalid JSON request body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+function hasImageParts(payload) {
+  const contents = Array.isArray(payload?.contents) ? payload.contents : [];
+  for (const item of contents) {
+    const parts = Array.isArray(item?.parts) ? item.parts : [];
+    for (const part of parts) {
+      if (part?.inline_data || part?.inlineData) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function extractTextFromParts(parts) {
+  if (!Array.isArray(parts)) return "";
+  return parts
+    .map((p) => (typeof p?.text === "string" ? p.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+function getCachedOcr(hash) {
+  const entry = ocrCache.get(hash);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    ocrCache.delete(hash);
+    return null;
+  }
+  ocrCache.delete(hash);
+  ocrCache.set(hash, entry);
+  return entry.text;
+}
+
+function setCachedOcr(hash, text) {
+  if (ocrCache.has(hash)) {
+    ocrCache.delete(hash);
+  }
+  while (ocrCache.size >= OCR_CACHE_MAX_ENTRIES) {
+    const oldestKey = ocrCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    ocrCache.delete(oldestKey);
+  }
+  ocrCache.set(hash, {
+    text,
+    expiresAt: Date.now() + OCR_CACHE_TTL_MS,
+  });
+}
+
+const OCR_INSTRUCTION =
+  "Transkripsikan seluruh isi gambar/tulisan tangan/dokumen ini secara faktual, lengkap, dan terstruktur tanpa menyelesaikan soal atau menambah komentar. " +
+  "Tuliskan semua rumus matematika dalam LaTeX ($...$ atau $$...$$), pertahankan struktur tabel/jadwal, dan jelaskan diagram/grafik secara singkat jika ada.";
+
+async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64Data) {
+  const upstream = await fetch(`${baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      stream: false,
+      temperature: 0.0,
+      max_tokens: 2048,
+      messages: [
+        { role: "system", content: OCR_INSTRUCTION },
+        {
+          role: "user",
+          content: [
+            {
+              type: "image_url",
+              image_url: { url: `data:${mime};base64,${base64Data}` },
+            },
+            {
+              type: "text",
+              text: "Baca dan transkripsikan seluruh konten pada gambar ini dengan akurat.",
+            },
+          ],
+        },
+      ],
+    }),
+  });
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    let apiMsg = `Vision OCR HTTP ${upstream.status}`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.error?.message) apiMsg = parsed.error.message;
+    } catch {
+      // keep fallback
+    }
+    throw new UpstreamHttpError(upstream.status, errText, apiMsg);
+  }
+
+  const root = await upstream.json();
+  return String(root?.choices?.[0]?.message?.content || "").trim();
+}
+
+async function ocrImageWithGemini(mime, base64Data, requestedModel) {
+  const safeModel = requestedModel === "gemini-3.5-flash" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
+  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent`;
+
+  const buildOcrPayload = (withThinkingBudget) => ({
+    system_instruction: {
+      parts: [{ text: OCR_INSTRUCTION }],
+    },
+    contents: [
+      {
+        role: "user",
+        parts: [
+          {
+            inline_data: {
+              mime_type: mime,
+              data: base64Data,
+            },
+          },
+          {
+            text: "Baca dan transkripsikan seluruh konten pada gambar ini dengan akurat.",
+          },
+        ],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.0,
+      maxOutputTokens: 2048,
+      ...(withThinkingBudget ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    },
+  });
+
+  let upstream = await fetch(upstreamUrl, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json; charset=UTF-8",
+      "x-goog-api-key": GEMINI_API_KEY,
+    },
+    body: JSON.stringify(buildOcrPayload(true)),
+  });
+
+  if (!upstream.ok && upstream.status === 400) {
+    upstream = await fetch(upstreamUrl, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json; charset=UTF-8",
+        "x-goog-api-key": GEMINI_API_KEY,
+      },
+      body: JSON.stringify(buildOcrPayload(false)),
+    });
+  }
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    let apiMsg = `Gemini OCR HTTP ${upstream.status}`;
+    try {
+      const parsed = JSON.parse(errText);
+      if (parsed?.error?.message) apiMsg = parsed.error.message;
+    } catch {
+      // keep fallback
+    }
+    throw new UpstreamHttpError(upstream.status, errText, apiMsg);
+  }
+
+  const root = await upstream.json();
+  const partsArr = root?.candidates?.[0]?.content?.parts || [];
+  return partsArr
+    .filter((p) => !p?.thought && typeof p?.text === "string")
+    .map((p) => p.text)
+    .join("\n")
+    .trim();
+}
+
+async function ocrImageCached(inlineData, requestedModel) {
+  const mime = inlineData?.mime_type || inlineData?.mimeType || "image/jpeg";
+  const base64Data = String(inlineData?.data || "").trim();
+  if (!base64Data) return "";
+
+  const hash = crypto.createHash("sha256").update(mime).update(":").update(base64Data).digest("hex");
+  const cached = getCachedOcr(hash);
+  if (cached !== null) {
+    return cached;
+  }
+
+  const providers = [];
+  if (GROQ_API_KEY && GROQ_VISION_MODEL) {
+    providers.push(() => ocrImageWithOpenAiCompatible(GROQ_BASE_URL, GROQ_API_KEY, GROQ_VISION_MODEL, mime, base64Data));
+  }
+  if (TOKENROUTER_API_KEY && TOKENROUTER_VISION_MODEL) {
+    providers.push(() =>
+      ocrImageWithOpenAiCompatible(TOKENROUTER_BASE_URL, TOKENROUTER_API_KEY, TOKENROUTER_VISION_MODEL, mime, base64Data),
+    );
+  }
+  if (GEMINI_API_KEY) {
+    providers.push(() => ocrImageWithGemini(mime, base64Data, requestedModel));
+  }
+
+  if (providers.length === 0) {
+    throw new UpstreamHttpError(
+      503,
+      JSON.stringify({ error: { message: "Belum ada provider Vision (GROQ_API_KEY / GEMINI_API_KEY) yang diatur di server." } }),
+      "No Vision provider configured",
+    );
+  }
+
+  let lastErr = null;
+  for (const runOcr of providers) {
+    try {
+      const extracted = await runOcr();
+      if (extracted) {
+        setCachedOcr(hash, extracted);
+        return extracted;
+      }
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  if (lastErr) throw lastErr;
+  return "(Gambar kosong atau tidak terbaca)";
+}
+
+async function rewritePayloadWithOcr(payload, requestedModel) {
+  const contents = Array.isArray(payload?.contents) ? payload.contents : [];
+  const newContents = [];
+
+  for (const item of contents) {
+    const parts = Array.isArray(item?.parts) ? item.parts : [];
+    const newParts = [];
+    for (const part of parts) {
+      const inline = part?.inline_data || part?.inlineData;
+      if (inline?.data) {
+        const ocrText = await ocrImageCached(inline, requestedModel);
+        newParts.push({
+          text: `[Konten gambar/tulisan tangan yang terbaca]:\n${ocrText}`,
+        });
+      } else {
+        newParts.push(part);
+      }
+    }
+    newContents.push({ ...item, parts: newParts });
+  }
+
+  return {
+    ...payload,
+    contents: newContents,
+  };
+}
+
+function geminiToOpenAiMessages(payload, includeImages = false) {
+  const messages = [];
+  const sysText = extractTextFromParts(payload?.system_instruction?.parts);
+  if (sysText.trim()) {
+    messages.push({ role: "system", content: sysText.trim() });
+  }
+
+  const contents = Array.isArray(payload?.contents) ? payload.contents : [];
+  for (const item of contents) {
+    const role = item?.role === "model" ? "assistant" : "user";
+    const parts = Array.isArray(item?.parts) ? item.parts : [];
+
+    if (!includeImages) {
+      const text = extractTextFromParts(parts).trim();
+      if (text) messages.push({ role, content: text });
+      continue;
+    }
+
+    const contentParts = [];
+    for (const part of parts) {
+      if (typeof part?.text === "string" && part.text.trim()) {
+        contentParts.push({ type: "text", text: part.text });
+      }
+      const inline = part?.inline_data || part?.inlineData;
+      if (inline?.data) {
+        const mime = inline.mime_type || inline.mimeType || "image/jpeg";
+        contentParts.push({
+          type: "image_url",
+          image_url: { url: `data:${mime};base64,${inline.data}` },
+        });
+      }
+    }
+    if (contentParts.length === 1 && contentParts[0].type === "text") {
+      messages.push({ role, content: contentParts[0].text });
+    } else if (contentParts.length > 0) {
+      messages.push({ role, content: contentParts });
+    }
+  }
+
+  return messages;
+}
+
+async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payload, allowThinkingFlag = false }) {
+  const genConfig = payload?.generationConfig || {};
+  const messages = geminiToOpenAiMessages(payload, false);
+  const wantJson = genConfig.responseMimeType === "application/json";
+
+  const buildBody = (withExtras) => {
+    const reqBody = {
+      model,
+      messages,
+      stream: Boolean(stream),
+      temperature: typeof genConfig.temperature === "number" ? genConfig.temperature : 0.2,
+      max_tokens: typeof genConfig.maxOutputTokens === "number" ? genConfig.maxOutputTokens : 8192,
+    };
+    if (withExtras) {
+      if (allowThinkingFlag) {
+        reqBody.enable_thinking = false;
+      }
+      if (wantJson) {
+        reqBody.response_format = { type: "json_object" };
+      }
+    }
+    return reqBody;
+  };
+
+  const url = `${baseUrl}/chat/completions`;
+  let upstream = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(buildBody(true)),
+  });
+
+  if (!upstream.ok && upstream.status === 400 && (allowThinkingFlag || wantJson)) {
+    upstream = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(buildBody(false)),
+    });
+  }
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    return {
+      ok: false,
+      status: upstream.status,
+      errText: errText || JSON.stringify({ error: { message: `Upstream HTTP ${upstream.status}` } }),
+    };
+  }
+
+  if (stream) {
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      "X-Accel-Buffering": "no",
+      Connection: "keep-alive",
+    });
+
+    const reader = upstream.body?.getReader();
+    if (!reader) {
+      res.write("data: [DONE]\n\n");
+      res.end();
+      return { ok: true };
+    }
+
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let sentDone = false;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const lines = buffer.split("\n");
+      buffer = lines.pop() ?? "";
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith("data:")) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr) continue;
+        if (dataStr === "[DONE]") {
+          if (!sentDone) {
+            res.write("data: [DONE]\n\n");
+            sentDone = true;
+          }
+          continue;
+        }
+        try {
+          const parsed = JSON.parse(dataStr);
+          const delta = parsed?.choices?.[0]?.delta;
+          const textPiece = typeof delta?.content === "string" ? delta.content : "";
+          if (textPiece) {
+            const geminiChunk = {
+              candidates: [
+                {
+                  content: {
+                    parts: [{ text: textPiece }],
+                    role: "model",
+                  },
+                },
+              ],
+            };
+            res.write(`data: ${JSON.stringify(geminiChunk)}\n\n`);
+          }
+        } catch {
+          // Ignore partial SSE chunk
+        }
+      }
+    }
+
+    if (!sentDone) {
+      res.write("data: [DONE]\n\n");
+    }
+    res.end();
+    return { ok: true };
+  }
+
+  const upstreamJson = await upstream.json();
+  const choice0 = upstreamJson?.choices?.[0];
+  const rawContent = typeof choice0?.message?.content === "string" ? choice0.message.content : "";
+  const rawReasoning = typeof choice0?.message?.reasoning_content === "string" ? choice0.message.reasoning_content : "";
+  const contentText = rawContent || rawReasoning;
+  const geminiResponse = {
+    candidates: [
+      {
+        content: {
+          parts: [{ text: contentText }],
+          role: "model",
+        },
+        finishReason: "STOP",
+      },
+    ],
+  };
+  sendJson(res, 200, geminiResponse);
+  return { ok: true };
+}
+
+async function handleTextWithFallback({ res, stream, payload }) {
+  const candidates = [];
+  if (PREFER_GROQ_TEXT) {
+    if (GROQ_API_KEY) {
+      candidates.push({
+        baseUrl: GROQ_BASE_URL,
+        apiKey: GROQ_API_KEY,
+        model: GROQ_TEXT_MODEL,
+        allowThinkingFlag: false,
+      });
+    }
+    if (TOKENROUTER_API_KEY) {
+      candidates.push({
+        baseUrl: TOKENROUTER_BASE_URL,
+        apiKey: TOKENROUTER_API_KEY,
+        model: TOKENROUTER_TEXT_MODEL,
+        allowThinkingFlag: true,
+      });
+    }
+  } else {
+    if (TOKENROUTER_API_KEY) {
+      candidates.push({
+        baseUrl: TOKENROUTER_BASE_URL,
+        apiKey: TOKENROUTER_API_KEY,
+        model: TOKENROUTER_TEXT_MODEL,
+        allowThinkingFlag: true,
+      });
+    }
+    if (GROQ_API_KEY) {
+      candidates.push({
+        baseUrl: GROQ_BASE_URL,
+        apiKey: GROQ_API_KEY,
+        model: GROQ_TEXT_MODEL,
+        allowThinkingFlag: false,
+      });
+    }
+  }
+
+  if (candidates.length === 0) {
+    return sendJson(res, 500, {
+      error: { message: "No AI text provider configured (GROQ_API_KEY or TOKENROUTER_API_KEY)." },
+    });
+  }
+
+  let lastFailure = null;
+  for (const cfg of candidates) {
+    try {
+      const result = await tryOpenAiCompatible({
+        res,
+        baseUrl: cfg.baseUrl,
+        apiKey: cfg.apiKey,
+        model: cfg.model,
+        stream,
+        payload,
+        allowThinkingFlag: cfg.allowThinkingFlag,
+      });
+      if (result.ok) return;
+      lastFailure = result;
+    } catch (err) {
+      lastFailure = {
+        status: 502,
+        errText: JSON.stringify({ error: { message: err instanceof Error ? err.message : "Upstream request failed" } }),
+      };
+    }
+  }
+
+  res.writeHead(lastFailure?.status || 502, {
+    ...CORS_HEADERS,
+    "Content-Type": "application/json; charset=utf-8",
+  });
+  res.end(lastFailure?.errText || JSON.stringify({ error: { message: "All AI providers failed." } }));
+}
+
+const server = http.createServer(async (req, res) => {
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, CORS_HEADERS);
+    res.end();
+    return;
+  }
+
+  const reqPath = (req.url || "/").split("?")[0];
+
+  if (req.method === "GET" && reqPath === "/health") {
+    const textMode = PREFER_GROQ_TEXT && GROQ_API_KEY
+      ? `groq:${GROQ_TEXT_MODEL} (fallback:${TOKENROUTER_API_KEY ? TOKENROUTER_TEXT_MODEL : "none"})`
+      : TOKENROUTER_API_KEY
+        ? `tokenrouter:${TOKENROUTER_TEXT_MODEL} (fallback:${GROQ_API_KEY ? GROQ_TEXT_MODEL : "none"})`
+        : "unconfigured";
+
+    const visionChain = [];
+    if (GROQ_API_KEY) visionChain.push(`groq:${GROQ_VISION_MODEL}`);
+    if (TOKENROUTER_API_KEY && TOKENROUTER_VISION_MODEL) visionChain.push(`tokenrouter:${TOKENROUTER_VISION_MODEL}`);
+    if (GEMINI_API_KEY) visionChain.push("gemini-3.5-flash-lite");
+
+    return sendJson(res, 200, {
+      status: "ok",
+      textMode,
+      visionMode: visionChain.length > 0 ? `ocr-cached(${visionChain.join(" -> ")})` : "unconfigured",
+      ocrCacheSize: ocrCache.size,
+    });
+  }
+
+  if (req.method !== "POST" || (reqPath !== "/v1/ai" && reqPath !== "/")) {
+    return sendJson(res, 404, { error: { message: "Not found." } });
+  }
+
+  if (PROXY_APP_TOKEN) {
+    const provided = String(req.headers["apikey"] || req.headers["authorization"] || "")
+      .replace(/^Bearer\s+/i, "")
+      .trim();
+    if (provided !== PROXY_APP_TOKEN) {
+      return sendJson(res, 401, { error: { message: "Unauthorized client token." } });
+    }
+  }
+
+  let body;
+  try {
+    body = await readJsonBody(req);
+  } catch (err) {
+    return sendJson(res, 400, { error: { message: err.message } });
+  }
+
+  const requestedModel = typeof body?.model === "string" ? body.model.trim() : "gemini-3.5-flash-lite";
+  const isStream = body?.stream === true;
+  const payload = body?.payload;
+
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+    return sendJson(res, 400, { error: { message: "Missing or invalid 'payload' object." } });
+  }
+
+  try {
+    const finalPayload = hasImageParts(payload)
+      ? await rewritePayloadWithOcr(payload, requestedModel)
+      : payload;
+
+    return await handleTextWithFallback({
+      res,
+      stream: isStream,
+      payload: finalPayload,
+    });
+  } catch (err) {
+    if (err instanceof UpstreamHttpError) {
+      res.writeHead(err.status, {
+        ...CORS_HEADERS,
+        "Content-Type": "application/json; charset=utf-8",
+      });
+      res.end(err.rawBody || JSON.stringify({ error: { message: err.message } }));
+      return;
+    }
+    const msg = err instanceof Error ? err.message : "Proxy internal error.";
+    return sendJson(res, 502, { error: { message: msg } });
+  }
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`Learnspace AI Proxy listening on http://${HOST}:${PORT}`);
+});

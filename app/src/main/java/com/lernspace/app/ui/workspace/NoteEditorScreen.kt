@@ -152,6 +152,12 @@ import com.lernspace.app.ui.workspace.document.DocumentEditorViewport
 import com.lernspace.app.ui.workspace.ai.AiAssistantSidePanel
 import com.lernspace.app.ui.workspace.ai.AiQuickAction
 import com.lernspace.app.ui.workspace.ai.PageCaptureHelper
+import com.lernspace.app.ui.workspace.elements.ElementStampManager
+import com.lernspace.app.ui.workspace.elements.ElementsLibraryDialog
+import com.lernspace.app.ui.workspace.elements.SaveElementDialog
+import com.lernspace.app.ui.workspace.ruler.InteractiveRulerOverlay
+import com.lernspace.app.ui.workspace.ruler.RulerGeometry
+import com.lernspace.app.ui.workspace.ruler.RulerState
 import com.lernspace.app.data.repository.FlashcardDeckUi
 import com.lernspace.app.data.repository.FlashcardUi
 import com.lernspace.app.ui.workspace.lasso.LassoHelper
@@ -1246,6 +1252,9 @@ fun NoteEditorScreen(
     var interactiveGraphFunction by remember { mutableStateOf<String?>(null) }
     var showInteractiveGraphDialog by remember { mutableStateOf(false) }
     var showMath3DDialog by remember { mutableStateOf(false) }
+    var math3DInitialEquation by remember { mutableStateOf<String?>(null) }
+    var showElementsLibrary by remember { mutableStateOf(false) }
+    var rulerState by remember { mutableStateOf(RulerState()) }
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
@@ -1580,6 +1589,12 @@ fun NoteEditorScreen(
                             interactiveGraphFunction = eq
                             showInteractiveGraphDialog = true
                         },
+                        onOpen3DLab = { eq ->
+                            math3DInitialEquation = eq
+                            showMath3DDialog = true
+                        },
+                        rulerState = rulerState,
+                        onUpdateRulerState = { rulerState = it },
                         modifier = Modifier
                             .fillMaxSize()
                             .clipToBounds()
@@ -1657,6 +1672,12 @@ fun NoteEditorScreen(
                                         interactiveGraphFunction = eq
                                         showInteractiveGraphDialog = true
                                     },
+                                    onOpen3DLab = { eq ->
+                                        math3DInitialEquation = eq
+                                        showMath3DDialog = true
+                                    },
+                                    rulerState = rulerState,
+                                    onUpdateRulerState = { rulerState = it },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds()
@@ -1749,6 +1770,12 @@ fun NoteEditorScreen(
                                         interactiveGraphFunction = eq
                                         showInteractiveGraphDialog = true
                                     },
+                                    onOpen3DLab = { eq ->
+                                        math3DInitialEquation = eq
+                                        showMath3DDialog = true
+                                    },
+                                    rulerState = rulerState,
+                                    onUpdateRulerState = { rulerState = it },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds()
@@ -1832,6 +1859,13 @@ fun NoteEditorScreen(
             onOpenGraph = {
                 showInteractiveGraphDialog = true
                 interactiveGraphFunction = ""
+            },
+            onOpenElementsLibrary = {
+                showElementsLibrary = true
+            },
+            isRulerVisible = rulerState.isVisible,
+            onToggleRuler = {
+                rulerState = rulerState.copy(isVisible = !rulerState.isVisible)
             },
             isAiAssistantOpen = showAiAssistantPanel,
             onToggleAiAssistant = {
@@ -2049,7 +2083,10 @@ fun NoteEditorScreen(
                         Toast.makeText(context, "Modul grafik interaktif disisipkan", Toast.LENGTH_SHORT).show()
                     }
                 } else null,
-                onOpen3DLab = { showMath3DDialog = true },
+                onOpen3DLab = {
+                    math3DInitialEquation = null
+                    showMath3DDialog = true
+                },
                 modifier = Modifier.zIndex(20f)
             )
         }
@@ -2057,7 +2094,10 @@ fun NoteEditorScreen(
         // Dedicated Math 3D Lab Fullscreen Dialog
         if (showMath3DDialog) {
             Dialog(
-                onDismissRequest = { showMath3DDialog = false },
+                onDismissRequest = {
+                    showMath3DDialog = false
+                    math3DInitialEquation = null
+                },
                 properties = DialogProperties(usePlatformDefaultWidth = false)
             ) {
                 Box(
@@ -2066,7 +2106,11 @@ fun NoteEditorScreen(
                         .background(MaterialTheme.colorScheme.background)
                 ) {
                     Math3DLabScreen(
-                        onNavigateBack = { showMath3DDialog = false },
+                        initialEquation = math3DInitialEquation,
+                        onNavigateBack = {
+                            showMath3DDialog = false
+                            math3DInitialEquation = null
+                        },
                         onInsertSnapshotToNote = { bitmap ->
                             if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
                                 val handler = activeState.onInsertImageToDocument
@@ -2106,10 +2150,55 @@ fun NoteEditorScreen(
                                 Toast.makeText(context, "Snapshot 3D disisipkan ke catatan", Toast.LENGTH_SHORT).show()
                             }
                             showMath3DDialog = false
+                            math3DInitialEquation = null
                         }
                     )
                 }
             }
+        }
+
+        // Elements & Stamps Reusable Library Dialog
+        if (showElementsLibrary && activeState.canvasType != NoteCanvasType.DOC_DOCUMENT) {
+            val screenConfig = androidx.compose.ui.platform.LocalConfiguration.current
+            val screenDensity = androidx.compose.ui.platform.LocalDensity.current.density
+            ElementsLibraryDialog(
+                isDarkTheme = activeState.isDarkPaper,
+                onDismiss = { showElementsLibrary = false },
+                onInsertElement = { stamp ->
+                    val curScale = activeState.scale.coerceAtLeast(0.05f)
+                    val viewCenterPxX = screenConfig.screenWidthDp * screenDensity * 0.5f
+                    val viewCenterPxY = screenConfig.screenHeightDp * screenDensity * 0.5f
+                    val centerWorldX = (-activeState.panX + viewCenterPxX) / curScale
+                    val centerWorldY = (-activeState.panY + viewCenterPxY) / curScale
+                    val (newStrokes, newTextBoxes, newImages) = ElementStampManager.instantiateOnCanvas(
+                        stamp = stamp,
+                        centerWorldX = centerWorldX,
+                        centerWorldY = centerWorldY
+                    )
+                    activeState.pushUndoSnapshot()
+                    activeState.deselectAll()
+                    activeState.strokes.addAll(newStrokes)
+                    activeState.textBoxes.addAll(newTextBoxes)
+                    activeState.imageElements.addAll(newImages)
+                    val combinedBounds = LassoHelper.computeCombinedBounds(newStrokes, newTextBoxes, newImages)
+                        ?: Rect(
+                            centerWorldX - stamp.width / 2f,
+                            centerWorldY - stamp.height / 2f,
+                            centerWorldX + stamp.width / 2f,
+                            centerWorldY + stamp.height / 2f
+                        )
+                    activeState.lassoSelection = LassoSelectionState(
+                        selectedStrokes = newStrokes.toMutableList(),
+                        selectedTextBoxes = newTextBoxes.toMutableList(),
+                        selectedImages = newImages.toMutableList(),
+                        bounds = combinedBounds
+                    )
+                    AppSettingsManager.updateActiveTool(NoteTool.LASSO)
+                    activeState.saveActivePageData(immediate = true)
+                    showElementsLibrary = false
+                    Toast.makeText(context, "Element \"${stamp.name}\" ditempelkan", Toast.LENGTH_SHORT).show()
+                }
+            )
         }
 
         // Floating Mimo Lab Simulation Window (PiP)
@@ -2558,6 +2647,19 @@ private fun formatLatexForCanvas(raw: String): String {
     return "$$\n$stripped\n$$"
 }
 
+private fun isPlottable3DEquation(raw: String): Boolean {
+    val cleaned = cleanLatexFormula(raw).trim()
+    if (cleaned.isEmpty()) return false
+    if (MathPlotHelper.isPlottableFunction(cleaned)) return true
+    val lower = cleaned.lowercase()
+    val hasVar = lower.contains("x") || lower.contains("y") || lower.contains("z")
+    val hasOp = lower.contains("=") || lower.contains("^") || lower.contains("+") ||
+        lower.contains("-") || lower.contains("*") || lower.contains("/") ||
+        lower.contains("sin") || lower.contains("cos") || lower.contains("tan") ||
+        lower.contains("sqrt") || lower.contains("\\frac")
+    return hasVar && hasOp
+}
+
 private enum class LassoAiMode(val label: String) {
     AI_TUTOR("AI Tutor"),
     FORMULA("Ubah ke Rumus"),
@@ -2581,6 +2683,9 @@ private fun NotePaneViewport(
     isReadOnlyMode: Boolean = false,
     onActivate: () -> Unit,
     onOpenGraph: (String) -> Unit = {},
+    onOpen3DLab: (String?) -> Unit = {},
+    rulerState: RulerState = RulerState(),
+    onUpdateRulerState: (RulerState) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -2599,6 +2704,7 @@ private fun NotePaneViewport(
     var lassoAiError by remember { mutableStateOf<String?>(null) }
     var lassoAiCustomPrompt by remember { mutableStateOf("") }
     var lassoAiMode by remember { mutableStateOf(LassoAiMode.AI_TUTOR) }
+    var showSaveElementDialog by remember { mutableStateOf(false) }
 
     val triggerLassoAi: (LassoSelectionState, String, LassoAiMode) -> Unit = { sel, customQuestion, mode ->
         lassoAiMode = mode
@@ -3667,6 +3773,25 @@ private fun NotePaneViewport(
                     if (!isRecentTransform) {
                         val strokesToAdd = mutableListOf<Stroke>()
                         for (stroke in newStrokes) {
+                            // ── Interactive Ruler & Protractor Edge Snap ──
+                            if (rulerState.isVisible && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
+                                val snappedToRuler = RulerGeometry.snapStrokeToRulerIfNear(
+                                    stroke = stroke,
+                                    ruler = rulerState,
+                                    scale = state.scale,
+                                    panX = state.panX,
+                                    panY = state.panY,
+                                    density = density.density
+                                )
+                                if (snappedToRuler != null) {
+                                    try {
+                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                    } catch (_: Exception) {}
+                                    strokesToAdd.add(snappedToRuler)
+                                    continue
+                                }
+                            }
+
                             // ── Scribble to Erase: Scratch-out gesture over handwriting or text ──
                             if (AppSettingsManager.isScribbleToEraseEnabled && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
                                 if (ScribbleEraseRecognizer.isScribble(stroke)) {
@@ -3714,7 +3839,7 @@ private fun NotePaneViewport(
                 },
                 isEraserMode = activeTool == NoteTool.ERASER && isActive,
                 isDarkPaper = state.isDarkPaper,
-                isDrawingEnabled = !isReadOnlyMode && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
+                isDrawingEnabled = !isReadOnlyMode && state.lassoSelection == null && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
                 isFingerDrawingEnabled = isFingerDrawing,
                 transformGeneration = transformGeneration,
                 eraserRadiusPx = AppSettingsManager.eraserRadius,
@@ -4079,11 +4204,9 @@ private fun NotePaneViewport(
                         .pointerInput(state.note.id, activeTool, state.lassoSelection == null, isFingerDrawing) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
-                                val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
-                                if (!isAllowed) {
+                                if (down.isConsumed) {
                                     return@awaitEachGesture
                                 }
-
                                 val screenPoint = down.position
                                 val worldPoint = Offset((screenPoint.x - state.panX) / state.scale, (screenPoint.y - state.panY) / state.scale)
 
@@ -4096,28 +4219,36 @@ private fun NotePaneViewport(
                                         (curSel.bounds.right + activeOff.x) * state.scale + state.panX,
                                         (curSel.bounds.bottom + activeOff.y) * state.scale + state.panY
                                     )
-                                    if (screenBounds.contains(screenPoint)) {
+                                    val resizeCornerRadius = 28f * density.density
+                                    val distToResizeCorner = kotlin.math.hypot(
+                                        (screenPoint.x - screenBounds.right).toDouble(),
+                                        (screenPoint.y - screenBounds.bottom).toDouble()
+                                    ).toFloat()
+                                    if (distToResizeCorner <= resizeCornerRadius) {
+                                        return@awaitEachGesture
+                                    }
+                                    val hitBounds = screenBounds.inflate(24f)
+                                    val isDragPointer = down.type == PointerType.Stylus || down.type == PointerType.Eraser || down.type == PointerType.Touch
+                                    if (isDragPointer && hitBounds.contains(screenPoint)) {
+                                        down.consume()
                                         beginLassoMove(curSel)
 
                                         try {
                                             drag(down.id) { change ->
-                                                val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
-                                                if (isChangeAllowed) {
-                                                    val delta = change.positionChange()
-                                                    change.consume()
-                                                    val dx = delta.x / state.scale
-                                                    val dy = delta.y / state.scale
+                                                val delta = change.positionChange()
+                                                change.consume()
+                                                val dx = delta.x / state.scale
+                                                val dy = delta.y / state.scale
 
-                                                    if (dx != 0f || dy != 0f) {
-                                                        lassoDragOffset += Offset(dx, dy)
-                                                        for (box in curSel.selectedTextBoxes) {
-                                                            box.x += dx
-                                                            box.y += dy
-                                                        }
-                                                        for (img in curSel.selectedImages) {
-                                                            img.x += dx
-                                                            img.y += dy
-                                                        }
+                                                if (dx != 0f || dy != 0f) {
+                                                    lassoDragOffset += Offset(dx, dy)
+                                                    for (box in curSel.selectedTextBoxes) {
+                                                        box.x += dx
+                                                        box.y += dy
+                                                    }
+                                                    for (img in curSel.selectedImages) {
+                                                        img.x += dx
+                                                        img.y += dy
                                                     }
                                                 }
                                             }
@@ -4125,9 +4256,16 @@ private fun NotePaneViewport(
                                             commitLassoMove(state.lassoSelection ?: curSel)
                                         }
                                         return@awaitEachGesture
-                                    } else {
-                                        state.lassoSelection = null
                                     }
+                                }
+
+                                val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
+                                if (!isAllowed) {
+                                    return@awaitEachGesture
+                                }
+
+                                if (curSel != null && !curSel.isEmpty) {
+                                    state.lassoSelection = null
                                 }
 
                                 if (activeTool == NoteTool.LASSO) {
@@ -4291,6 +4429,7 @@ private fun NotePaneViewport(
                             shadowElevation = 4.dp,
                             border = BorderStroke(2.dp, AccentBlue),
                             modifier = Modifier
+                                .zIndex(18f)
                                 .offset {
                                     val sel = state.lassoSelection
                                     if (sel != null && !sel.isEmpty) {
@@ -4302,14 +4441,14 @@ private fun NotePaneViewport(
                                         val sRight = wRight * state.scale + state.panX
                                         val sBottom = wBottom * state.scale + state.panY
                                         IntOffset(
-                                            x = (sRight - 14.dp.toPx()).roundToInt(),
-                                            y = (sBottom - 14.dp.toPx()).roundToInt()
+                                            x = (sRight - 17.dp.toPx()).roundToInt(),
+                                            y = (sBottom - 17.dp.toPx()).roundToInt()
                                         )
                                     } else {
                                         IntOffset(-1000, -1000)
                                     }
                                 }
-                                .size(28.dp)
+                                .size(34.dp)
                                 .pointerInput(state.note.id) {
                                     detectDragGestures(
                                         onDragStart = {
@@ -4528,11 +4667,12 @@ private fun NotePaneViewport(
                                     if (hasAiContent) {
                                         // 📈 Tombol Langsung Buka Grafik jika Terdeteksi Fungsi / Lingkaran dari Kotak Teks
                                         val mathFormula = state.lassoSelection?.selectedTextBoxes?.firstOrNull()?.text?.trim() ?: ""
-                                        val isGraphable = mathFormula.isNotBlank() && MathPlotHelper.isPlottableFunction(mathFormula)
-                                        if (isGraphable) {
+                                        val isGraphable2D = mathFormula.isNotBlank() && MathPlotHelper.isPlottableFunction(mathFormula)
+                                        val isGraphable3D = mathFormula.isNotBlank() && isPlottable3DEquation(mathFormula)
+                                        if (isGraphable2D) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFF0284C7),
+                                                color = LernspaceDark,
                                                 modifier = Modifier.clickable {
                                                     onOpenGraph(cleanLatexFormula(mathFormula))
                                                     state.lassoSelection = null
@@ -4543,8 +4683,28 @@ private fun NotePaneViewport(
                                                     verticalAlignment = Alignment.CenterVertically,
                                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                                 ) {
-                                                    Icon(Icons.Filled.ShowChart, contentDescription = "Buka Grafik", tint = Color.White, modifier = Modifier.size(13.dp))
-                                                    Text("📈 Buka Grafik", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                    Icon(Icons.Filled.ShowChart, contentDescription = "Grafik 2D", tint = Color.White, modifier = Modifier.size(13.dp))
+                                                    Text("Grafik 2D", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                                }
+                                            }
+                                        }
+                                        if (isGraphable3D) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = LernspaceSurfaceLow,
+                                                border = BorderStroke(1.dp, LernspaceBorder),
+                                                modifier = Modifier.clickable {
+                                                    onOpen3DLab(cleanLatexFormula(mathFormula))
+                                                    state.lassoSelection = null
+                                                }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                                ) {
+                                                    Icon(Icons.Filled.ViewInAr, contentDescription = "GeoNix 3D", tint = LernspaceDark, modifier = Modifier.size(13.dp))
+                                                    Text("GeoNix 3D", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                                                 }
                                             }
                                         }
@@ -4631,6 +4791,25 @@ private fun NotePaneViewport(
                                         }
 
                                         VerticalDivider(modifier = Modifier.height(16.dp), color = LernspaceBorder)
+                                    }
+
+                                    // Simpan ke Elements Library
+                                    if (curSel.selectedStrokes.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty() || curSel.selectedImages.isNotEmpty()) {
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = LernspaceSurfaceLow,
+                                            border = BorderStroke(1.dp, LernspaceBorder),
+                                            modifier = Modifier.clickable { showSaveElementDialog = true }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                            ) {
+                                                Icon(Icons.Filled.Layers, contentDescription = "Simpan Element", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
+                                                Text("Simpan Element", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
+                                            }
+                                        }
                                     }
 
                                     // Duplikat
@@ -4997,7 +5176,7 @@ private fun NotePaneViewport(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = LernspaceDark)
-                        Text("${lassoAiMode.label} (${GeminiApiClient.selectedModelId})", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = LernspaceDark)
+                        Text(lassoAiMode.label, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = LernspaceDark)
                     }
                 },
                 text = {
@@ -5114,12 +5293,12 @@ private fun NotePaneViewport(
 
                                         val currentFormulaReply = lassoAiResponse ?: ""
                                         val detectedCircle = remember(currentFormulaReply) { MathPlotHelper.parseCircle(currentFormulaReply) }
-                                        if (lassoAiMode == LassoAiMode.FORMULA && MathPlotHelper.isPlottableFunction(currentFormulaReply)) {
+                                        if (lassoAiMode == LassoAiMode.FORMULA && isPlottable3DEquation(currentFormulaReply)) {
                                             Spacer(Modifier.height(8.dp))
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = if (LocalIsDarkTheme.current) Color(0xFF0F2B48) else Color(0xFFF0F9FF),
-                                                border = BorderStroke(1.dp, if (LocalIsDarkTheme.current) Color(0xFF0284C7) else Color(0xFFBAE6FD)),
+                                                color = if (LocalIsDarkTheme.current) Color(0xFF1F2937) else Color(0xFFF8FAFC),
+                                                border = BorderStroke(1.dp, LernspaceBorder),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Row(
@@ -5130,21 +5309,21 @@ private fun NotePaneViewport(
                                                     Icon(
                                                         if (detectedCircle != null) Icons.Filled.CenterFocusStrong else Icons.Filled.ShowChart,
                                                         contentDescription = null,
-                                                        tint = if (LocalIsDarkTheme.current) Color(0xFF38BDF8) else Color(0xFF0284C7),
+                                                        tint = LernspaceDark,
                                                         modifier = Modifier.size(20.dp)
                                                     )
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = if (detectedCircle != null) "Persamaan Lingkaran Terdeteksi" else "Fungsi Matematika Terdeteksi",
+                                                            text = if (detectedCircle != null) "Persamaan Lingkaran Terdeteksi" else "Persamaan Matematika Terdeteksi",
                                                             fontSize = 12.sp,
                                                             fontWeight = FontWeight.Bold,
-                                                            color = if (LocalIsDarkTheme.current) Color(0xFF38BDF8) else Color(0xFF0284C7)
+                                                            color = LernspaceDark
                                                         )
                                                         Text(
                                                             text = if (detectedCircle != null) {
-                                                                "Pusat P(${MathPlotHelper.formatNumber(detectedCircle.centerX)}, ${MathPlotHelper.formatNumber(detectedCircle.centerY)}), Jari-jari r = ${MathPlotHelper.formatNumber(detectedCircle.radius)}. Klik 'Grafik Floating' untuk membuka grafik lingkaran."
+                                                                "Pusat P(${MathPlotHelper.formatNumber(detectedCircle.centerX)}, ${MathPlotHelper.formatNumber(detectedCircle.centerY)}), r = ${MathPlotHelper.formatNumber(detectedCircle.radius)}. Plot ke Grafik 2D, GeoNix 3D, atau selesaikan."
                                                             } else {
-                                                                "Klik 'Grafik Floating' untuk membuka jendela floating interaktif di atas catatanmu."
+                                                                "Langsung plot ke Grafik 2D, GeoNix 3D, atau selesaikan langkah demi langkah."
                                                             },
                                                             fontSize = 11.5.sp,
                                                             color = LernspaceTextSecondary
@@ -5164,6 +5343,7 @@ private fun NotePaneViewport(
                     val sel = state.lassoSelection
                     if (!reply.isNullOrBlank() && sel != null && !isAskingLassoAi) {
                         Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -5184,21 +5364,53 @@ private fun NotePaneViewport(
                                     Text("Salin LaTeX", fontSize = 12.sp, color = LernspaceTextPrimary)
                                 }
 
+                                // 1b. Selesaikan langkah demi langkah
+                                OutlinedButton(
+                                    onClick = {
+                                        triggerLassoAi(
+                                            sel,
+                                            "Selesaikan persamaan atau soal ini langkah demi langkah secara jelas dan terstruktur.",
+                                            LassoAiMode.AI_TUTOR
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, LernspaceBorder),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Selesaikan", fontSize = 12.sp, color = LernspaceTextPrimary)
+                                }
+
                                 if (MathPlotHelper.isPlottableFunction(reply)) {
-                                    Button(
+                                    OutlinedButton(
                                         onClick = {
                                             onOpenGraph(cleanLatexFormula(reply))
                                             showLassoAiDialog = false
                                         },
                                         shape = RoundedCornerShape(8.dp),
-                                        colors = ButtonDefaults.buttonColors(
-                                            containerColor = if (state.isDarkPaper) Color(0xFF0284C7) else Color(0xFF0284C7)
-                                        ),
+                                        border = BorderStroke(1.dp, LernspaceDark),
                                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                                     ) {
-                                        Icon(Icons.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(14.dp), tint = Color.White)
+                                        Icon(Icons.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
                                         Spacer(Modifier.width(4.dp))
-                                        Text("📈 Grafik Floating", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                        Text("Grafik 2D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
+                                    }
+                                }
+
+                                if (isPlottable3DEquation(reply)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            onOpen3DLab(cleanLatexFormula(reply))
+                                            showLassoAiDialog = false
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        border = BorderStroke(1.dp, LernspaceDark),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("GeoNix 3D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
 
@@ -5364,6 +5576,63 @@ private fun NotePaneViewport(
                 },
                 shape = RoundedCornerShape(16.dp),
                 containerColor = LernspaceSurfaceCard
+            )
+        }
+
+        // Save Lasso Selection as Reusable Element Stamp Dialog
+        if (showSaveElementDialog) {
+            val curSel = state.lassoSelection
+            if (curSel != null) {
+                SaveElementDialog(
+                    isDarkTheme = state.isDarkPaper,
+                    onDismiss = { showSaveElementDialog = false },
+                    onConfirm = { elemName, elemCategory ->
+                        showSaveElementDialog = false
+                        coroutineScope.launch(Dispatchers.IO) {
+                            val saved = ElementStampManager.saveSelectionAsElement(
+                                context = context,
+                                name = elemName,
+                                category = elemCategory,
+                                selection = curSel,
+                                renderer = state.canvasStrokeRenderer,
+                                isDarkPaper = state.isDarkPaper
+                            )
+                            withContext(Dispatchers.Main) {
+                                if (saved != null) {
+                                    Toast.makeText(context, "Disimpan ke Elements: ${saved.name}", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(context, "Pilih coretan, teks, atau gambar terlebih dahulu", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                )
+            } else {
+                showSaveElementDialog = false
+            }
+        }
+
+        // Interactive Ruler & Protractor Overlay (Active Pane Only)
+        if (rulerState.isVisible && isActive) {
+            InteractiveRulerOverlay(
+                rulerState = rulerState,
+                isDarkPaper = state.isDarkPaper,
+                isDrawingToolActive = !isReadOnlyMode && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER),
+                currentBrush = currentBrush,
+                strokeColor = selectedColor,
+                scale = state.scale,
+                panX = state.panX,
+                panY = state.panY,
+                onUpdateRuler = onUpdateRulerState,
+                onCommitRulerStroke = { rulerStroke ->
+                    state.pushUndoSnapshot()
+                    state.strokes.add(rulerStroke)
+                    state.saveActivePageData()
+                },
+                onClose = { onUpdateRulerState(rulerState.copy(isVisible = false)) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(8f)
             )
         }
 
@@ -6005,6 +6274,9 @@ private fun UnifiedNoteTopBar(
     isDarkPaper: Boolean = false,
     onToggleDarkPaper: () -> Unit = {},
     onOpenGraph: () -> Unit = {},
+    onOpenElementsLibrary: () -> Unit = {},
+    isRulerVisible: Boolean = false,
+    onToggleRuler: () -> Unit = {},
     isAiAssistantOpen: Boolean = false,
     onToggleAiAssistant: () -> Unit = {},
     onTriggerCheatSheet: () -> Unit = {},
@@ -6075,6 +6347,9 @@ private fun UnifiedNoteTopBar(
             highlighterColor = highlighterColor,
             onPickImage = onPickImage,
             onOpenGraph = onOpenGraph,
+            onOpenElementsLibrary = onOpenElementsLibrary,
+            isRulerVisible = isRulerVisible,
+            onToggleRuler = onToggleRuler,
             onTriggerCheatSheet = onTriggerCheatSheet,
             isAudioBarOpen = isAudioBarOpen,
             onToggleAudioBar = onToggleAudioBar,
@@ -6281,6 +6556,9 @@ private fun NoteActionsCapsule(
     isDarkPaper: Boolean,
     onToggleDarkPaper: () -> Unit,
     onOpenGraph: () -> Unit = {},
+    onOpenElementsLibrary: () -> Unit = {},
+    isRulerVisible: Boolean = false,
+    onToggleRuler: () -> Unit = {},
     isAiAssistantOpen: Boolean = false,
     onToggleAiAssistant: () -> Unit = {},
     onTriggerCheatSheet: () -> Unit = {},

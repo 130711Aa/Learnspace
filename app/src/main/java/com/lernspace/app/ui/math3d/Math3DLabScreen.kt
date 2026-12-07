@@ -85,6 +85,7 @@ enum class CalculatorSuiteMode(val title: String) {
 fun Math3DLabScreen(
     onNavigateBack: () -> Unit = {},
     onInsertSnapshotToNote: ((Bitmap) -> Unit)? = null,
+    initialEquation: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -913,6 +914,23 @@ fun Math3DLabScreen(
             }
         }
         controller.setElements(elements.toList())
+    }
+
+    // Auto-plot equation forwarded from Note Editor / Lasso
+    var consumedInitialEq by remember(initialEquation) { mutableStateOf(false) }
+    LaunchedEffect(initialEquation, webViewController) {
+        val controller = webViewController ?: return@LaunchedEffect
+        val eq = initialEquation?.trim()
+        if (!consumedInitialEq && !eq.isNullOrEmpty()) {
+            consumedInitialEq = true
+            currentMode = CalculatorSuiteMode.CALCULATOR_3D
+            controller.setMode("3d")
+            val parsed = latexToMathExpr(eq)
+            mathRoot = parsed
+            mathActiveSeqId = parsed.id
+            mathCursorOffset = parsed.items.size
+            saveEquation()
+        }
     }
 
     // ==========================================

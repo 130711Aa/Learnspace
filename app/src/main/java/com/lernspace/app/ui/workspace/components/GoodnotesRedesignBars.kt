@@ -322,6 +322,9 @@ fun GoodnotesNavigationBar(
     highlighterColor: Color,
     onPickImage: () -> Unit,
     onOpenGraph: () -> Unit,
+    onOpenElementsLibrary: () -> Unit = {},
+    isRulerVisible: Boolean = false,
+    onToggleRuler: () -> Unit = {},
     onTriggerCheatSheet: () -> Unit,
     isAudioBarOpen: Boolean,
     onToggleAudioBar: () -> Unit,
@@ -490,6 +493,32 @@ fun GoodnotesNavigationBar(
                         Icon(
                             imageVector = Icons.Filled.AutoGraph,
                             contentDescription = "Grafik Fungsi Interaktif",
+                            tint = tint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    // 8b. Elements & Stamps Library
+                    NavBarToolButton(
+                        isSelected = false,
+                        onClick = onOpenElementsLibrary
+                    ) { tint ->
+                        Icon(
+                            imageVector = Icons.Filled.Layers,
+                            contentDescription = "Elements & Stamps",
+                            tint = tint,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    // 8c. Interactive Ruler & Protractor
+                    NavBarToolButton(
+                        isSelected = isRulerVisible,
+                        onClick = onToggleRuler
+                    ) { tint ->
+                        Icon(
+                            imageVector = Icons.Filled.Straighten,
+                            contentDescription = "Penggaris & Busur",
                             tint = tint,
                             modifier = Modifier.size(19.dp)
                         )

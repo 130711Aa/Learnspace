@@ -33,7 +33,7 @@ object LearnspaceWidgetCalculator {
     fun buildTodaySchedule(
         events: List<CalendarEventEntity>,
         todayDayOfWeek: Int,
-        maxItems: Int = 3
+        maxItems: Int = 6
     ): List<WidgetScheduleRow> {
         val todaysEvents = events.filter { event ->
             if (event.isCompleted) return@filter false

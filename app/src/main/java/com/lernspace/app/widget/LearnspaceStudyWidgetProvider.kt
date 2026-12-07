@@ -105,7 +105,7 @@ object WidgetUpdateHelper {
                 dueFlashcardsCount = LearnspaceWidgetCalculator.countDueFlashcards(cards, now),
                 pendingTasksCount = LearnspaceWidgetCalculator.countPendingTasks(tasks),
                 activeNotesCount = notes.size,
-                todaySchedule = LearnspaceWidgetCalculator.buildTodaySchedule(events, todayDayOfWeek, maxItems = 3)
+                todaySchedule = LearnspaceWidgetCalculator.buildTodaySchedule(events, todayDayOfWeek, maxItems = 6)
             )
         } catch (_: Exception) {
             WidgetSnapshot(0, 0, 0, emptyList())
@@ -124,7 +124,10 @@ object WidgetUpdateHelper {
         val rowIds = listOf(
             Triple(R.id.widget_event_row_1, R.id.widget_event_time_1, R.id.widget_event_title_1),
             Triple(R.id.widget_event_row_2, R.id.widget_event_time_2, R.id.widget_event_title_2),
-            Triple(R.id.widget_event_row_3, R.id.widget_event_time_3, R.id.widget_event_title_3)
+            Triple(R.id.widget_event_row_3, R.id.widget_event_time_3, R.id.widget_event_title_3),
+            Triple(R.id.widget_event_row_4, R.id.widget_event_time_4, R.id.widget_event_title_4),
+            Triple(R.id.widget_event_row_5, R.id.widget_event_time_5, R.id.widget_event_title_5),
+            Triple(R.id.widget_event_row_6, R.id.widget_event_time_6, R.id.widget_event_title_6)
         )
 
         if (snapshot.todaySchedule.isEmpty()) {

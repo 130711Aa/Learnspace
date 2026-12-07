@@ -7,6 +7,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.lernspace.app.core.supabase.SupabaseBankSoalClient
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -17,23 +18,22 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Lightweight, zero-dependency Gemini REST client (BYOK) targeting Flash-Lite models
- * for fast, context-accurate flashcards, explanations, and schedule parsing.
+ * Lightweight, zero-dependency AI REST client routed through Learnspace's
+ * self-hosted GCP proxy (`https://34-168-192-235.sslip.io/v1/ai`) with hybrid
+ * DeepSeek (text) + Gemini Vision (multimodal) routing — no user API key required.
  */
 object GeminiApiClient {
 
     private const val PREFS_NAME = "lernspace_gemini_prefs"
-    private const val KEY_API_KEY = "gemini_api_key"
     private const val KEY_MODEL_ID = "gemini_model_id"
     private const val KEY_PREFER_ONLINE = "prefer_gemini_online"
+    private const val PROXY_ENDPOINT = "https://34-168-192-235.sslip.io/v1/ai"
 
     val availableModels = listOf(
-        "gemini-3.5-flash-lite" to "Gemini 3.5 Flash-Lite (Terbaru)",
-        "gemini-2.5-flash-lite" to "Gemini 2.5 Flash-Lite"
+        "gemini-3.5-flash-lite" to "Learnspace Cloud AI (DeepSeek + Vision 3.5 Lite)",
+        "gemini-3.5-flash" to "Learnspace Cloud AI (DeepSeek + Vision 3.5)"
     )
 
-    var apiKey by mutableStateOf("")
-        private set
     var selectedModelId by mutableStateOf("gemini-3.5-flash-lite")
         private set
     var preferGeminiWhenOnline by mutableStateOf(true)
@@ -41,16 +41,15 @@ object GeminiApiClient {
 
     fun init(context: Context) {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        apiKey = prefs.getString(KEY_API_KEY, "")?.trim() ?: ""
-        selectedModelId = prefs.getString(KEY_MODEL_ID, "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+        val saved = prefs.getString(KEY_MODEL_ID, "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite"
+        selectedModelId = if (saved.startsWith("gemini-2.5") || saved.startsWith("gemini-2.0")) {
+            "gemini-3.5-flash-lite".also {
+                prefs.edit().putString(KEY_MODEL_ID, it).apply()
+            }
+        } else {
+            saved
+        }
         preferGeminiWhenOnline = prefs.getBoolean(KEY_PREFER_ONLINE, true)
-    }
-
-    fun updateApiKey(context: Context, newKey: String) {
-        val cleaned = newKey.trim()
-        apiKey = cleaned
-        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .edit().putString(KEY_API_KEY, cleaned).apply()
     }
 
     fun updateModelId(context: Context, modelId: String) {
@@ -65,15 +64,12 @@ object GeminiApiClient {
             .edit().putBoolean(KEY_PREFER_ONLINE, prefer).apply()
     }
 
-    fun isConfigured(): Boolean = apiKey.isNotBlank()
+    fun isConfigured(): Boolean = true
 
     suspend fun testConnection(): Result<String> {
-        if (apiKey.isBlank()) {
-            return Result.failure(IllegalStateException("API Key belum diisi."))
-        }
         return generateText(
             systemPrompt = "Jawab singkat dalam 1 kalimat Bahasa Indonesia.",
-            userPrompt = "Balas dengan: Koneksi Gemini Flash-Lite Learnspace siap!"
+            userPrompt = "Balas dengan: Koneksi Learnspace Cloud AI siap!"
         )
     }
 
@@ -82,10 +78,6 @@ object GeminiApiClient {
         topicTitle: String,
         maxCards: Int
     ): Result<List<GeneratedFlashcard>> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Gemini API Key belum diatur."))
-        }
-
         val trimmed = sourceText.trim().take(12_000)
         if (trimmed.length < 15) {
             return@withContext Result.failure(IllegalArgumentException("Teks materi terlalu pendek untuk dirangkum."))
@@ -131,10 +123,6 @@ object GeminiApiClient {
         maxQuestions: Int,
         existingTaxonomy: List<String> = emptyList()
     ): Result<GeneratedQuizResult> = withContext(Dispatchers.IO) {
-        if (apiKey.isBlank()) {
-            return@withContext Result.failure(IllegalStateException("Gemini API Key belum diatur."))
-        }
-
         val trimmed = sourceText.trim().take(12_000)
         if (trimmed.length < 15) {
             return@withContext Result.failure(IllegalArgumentException("Teks materi terlalu pendek untuk dijadikan kuis."))
@@ -500,15 +488,15 @@ object GeminiApiClient {
     ): Result<String> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$selectedModelId:streamGenerateContent?alt=sse"
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 15_000
                 readTimeout = 60_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("Accept", "text/event-stream")
-                setRequestProperty("x-goog-api-key", apiKey)
+                setRequestProperty("apikey", SupabaseBankSoalClient.SUPABASE_ANON_KEY)
+                setRequestProperty("Authorization", "Bearer ${SupabaseBankSoalClient.SUPABASE_ANON_KEY}")
             }
 
             val genConfig = JSONObject().apply {
@@ -519,7 +507,7 @@ object GeminiApiClient {
                 }
             }
 
-            val payload = JSONObject().apply {
+            val geminiPayload = JSONObject().apply {
                 put(
                     "system_instruction",
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
@@ -528,8 +516,14 @@ object GeminiApiClient {
                 put("generationConfig", genConfig)
             }
 
+            val proxyEnvelope = JSONObject().apply {
+                put("model", selectedModelId)
+                put("stream", true)
+                put("payload", geminiPayload)
+            }
+
             conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                os.write(proxyEnvelope.toString().toByteArray(Charsets.UTF_8))
                 os.flush()
             }
 
@@ -543,14 +537,16 @@ object GeminiApiClient {
                     null
                 }
                 val friendly = when (code) {
-                    429 -> "Rate limit Gemini tercapai (HTTP 429)"
-                    401, 403 -> "API Key Gemini tidak valid / ditolak (HTTP $code)"
+                    429 -> "Batas pemakaian AI server sementara tercapai (HTTP 429). Coba lagi sebentar."
+                    401, 403 -> "Akses Learnspace Cloud AI ditolak (HTTP $code)"
                     else -> apiMsg ?: "HTTP $code"
                 }
                 return@withContext Result.failure(GeminiHttpException(code, friendly))
             }
 
             val accumulated = StringBuilder()
+            var lastEmitMs = 0L
+            var hasPendingEmit = false
             conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
                 var line: String?
                 while (reader.readLine().also { line = it } != null) {
@@ -573,13 +569,25 @@ object GeminiApiClient {
                             }
                         }
                         if (added) {
-                            withContext(Dispatchers.Main) {
-                                onPartialText(accumulated.toString())
+                            hasPendingEmit = true
+                            val now = System.currentTimeMillis()
+                            if (now - lastEmitMs >= 75L) {
+                                lastEmitMs = now
+                                hasPendingEmit = false
+                                withContext(Dispatchers.Main) {
+                                    onPartialText(accumulated.toString())
+                                }
                             }
                         }
                     } catch (_: Exception) {
                         // Ignore malformed partial SSE frames
                     }
+                }
+            }
+
+            if (hasPendingEmit && accumulated.isNotEmpty()) {
+                withContext(Dispatchers.Main) {
+                    onPartialText(accumulated.toString())
                 }
             }
 
@@ -613,14 +621,14 @@ object GeminiApiClient {
     ): Result<String> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
-            val endpoint = "https://generativelanguage.googleapis.com/v1beta/models/$selectedModelId:generateContent"
-            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
                 readTimeout = 90_000
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("x-goog-api-key", apiKey)
+                setRequestProperty("apikey", SupabaseBankSoalClient.SUPABASE_ANON_KEY)
+                setRequestProperty("Authorization", "Bearer ${SupabaseBankSoalClient.SUPABASE_ANON_KEY}")
             }
 
             val genConfig = JSONObject().apply {
@@ -661,7 +669,7 @@ object GeminiApiClient {
                 }
             }
 
-            val payload = JSONObject().apply {
+            val geminiPayload = JSONObject().apply {
                 put(
                     "system_instruction",
                     JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt)))
@@ -677,8 +685,14 @@ object GeminiApiClient {
                 put("generationConfig", genConfig)
             }
 
+            val proxyEnvelope = JSONObject().apply {
+                put("model", selectedModelId)
+                put("stream", false)
+                put("payload", geminiPayload)
+            }
+
             conn.outputStream.use { os ->
-                os.write(payload.toString().toByteArray(Charsets.UTF_8))
+                os.write(proxyEnvelope.toString().toByteArray(Charsets.UTF_8))
                 os.flush()
             }
 
@@ -695,8 +709,8 @@ object GeminiApiClient {
                     null
                 }
                 val friendly = when (code) {
-                    429 -> "Rate limit Gemini tercapai (HTTP 429)"
-                    401, 403 -> "API Key Gemini tidak valid / ditolak (HTTP $code)"
+                    429 -> "Batas pemakaian AI server sementara tercapai (HTTP 429). Coba lagi sebentar."
+                    401, 403 -> "Akses Learnspace Cloud AI ditolak (HTTP $code)"
                     else -> apiMsg ?: "HTTP $code"
                 }
                 return@withContext Result.failure(GeminiHttpException(code, friendly))
