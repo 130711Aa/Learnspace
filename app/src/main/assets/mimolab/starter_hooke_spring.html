@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 320px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #0284C7; cursor: pointer; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Status:</span><span id="hudStatus" class="hud-val">Setimbang</span></div>
+    <div class="hud-row"><span>Gaya Tarik (F = m·g):</span><span id="hudForce" class="hud-val">1.96 N</span></div>
+    <div class="hud-row"><span>Pertambahan Panjang (Δx):</span><span id="hudDeltaX" class="hud-val">0.039 m (3.9 cm)</span></div>
+    <div class="hud-row"><span>Energi Potensial Pegas (Ep):</span><span id="hudEnergy" class="hud-val">0.038 J</span></div>
+    <div class="hud-row"><span>Periode Osilasi (T):</span><span id="hudPeriod" class="hud-val">0.40 s</span></div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Konstanta Pegas (k)</span><span class="val-badge" id="valK">50 N/m</span></div>
+      <input type="range" id="rangeK" min="20" max="200" step="5" value="50">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Massa Beban (m)</span><span class="val-badge" id="valMass">200 g (0.20 kg)</span></div>
+      <input type="range" id="rangeMass" min="50" max="500" step="10" value="200">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Peredam Getaran</span><span class="val-badge" id="valDamp">Sedang (0.04)</span></div>
+      <input type="range" id="rangeDamp" min="0" max="0.15" step="0.01" value="0.04">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Osilasi Harmonik</span><span class="val-badge" id="valMode">Tarik Beban</span></div>
+      <div class="btn-group">
+        <button id="btnOscillate" style="flex:1;">Tarik & Lepas Beban</button>
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnDampen">Hentikan Gerak</button>
+      <button id="btnReset">Reset Default</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      Hukum Hooke: F = k · Δx | Ep = ½ · k · (Δx)² | T = 2π√(m/k)
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  // Physics constants
+  const g = 9.80; // m/s^2
+
+  // Parameters
+  let k = 50.0; // N/m
+  let massGrams = 200.0; // g
+  let damping = 0.04;
+
+  // Dynamic simulation state
+  // Equilibrium stretch: deltaX_eq = (m * g) / k
+  // Displacement y (in meters) relative to equilibrium
+  let yDisplacement = 0; // m (relative to eq)
+  let yVelocity = 0; // m/s
+  let isDraggingMass = false;
+
+  // DOM
+  const rangeK = document.getElementById('rangeK');
+  const rangeMass = document.getElementById('rangeMass');
+  const rangeDamp = document.getElementById('rangeDamp');
+  const valK = document.getElementById('valK');
+  const valMass = document.getElementById('valMass');
+  const valDamp = document.getElementById('valDamp');
+  const valMode = document.getElementById('valMode');
+  const hudStatus = document.getElementById('hudStatus');
+  const hudForce = document.getElementById('hudForce');
+  const hudDeltaX = document.getElementById('hudDeltaX');
+  const hudEnergy = document.getElementById('hudEnergy');
+  const hudPeriod = document.getElementById('hudPeriod');
+  const formulaPill = document.getElementById('formulaPill');
+  const btnOscillate = document.getElementById('btnOscillate');
+  const btnDampen = document.getElementById('btnDampen');
+  const btnReset = document.getElementById('btnReset');
+
+  function updateHUD() {
+    const massKg = massGrams / 1000.0;
+    valK.textContent = k.toFixed(0) + ' N/m';
+    valMass.textContent = massGrams.toFixed(0) + ' g (' + massKg.toFixed(2) + ' kg)';
+    valDamp.textContent = damping === 0 ? 'Tanpa Gesekan' : (damping < 0.06 ? 'Sedang' : 'Tinggi');
+
+    const eqDeltaX = (massKg * g) / k;
+    const currentDeltaX = eqDeltaX + yDisplacement;
+    const force = k * currentDeltaX;
+    const ep = 0.5 * k * currentDeltaX * currentDeltaX;
+    const period = 2 * Math.PI * Math.sqrt(massKg / k);
+
+    hudStatus.textContent = Math.abs(yVelocity) > 0.02 ? 'Bergetar (Osilasi)' : 'Setimbang';
+    hudStatus.style.color = Math.abs(yVelocity) > 0.02 ? '#0284C7' : '#059669';
+    hudForce.textContent = force.toFixed(2) + ' N';
+    hudDeltaX.textContent = currentDeltaX.toFixed(3) + ' m (' + (currentDeltaX * 100).toFixed(1) + ' cm)';
+    hudEnergy.textContent = ep.toFixed(3) + ' J';
+    hudPeriod.textContent = period.toFixed(2) + ' s (f = ' + (1 / period).toFixed(2) + ' Hz)';
+
+    formulaPill.textContent = 'F = ' + k.toFixed(0) + ' · ' + currentDeltaX.toFixed(3) + 'm = ' + force.toFixed(2) + ' N | Ep = ' + ep.toFixed(3) + ' J | T = ' + period.toFixed(2) + ' s';
+  }
+  updateHUD();
+
+  rangeK.oninput = (e) => { k = parseFloat(e.target.value); updateHUD(); };
+  rangeMass.oninput = (e) => { massGrams = parseFloat(e.target.value); updateHUD(); };
+  rangeDamp.oninput = (e) => { damping = parseFloat(e.target.value); updateHUD(); };
+
+  btnOscillate.onclick = () => {
+    yDisplacement = 0.08; // pull down 8 cm
+    yVelocity = 0;
+    updateHUD();
+  };
+
+  btnDampen.onclick = () => {
+    yDisplacement = 0;
+    yVelocity = 0;
+    updateHUD();
+  };
+
+  btnReset.onclick = () => {
+    k = 50.0;
+    massGrams = 200.0;
+    damping = 0.04;
+    yDisplacement = 0;
+    yVelocity = 0;
+    rangeK.value = 50;
+    rangeMass.value = 200;
+    rangeDamp.value = 0.04;
+    updateHUD();
+  };
+
+  // Pointer drag for mass block
+  let dragStartY = 0;
+  let dragStartDisp = 0;
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const rect = canvas.getBoundingClientRect();
+    const mx = e.clientX - rect.left;
+    const my = e.clientY - rect.top;
+
+    // Check hit near mass block
+    const massKg = massGrams / 1000.0;
+    const eqDeltaX = (massKg * g) / k;
+    const currentDeltaX = eqDeltaX + yDisplacement;
+    const pixelsPerMeter = 600;
+    const springAnchorY = 60;
+    const naturalLenPx = 110;
+    const massCenterY = springAnchorY + naturalLenPx + (currentDeltaX * pixelsPerMeter);
+    const springAnchorX = Math.min(220, width * 0.3);
+
+    if (Math.abs(mx - springAnchorX) < 60 && Math.abs(my - massCenterY) < 50) {
+      isDraggingMass = true;
+      dragStartY = my;
+      dragStartDisp = yDisplacement;
+      yVelocity = 0;
+    }
+  });
+
+  window.addEventListener('pointermove', (e) => {
+    if (!isDraggingMass) return;
+    const rect = canvas.getBoundingClientRect();
+    const my = e.clientY - rect.top;
+    const dyPx = my - dragStartY;
+    const pixelsPerMeter = 600;
+    yDisplacement = dragStartDisp + (dyPx / pixelsPerMeter);
+    yDisplacement = Math.max(-0.12, Math.min(0.25, yDisplacement));
+    yVelocity = 0;
+    updateHUD();
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (isDraggingMass) {
+      isDraggingMass = false;
+    }
+  });
+
+  // Animation physics loop
+  let lastTime = performance.now();
+  function draw(ts) {
+    const dt = Math.min(0.04, (ts - lastTime) / 1000);
+    lastTime = ts;
+
+    const massKg = massGrams / 1000.0;
+    const eqDeltaX = (massKg * g) / k;
+
+    if (!isDraggingMass) {
+      // Harmonic oscillator ODE: m * y'' = -k * y - b * y'
+      const accel = (-k * yDisplacement - damping * 80 * yVelocity) / massKg;
+      yVelocity += accel * dt;
+      yDisplacement += yVelocity * dt;
+
+      if (Math.abs(yDisplacement) < 0.0005 && Math.abs(yVelocity) < 0.001) {
+        yDisplacement = 0;
+        yVelocity = 0;
+      }
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Spring rig layout
+    const pixelsPerMeter = 650;
+    const anchorX = Math.min(200, width * 0.32);
+    const anchorY = 55;
+    const naturalLenPx = 100;
+    const currentDeltaX = eqDeltaX + yDisplacement;
+    const currentSpringLenPx = Math.max(30, naturalLenPx + currentDeltaX * pixelsPerMeter);
+    const massY = anchorY + currentSpringLenPx;
+
+    // 1. Support Beam / Stand
+    ctx.fillStyle = '#64748B';
+    ctx.fillRect(anchorX - 70, anchorY - 14, 140, 14);
+    ctx.fillStyle = '#475569';
+    ctx.fillRect(anchorX - 10, anchorY - 14, 20, 14);
+    ctx.fillStyle = '#94A3B8';
+    ctx.beginPath();
+    ctx.arc(anchorX, anchorY, 4, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2. Hanging Spring Coils
+    const coils = 16;
+    const coilRadius = 18;
+    ctx.strokeStyle = '#0284C7';
+    ctx.lineWidth = 3.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(anchorX, anchorY);
+
+    for (let i = 0; i <= coils * 2; i++) {
+      const u = i / (coils * 2);
+      const cy = anchorY + u * currentSpringLenPx;
+      const cx = anchorX + (i % 2 === 0 ? -coilRadius : coilRadius);
+      ctx.lineTo(cx, cy);
+    }
+    ctx.lineTo(anchorX, massY);
+    ctx.stroke();
+
+    // 3. Mass Block
+    const mw = 65;
+    const mh = 48;
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(anchorX - mw / 2, massY, mw, mh);
+    ctx.strokeStyle = '#B45309';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(anchorX - mw / 2, massY, mw, mh);
+
+    // Mass Hook
+    ctx.strokeStyle = '#475569';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.arc(anchorX, massY - 6, 6, 0, Math.PI);
+    ctx.stroke();
+
+    // Mass Label
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText(massGrams.toFixed(0) + ' g', anchorX, massY + 28);
+    ctx.font = '9px -apple-system, sans-serif';
+    ctx.fillText('Tarik Saya', anchorX, massY + 41);
+    ctx.textAlign = 'left';
+
+    // 4. Lab Ruler on left of spring
+    const rulerX = anchorX - 85;
+    const rulerTop = anchorY;
+    const rulerHeight = Math.min(height - 70, 360);
+    ctx.fillStyle = '#FEF3C7';
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 1;
+    ctx.fillRect(rulerX, rulerTop, 24, rulerHeight);
+    ctx.strokeRect(rulerX, rulerTop, 24, rulerHeight);
+
+    ctx.fillStyle = '#78350F';
+    ctx.font = '8px ui-monospace, Menlo, monospace';
+    for (let cm = 0; cm <= 40; cm += 2) {
+      const py = rulerTop + (cm / 100) * pixelsPerMeter;
+      if (py > rulerTop + rulerHeight) break;
+      const isMajor = (cm % 10 === 0);
+      const tickW = isMajor ? 12 : 6;
+      ctx.fillRect(rulerX + 24 - tickW, py, tickW, 1);
+      if (isMajor && cm > 0) {
+        ctx.fillText(cm + '', rulerX + 3, py + 3);
+      }
+    }
+
+    // 5. Reference Alignment Dashed Lines
+    // Posisi awal pegas tanpa beban (x0)
+    const y0 = anchorY + naturalLenPx;
+    ctx.strokeStyle = 'rgba(100, 116, 139, 0.4)';
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(rulerX + 24, y0);
+    ctx.lineTo(anchorX + 80, y0);
+    ctx.stroke();
+
+    // Posisi Setimbang (x_eq)
+    const yEq = anchorY + naturalLenPx + eqDeltaX * pixelsPerMeter;
+    ctx.strokeStyle = 'rgba(2, 132, 199, 0.6)';
+    ctx.beginPath();
+    ctx.moveTo(rulerX + 24, yEq);
+    ctx.lineTo(anchorX + 80, yEq);
+    ctx.stroke();
+
+    // Posisi Saat Ini (x)
+    ctx.strokeStyle = 'rgba(217, 119, 6, 0.8)';
+    ctx.beginPath();
+    ctx.moveTo(rulerX + 24, massY);
+    ctx.lineTo(anchorX + 80, massY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Delta x dimension indicator
+    ctx.strokeStyle = '#D97706';
+    ctx.lineWidth = 1.5;
+    const dimX = anchorX + 65;
+    ctx.beginPath();
+    ctx.moveTo(dimX, y0);
+    ctx.lineTo(dimX, massY);
+    ctx.stroke();
+    // End arrows
+    ctx.fillStyle = '#D97706';
+    ctx.beginPath();
+    ctx.arc(dimX, y0, 3, 0, Math.PI * 2);
+    ctx.arc(dimX, massY, 3, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
+    ctx.fillText('Δx = ' + (currentDeltaX * 100).toFixed(1) + ' cm', dimX + 8, (y0 + massY) / 2 + 4);
+
+    // 6. Right Side: Interactive Hooke's Law Chart (F vs deltaX)
+    const chartX = Math.max(anchorX + 160, width * 0.52);
+    const chartY = 40;
+    const chartW = width - chartX - 25;
+    const chartH = height - chartY - 30;
+
+    if (chartW > 140) {
+      // Chart Background
+      ctx.fillStyle = '#F8FAFC';
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1;
+      ctx.fillRect(chartX, chartY, chartW, chartH);
+      ctx.strokeRect(chartX, chartY, chartW, chartH);
+
+      // Chart Title
+      ctx.fillStyle = '#0F172A';
+      ctx.font = 'bold 11px -apple-system, sans-serif';
+      ctx.fillText('Grafik Gaya Pegas (Hukum Hooke: F = k·Δx)', chartX + 10, chartY + 18);
+
+      const maxDxChart = 0.25; // 25 cm
+      const maxFChart = k * maxDxChart * 1.1; // N
+      const plotX = chartX + 35;
+      const plotY = chartY + 30;
+      const plotW = chartW - 45;
+      const plotH = chartH - 55;
+
+      // Axes
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(plotX, plotY);
+      ctx.lineTo(plotX, plotY + plotH);
+      ctx.lineTo(plotX + plotW, plotY + plotH);
+      ctx.stroke();
+
+      // Axis labels
+      ctx.fillStyle = '#64748B';
+      ctx.font = '9px ui-monospace, Menlo, monospace';
+      ctx.fillText('F (N)', plotX - 28, plotY + 10);
+      ctx.fillText('Δx (cm)', plotX + plotW - 35, plotY + plotH + 16);
+
+      // Linear Line: F = k * deltaX
+      ctx.strokeStyle = '#0284C7';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(plotX, plotY + plotH);
+      const xEndPx = plotX + plotW;
+      const yEndPx = plotY + plotH - (plotH * (k * maxDxChart) / maxFChart);
+      ctx.lineTo(xEndPx, yEndPx);
+      ctx.stroke();
+
+      // Current Operating Point on Chart
+      const curDxClamped = Math.max(0, Math.min(maxDxChart, currentDeltaX));
+      const curPtX = plotX + (curDxClamped / maxDxChart) * plotW;
+      const curPtY = plotY + plotH - ((k * curDxClamped) / maxFChart) * plotH;
+
+      ctx.fillStyle = '#DC2626';
+      ctx.beginPath();
+      ctx.arc(curPtX, curPtY, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Operating Point Label
+      ctx.fillStyle = '#DC2626';
+      ctx.font = 'bold 10px ui-monospace, Menlo, monospace';
+      ctx.fillText('(' + (curDxClamped * 100).toFixed(1) + ' cm, ' + (k * curDxClamped).toFixed(2) + ' N)', curPtX - 30, curPtY - 10);
+
+      // Energy Under Curve Area (shaded triangle)
+      ctx.fillStyle = 'rgba(2, 132, 199, 0.12)';
+      ctx.beginPath();
+      ctx.moveTo(plotX, plotY + plotH);
+      ctx.lineTo(curPtX, curPtY);
+      ctx.lineTo(curPtX, plotY + plotH);
+      ctx.closePath();
+      ctx.fill();
+
+      // Area label (Ep)
+      if (curPtX > plotX + 40) {
+        ctx.fillStyle = '#0369A1';
+        ctx.font = '10px ui-monospace, Menlo, monospace';
+        ctx.fillText('Ep = ' + (0.5 * k * curDxClamped * curDxClamped).toFixed(3) + ' J', plotX + (curPtX - plotX) * 0.35, plotY + plotH - 10);
+      }
+    }
+
+    if (Math.abs(yVelocity) > 0.005) {
+      updateHUD();
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  draw(performance.now());
+})();
+</script>
+</body>
+</html>

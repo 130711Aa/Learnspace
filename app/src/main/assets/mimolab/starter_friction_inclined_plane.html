@@ -1,0 +1,457 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 320px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #0284C7; cursor: pointer; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Status:</span><span id="hudStatus" class="hud-val">Ekuilibrium (Diam)</span></div>
+    <div class="hud-row"><span>Komponen Berat (W‖):</span><span id="hudWpar" class="hud-val">24.5 N</span></div>
+    <div class="hud-row"><span>Gaya Gesek (f):</span><span id="hudFriction" class="hud-val">24.5 N</span></div>
+    <div class="hud-row"><span>Percepatan (a):</span><span id="hudAccel" class="hud-val">0.00 m/s²</span></div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Sudut Kemiringan (θ)</span><span class="val-badge" id="valAngle">30.0°</span></div>
+      <input type="range" id="rangeAngle" min="0" max="65" step="0.5" value="30">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Koef. Gesek Statis (μs)</span><span class="val-badge" id="valMus">0.50</span></div>
+      <input type="range" id="rangeMus" min="0" max="1.2" step="0.05" value="0.50">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Koef. Gesek Kinetis (μk)</span><span class="val-badge" id="valMuk">0.30</span></div>
+      <input type="range" id="rangeMuk" min="0" max="1.2" step="0.05" value="0.30">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Massa Benda (m)</span><span class="val-badge" id="valMass">5.0 kg</span></div>
+      <input type="range" id="rangeMass" min="1" max="25" step="0.5" value="5">
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnPlay" class="active">Jeda</button>
+      <button id="btnReset">Reset Balok</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      a = g · (sin θ - μk · cos θ) = 0.00 m/s²
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  // Params
+  let thetaDeg = 30;
+  let mus = 0.50;
+  let muk = 0.30;
+  let mass = 5.0;
+  const g = 9.81;
+
+  let isPlaying = true;
+  let s = 0.15; // normalized position along ramp (0 = top, 1 = bottom)
+  let velocity = 0;
+  let lastTime = performance.now();
+
+  // UI
+  const rangeAngle = document.getElementById('rangeAngle');
+  const rangeMus = document.getElementById('rangeMus');
+  const rangeMuk = document.getElementById('rangeMuk');
+  const rangeMass = document.getElementById('rangeMass');
+  const valAngle = document.getElementById('valAngle');
+  const valMus = document.getElementById('valMus');
+  const valMuk = document.getElementById('valMuk');
+  const valMass = document.getElementById('valMass');
+  const hudStatus = document.getElementById('hudStatus');
+  const hudWpar = document.getElementById('hudWpar');
+  const hudFriction = document.getElementById('hudFriction');
+  const hudAccel = document.getElementById('hudAccel');
+  const formulaPill = document.getElementById('formulaPill');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReset = document.getElementById('btnReset');
+
+  function resetBlock() {
+    s = 0.15;
+    velocity = 0;
+  }
+
+  rangeAngle.oninput = (e) => {
+    thetaDeg = parseFloat(e.target.value);
+    valAngle.textContent = thetaDeg.toFixed(1) + '°';
+    resetBlock();
+  };
+  rangeMus.oninput = (e) => {
+    mus = parseFloat(e.target.value);
+    if (muk > mus) { muk = mus; rangeMuk.value = mus; valMuk.textContent = muk.toFixed(2); }
+    valMus.textContent = mus.toFixed(2);
+    resetBlock();
+  };
+  rangeMuk.oninput = (e) => {
+    muk = parseFloat(e.target.value);
+    if (muk > mus) { mus = muk; rangeMus.value = muk; valMus.textContent = mus.toFixed(2); }
+    valMuk.textContent = muk.toFixed(2);
+    resetBlock();
+  };
+  rangeMass.oninput = (e) => {
+    mass = parseFloat(e.target.value);
+    valMass.textContent = mass.toFixed(1) + ' kg';
+    resetBlock();
+  };
+
+  btnPlay.onclick = () => {
+    isPlaying = !isPlaying;
+    btnPlay.textContent = isPlaying ? 'Jeda' : 'Lanjutkan';
+    btnPlay.classList.toggle('active', isPlaying);
+  };
+  btnReset.onclick = resetBlock;
+
+  // Touch / Mouse Dragging for Ramp Angle (Reverse-engineered from all-science-sims!)
+  let isDraggingRamp = false;
+  function getPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return { x: clientX - rect.left, y: clientY - rect.top };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const p = getPos(e);
+    const geom = getRampGeom();
+    if (Math.hypot(p.x - geom.topX, p.y - geom.topY) < 35) {
+      isDraggingRamp = true;
+      canvas.setPointerCapture(e.pointerId);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!isDraggingRamp) return;
+    const p = getPos(e);
+    const geom = getRampGeom();
+    const dx = p.x - geom.startX;
+    const dy = geom.groundY - p.y;
+    if (dx > 20 && dy > 0) {
+      const angle = Math.atan2(dy, dx) * 180 / Math.PI;
+      thetaDeg = Math.max(0, Math.min(65, angle));
+      rangeAngle.value = thetaDeg;
+      valAngle.textContent = thetaDeg.toFixed(1) + '°';
+      resetBlock();
+    }
+  });
+
+  canvas.addEventListener('pointerup', () => { isDraggingRamp = false; });
+  canvas.addEventListener('pointercancel', () => { isDraggingRamp = false; });
+
+  function getRampGeom() {
+    const groundY = height - 50;
+    const startX = Math.max(40, width * 0.12);
+    const rampLen = Math.min(width * 0.72, 600);
+    const rad = thetaDeg * Math.PI / 180;
+    const dx = rampLen * Math.cos(rad);
+    const dy = rampLen * Math.sin(rad);
+    const topX = startX + dx;
+    const topY = groundY - dy;
+    return { startX, groundY, topX, topY, rampLen, rad };
+  }
+
+  function drawArrow(fromX, fromY, toX, toY, color, label) {
+    const dx = toX - fromX;
+    const dy = toY - fromY;
+    const len = Math.hypot(dx, dy);
+    if (len < 4) return;
+    const angle = Math.atan2(dy, dx);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 2.5;
+
+    ctx.beginPath();
+    ctx.moveTo(fromX, fromY);
+    ctx.lineTo(toX, toY);
+    ctx.stroke();
+
+    const head = 9;
+    ctx.beginPath();
+    ctx.moveTo(toX, toY);
+    ctx.lineTo(toX - head * Math.cos(angle - Math.PI / 6), toY - head * Math.sin(angle - Math.PI / 6));
+    ctx.lineTo(toX - head * Math.cos(angle + Math.PI / 6), toY - head * Math.sin(angle + Math.PI / 6));
+    ctx.closePath();
+    ctx.fill();
+
+    if (label) {
+      ctx.font = 'bold 11px -apple-system, sans-serif';
+      ctx.fillStyle = '#0F172A';
+      ctx.fillText(label, toX + 6, toY + 4);
+    }
+  }
+
+  function step(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    const geom = getRampGeom();
+    const rad = geom.rad;
+    const cosTheta = Math.cos(rad);
+    const sinTheta = Math.sin(rad);
+
+    const W = mass * g;
+    const Wpar = W * sinTheta;
+    const Wperp = W * cosTheta;
+    const maxFs = mus * Wperp;
+
+    let accel = 0;
+    let friction = 0;
+    let statusText = "Ekuilibrium (Diam)";
+
+    if (velocity > 0.001 || Wpar > maxFs) {
+      friction = muk * Wperp;
+      accel = (Wpar - friction) / mass;
+      if (accel < 0 && velocity <= 0.001) { accel = 0; velocity = 0; }
+      statusText = "Meluncur Dipercepat";
+    } else {
+      friction = Wpar;
+      accel = 0;
+      velocity = 0;
+      statusText = "Ekuilibrium (Diam)";
+    }
+
+    if (isPlaying) {
+      if (s < 0.92) {
+        velocity += accel * dt;
+        s += (velocity * dt * 0.12);
+        if (s >= 0.92) { s = 0.92; velocity = 0; statusText = "Berhenti di Bawah"; }
+      }
+    }
+
+    // Update HUD
+    hudStatus.textContent = statusText;
+    hudWpar.textContent = Wpar.toFixed(1) + ' N';
+    hudFriction.textContent = friction.toFixed(1) + ' N';
+    hudAccel.textContent = accel.toFixed(2) + ' m/s²';
+    formulaPill.textContent = 'a = g · (sin(' + thetaDeg.toFixed(1) + '°) - ' + muk + ' · cos(' + thetaDeg.toFixed(1) + '°)) = ' + accel.toFixed(2) + ' m/s²';
+
+    // Clear with Clean White
+    ctx.clearRect(0, 0, width, height);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle Dot Grid
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
+    for (let x = 0; x < width; x += 24) {
+      for (let y = 0; y < height; y += 24) {
+        ctx.fillRect(x, y, 1.5, 1.5);
+      }
+    }
+
+    // Ground Line
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(0, geom.groundY, width, 4);
+
+    // Incline Ramp
+    ctx.beginPath();
+    ctx.moveTo(geom.startX, geom.groundY);
+    ctx.lineTo(geom.topX, geom.topY);
+    ctx.lineTo(geom.topX, geom.groundY);
+    ctx.closePath();
+    ctx.fillStyle = '#F8FAFC';
+    ctx.fill();
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Angle Arc
+    ctx.beginPath();
+    ctx.arc(geom.topX, geom.groundY, 32, Math.PI, Math.PI + rad);
+    ctx.strokeStyle = '#7C3AED';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.font = 'bold 12px -apple-system, sans-serif';
+    ctx.fillStyle = '#7C3AED';
+    ctx.fillText('θ = ' + thetaDeg.toFixed(1) + '°', geom.startX + 14, geom.groundY - 14);
+
+    // Interactive Drag Handle Indicator at Ramp Top
+    ctx.beginPath();
+    ctx.arc(geom.topX, geom.topY, 14, 0, Math.PI * 2);
+    ctx.fillStyle = isDraggingRamp ? '#0284C7' : 'rgba(2, 132, 199, 0.2)';
+    ctx.fill();
+    ctx.strokeStyle = '#0284C7';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Block
+    const blockSz = 40 + mass * 0.8;
+    // Position from top down towards bottom-left
+    const blockX = geom.topX - s * (geom.topX - geom.startX);
+    const blockY = geom.topY + s * (geom.groundY - geom.topY);
+
+    ctx.save();
+    ctx.translate(blockX, blockY);
+    ctx.rotate(rad);
+
+    ctx.fillStyle = '#0284C7';
+    ctx.fillRect(-blockSz / 2, -blockSz, blockSz, blockSz);
+    ctx.strokeStyle = '#0369A1';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-blockSz / 2, -blockSz, blockSz, blockSz);
+
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 11px -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(mass.toFixed(1) + ' kg', 0, -blockSz / 2 + 4);
+    ctx.restore();
+
+    // Vector FBD
+    const fScale = 1.4;
+    const fbdX = blockX - (blockSz / 2) * Math.sin(rad);
+    const fbdY = blockY - (blockSz / 2) * Math.cos(rad);
+
+    // 1. Gravity W (straight down in red)
+    drawArrow(fbdX, fbdY, fbdX, fbdY + W * fScale, '#DC2626', 'W (Berat)');
+    // 2. Normal Force N (perpendicular upward in green)
+    const nMag = Wperp * fScale;
+    const nx = fbdX - Math.sin(rad) * nMag;
+    const ny = fbdY - Math.cos(rad) * nMag;
+    drawArrow(fbdX, fbdY, nx, ny, '#059669', 'N (Normal)');
+    // 3. Friction f (up the ramp in amber)
+    const fMag = friction * fScale;
+    const fx = fbdX + Math.cos(rad) * fMag;
+    const fy = fbdY - Math.sin(rad) * fMag;
+    if (fMag > 1) {
+      drawArrow(fbdX, fbdY, fx, fy, '#D97706', 'f (Gesek)');
+    }
+
+    requestAnimationFrame(step);
+  }
+  requestAnimationFrame(step);
+})();
+</script>
+</body>
+</html>

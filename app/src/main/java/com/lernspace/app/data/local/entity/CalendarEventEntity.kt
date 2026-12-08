@@ -9,7 +9,9 @@ import androidx.room.PrimaryKey
     tableName = "calendar_events",
     indices = [
         Index("subjectId"),
-        Index("topicId")
+        Index("topicId"),
+        Index(value = ["isWeeklyClass", "dayOfWeek"]),
+        Index(value = ["isWeeklyClass", "dayOffset"])
     ],
     foreignKeys = [
         ForeignKey(

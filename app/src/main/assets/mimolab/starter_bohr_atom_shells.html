@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 320px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #element-card { position: absolute; top: 14px; right: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 2px solid #0284C7; border-radius: 12px; padding: 12px 16px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); text-align: center; pointer-events: none; z-index: 5; min-width: 110px; }
+  .el-z { font-size: 11px; font-weight: 700; color: #64748B; font-family: ui-monospace, Menlo, monospace; }
+  .el-symbol { font-size: 28px; font-weight: 800; color: #0284C7; line-height: 1.1; }
+  .el-name { font-size: 11px; font-weight: 600; color: #0F172A; }
+  .el-mass { font-size: 10px; color: #64748B; font-family: ui-monospace, Menlo, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #0284C7; cursor: pointer; }
+  select { width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Unsur:</span><span id="hudElem" class="hud-val">Natrium (Na)</span></div>
+    <div class="hud-row"><span>Konfigurasi Kulit:</span><span id="hudShells" class="hud-val">2, 8, 1</span></div>
+    <div class="hud-row"><span>Elektron Valensi:</span><span id="hudValence" class="hud-val" style="color: #D97706;">1 (Golongan IA)</span></div>
+    <div class="hud-row"><span>Jumlah Kulit:</span><span id="hudNumShells" class="hud-val">3 (Periode 3)</span></div>
+    <div class="hud-row"><span>Partikel Inti:</span><span id="hudNucleus" class="hud-val">11 p⁺, 12 n⁰</span></div>
+  </div>
+  <div id="element-card">
+    <div class="el-z" id="cardZ">11</div>
+    <div class="el-symbol" id="cardSymbol">Na</div>
+    <div class="el-name" id="cardName">Natrium</div>
+    <div class="el-mass" id="cardMass">22.99</div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Pilih Unsur (Z = 1..36)</span><span class="val-badge" id="valZBadge">Z = 11</span></div>
+      <select id="selectElement">
+        <option value="1">1 - Hidrogen (H)</option>
+        <option value="2">2 - Helium (He)</option>
+        <option value="3">3 - Litium (Li)</option>
+        <option value="6">6 - Karbon (C)</option>
+        <option value="7">7 - Nitrogen (N)</option>
+        <option value="8">8 - Oksigen (O)</option>
+        <option value="9">9 - Fluor (F)</option>
+        <option value="10">10 - Neon (Ne)</option>
+        <option value="11" selected>11 - Natrium (Na)</option>
+        <option value="12">12 - Magnesium (Mg)</option>
+        <option value="13">13 - Aluminium (Al)</option>
+        <option value="14">14 - Silikon (Si)</option>
+        <option value="15">15 - Fosfor (P)</option>
+        <option value="16">16 - Belerang (S)</option>
+        <option value="17">17 - Klorin (Cl)</option>
+        <option value="18">18 - Argon (Ar)</option>
+        <option value="19">19 - Kalium (K)</option>
+        <option value="20">20 - Kalsium (Ca)</option>
+        <option value="26">26 - Besi (Fe)</option>
+        <option value="29">29 - Tembaga (Cu)</option>
+        <option value="35">35 - Bromin (Br)</option>
+        <option value="36">36 - Kripton (Kr)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Nomor Atom (Z)</span><span class="val-badge" id="valSliderZ">Z = 11</span></div>
+      <input type="range" id="rangeZ" min="1" max="36" step="1" value="11">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Kecepatan Orbit</span><span class="val-badge" id="valSpeed">1.0×</span></div>
+      <input type="range" id="rangeSpeed" min="0.2" max="2.5" step="0.1" value="1.0">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Animasi Gerak</span><span class="val-badge" id="valPlay">Berputar</span></div>
+      <div class="btn-group">
+        <button id="btnPlay" class="active" style="flex:1;">Jeda</button>
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnReset">Reset Default</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      Kapasitas Maksimal Kulit ke-n: 2n² (K=2, L=8, M=18, N=32)
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  // Periodic Table Data (Z = 1..36)
+  const ELEMENTS_DATA = [
+    null,
+    { z: 1, s: 'H', name: 'Hidrogen', m: 1.008, grp: 'IA', per: 1, n: 0 },
+    { z: 2, s: 'He', name: 'Helium', m: 4.003, grp: 'VIIIA', per: 1, n: 2 },
+    { z: 3, s: 'Li', name: 'Litium', m: 6.94, grp: 'IA', per: 2, n: 4 },
+    { z: 4, s: 'Be', name: 'Berilium', m: 9.012, grp: 'IIA', per: 2, n: 5 },
+    { z: 5, s: 'B', name: 'Boron', m: 10.81, grp: 'IIIA', per: 2, n: 6 },
+    { z: 6, s: 'C', name: 'Karbon', m: 12.01, grp: 'IVA', per: 2, n: 6 },
+    { z: 7, s: 'N', name: 'Nitrogen', m: 14.01, grp: 'VA', per: 2, n: 7 },
+    { z: 8, s: 'O', name: 'Oksigen', m: 16.00, grp: 'VIA', per: 2, n: 8 },
+    { z: 9, s: 'F', name: 'Fluorin', m: 19.00, grp: 'VIIA', per: 2, n: 10 },
+    { z: 10, s: 'Ne', name: 'Neon', m: 20.18, grp: 'VIIIA', per: 2, n: 10 },
+    { z: 11, s: 'Na', name: 'Natrium', m: 22.99, grp: 'IA', per: 3, n: 12 },
+    { z: 12, s: 'Mg', name: 'Magnesium', m: 24.31, grp: 'IIA', per: 3, n: 12 },
+    { z: 13, s: 'Al', name: 'Aluminium', m: 26.98, grp: 'IIIA', per: 3, n: 14 },
+    { z: 14, s: 'Si', name: 'Silikon', m: 28.09, grp: 'IVA', per: 3, n: 14 },
+    { z: 15, s: 'P', name: 'Fosfor', m: 30.97, grp: 'VA', per: 3, n: 16 },
+    { z: 16, s: 'S', name: 'Belerang', m: 32.06, grp: 'VIA', per: 3, n: 16 },
+    { z: 17, s: 'Cl', name: 'Klorin', m: 35.45, grp: 'VIIA', per: 3, n: 18 },
+    { z: 18, s: 'Ar', name: 'Argon', m: 39.95, grp: 'VIIIA', per: 3, n: 22 },
+    { z: 19, s: 'K', name: 'Kalium', m: 39.10, grp: 'IA', per: 4, n: 20 },
+    { z: 20, s: 'Ca', name: 'Kalsium', m: 40.08, grp: 'IIA', per: 4, n: 20 },
+    { z: 21, s: 'Sc', name: 'Skandium', m: 44.96, grp: 'IIIB', per: 4, n: 24 },
+    { z: 22, s: 'Ti', name: 'Titanium', m: 47.87, grp: 'IVB', per: 4, n: 26 },
+    { z: 23, s: 'V', name: 'Vanadium', m: 50.94, grp: 'VB', per: 4, n: 28 },
+    { z: 24, s: 'Cr', name: 'Kromium', m: 52.00, grp: 'VIB', per: 4, n: 28 },
+    { z: 25, s: 'Mn', name: 'Mangan', m: 54.94, grp: 'VIIB', per: 4, n: 30 },
+    { z: 26, s: 'Fe', name: 'Besi', m: 55.85, grp: 'VIIIB', per: 4, n: 30 },
+    { z: 27, s: 'Co', name: 'Kobalt', m: 58.93, grp: 'VIIIB', per: 4, n: 32 },
+    { z: 28, s: 'Ni', name: 'Nikel', m: 58.69, grp: 'VIIIB', per: 4, n: 31 },
+    { z: 29, s: 'Cu', name: 'Tembaga', m: 63.55, grp: 'IB', per: 4, n: 35 },
+    { z: 30, s: 'Zn', name: 'Seng', m: 65.38, grp: 'IIB', per: 4, n: 35 },
+    { z: 31, s: 'Ga', name: 'Galium', m: 69.72, grp: 'IIIA', per: 4, n: 39 },
+    { z: 32, s: 'Ge', name: 'Germanium', m: 72.63, grp: 'IVA', per: 4, n: 41 },
+    { z: 33, s: 'As', name: 'Arsen', m: 74.92, grp: 'VA', per: 4, n: 42 },
+    { z: 34, s: 'Se', name: 'Selenium', m: 78.97, grp: 'VIA', per: 4, n: 45 },
+    { z: 35, s: 'Br', name: 'Bromin', m: 79.90, grp: 'VIIA', per: 4, n: 45 },
+    { z: 36, s: 'Kr', name: 'Kripton', m: 83.80, grp: 'VIIIA', per: 4, n: 48 }
+  ];
+
+  // Shell electron occupancy calculation
+  const SUBSHELLS = [
+    { n: 1, cap: 2 }, { n: 2, cap: 2 }, { n: 2, cap: 6 },
+    { n: 3, cap: 2 }, { n: 3, cap: 6 }, { n: 4, cap: 2 },
+    { n: 3, cap: 10 }, { n: 4, cap: 6 }
+  ];
+  const EXCEPTIONS = { 24: [4, 3], 29: [4, 3] }; // Cr, Cu Aufbau exceptions
+
+  function getShells(z) {
+    const perN = [];
+    let rem = z;
+    for (let i = 0; i < SUBSHELLS.length; i++) {
+      if (rem <= 0) break;
+      const sub = SUBSHELLS[i];
+      const take = Math.min(rem, sub.cap);
+      perN[sub.n - 1] = (perN[sub.n - 1] || 0) + take;
+      rem -= take;
+    }
+    if (EXCEPTIONS[z]) {
+      const ex = EXCEPTIONS[z];
+      perN[ex[0] - 1] -= 1;
+      perN[ex[1] - 1] += 1;
+    }
+    return perN.map((c) => c || 0);
+  }
+
+  // Params
+  let currentZ = 11;
+  let animSpeed = 1.0;
+  let isPlaying = true;
+  let simTime = 0;
+
+  // DOM
+  const selectElement = document.getElementById('selectElement');
+  const rangeZ = document.getElementById('rangeZ');
+  const rangeSpeed = document.getElementById('rangeSpeed');
+  const valZBadge = document.getElementById('valZBadge');
+  const valSliderZ = document.getElementById('valSliderZ');
+  const valSpeed = document.getElementById('valSpeed');
+  const valPlay = document.getElementById('valPlay');
+  const hudElem = document.getElementById('hudElem');
+  const hudShells = document.getElementById('hudShells');
+  const hudValence = document.getElementById('hudValence');
+  const hudNumShells = document.getElementById('hudNumShells');
+  const hudNucleus = document.getElementById('hudNucleus');
+  const cardZ = document.getElementById('cardZ');
+  const cardSymbol = document.getElementById('cardSymbol');
+  const cardName = document.getElementById('cardName');
+  const cardMass = document.getElementById('cardMass');
+  const formulaPill = document.getElementById('formulaPill');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnReset = document.getElementById('btnReset');
+
+  const shellNames = ['K', 'L', 'M', 'N'];
+
+  function updateHUD() {
+    const el = ELEMENTS_DATA[currentZ];
+    const shells = getShells(currentZ);
+    const valenceElectrons = shells[shells.length - 1];
+
+    valZBadge.textContent = 'Z = ' + currentZ;
+    valSliderZ.textContent = 'Z = ' + currentZ;
+    valSpeed.textContent = animSpeed.toFixed(1) + '×';
+
+    hudElem.textContent = el.name + ' (' + el.s + ')';
+    hudShells.textContent = shells.join(', ') + ' (' + shells.map((n, i) => shellNames[i] + '=' + n).join(' ') + ')';
+    hudValence.textContent = valenceElectrons + ' (Golongan ' + el.grp + ')';
+    hudNumShells.textContent = shells.length + ' Kulit (Periode ' + el.per + ')';
+    hudNucleus.textContent = el.z + ' p⁺, ' + el.n + ' n⁰ (Massa ≈ ' + Math.round(el.m) + ')';
+
+    cardZ.textContent = el.z;
+    cardSymbol.textContent = el.s;
+    cardName.textContent = el.name;
+    cardMass.textContent = el.m.toFixed(2);
+
+    formulaPill.textContent = 'Konfigurasi Bohr ' + el.s + ' [Z=' + el.z + ']: ' + shells.join('-') + ' | e⁻ Valensi = ' + valenceElectrons;
+  }
+  updateHUD();
+
+  function setZ(z) {
+    currentZ = z;
+    rangeZ.value = z;
+    selectElement.value = z;
+    updateHUD();
+  }
+
+  selectElement.onchange = (e) => { setZ(parseInt(e.target.value)); };
+  rangeZ.oninput = (e) => { setZ(parseInt(e.target.value)); };
+  rangeSpeed.oninput = (e) => {
+    animSpeed = parseFloat(e.target.value);
+    valSpeed.textContent = animSpeed.toFixed(1) + '×';
+  };
+
+  btnPlay.onclick = () => {
+    isPlaying = !isPlaying;
+    btnPlay.textContent = isPlaying ? 'Jeda' : 'Lanjut';
+    btnPlay.classList.toggle('active', isPlaying);
+    valPlay.textContent = isPlaying ? 'Berputar' : 'Dijeda';
+  };
+
+  btnReset.onclick = () => {
+    setZ(11); // Natrium default
+    animSpeed = 1.0;
+    isPlaying = true;
+    rangeSpeed.value = 1.0;
+    btnPlay.textContent = 'Jeda';
+    btnPlay.classList.add('active');
+    updateHUD();
+  };
+
+  // Draw loop
+  let lastTime = performance.now();
+  function draw(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000);
+    lastTime = ts;
+
+    if (isPlaying) {
+      simTime += dt * animSpeed;
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    const cx = width / 2;
+    const cy = height / 2;
+    const shells = getShells(currentZ);
+    const numShells = shells.length;
+
+    // Available radius
+    const maxR = Math.min(width * 0.45, height * 0.44);
+    const baseR = Math.max(38, maxR / (numShells + 1.2));
+    const stepR = (maxR - baseR) / Math.max(1, numShells - 0.4);
+
+    // 1. Orbital Ring Paths
+    for (let s = 0; s < numShells; s++) {
+      const r = baseR + s * stepR;
+      ctx.strokeStyle = '#E2E8F0';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Shell letter label (K, L, M, N)
+      ctx.fillStyle = '#94A3B8';
+      ctx.font = 'bold 10px ui-monospace, Menlo, monospace';
+      ctx.fillText('Kulit ' + shellNames[s] + ' (n=' + (s + 1) + ')', cx + r + 6, cy - 4);
+    }
+
+    // 2. Central Nucleus (Protons + Neutrons)
+    const el = ELEMENTS_DATA[currentZ];
+    const nucRadius = Math.max(18, Math.min(26, 16 + Math.sqrt(currentZ)));
+
+    // Outer glow
+    const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy, nucRadius * 1.5);
+    grad.addColorStop(0, 'rgba(239, 68, 68, 0.25)');
+    grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, nucRadius * 1.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Nucleus Core
+    ctx.fillStyle = '#EF4444';
+    ctx.beginPath();
+    ctx.arc(cx, cy, nucRadius, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#DC2626';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Nucleus text
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold ' + (nucRadius > 20 ? 11 : 9) + 'px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('+' + el.z, cx, cy + (nucRadius > 20 ? 4 : 3));
+    ctx.textAlign = 'left';
+
+    // 3. Orbiting Electrons
+    for (let s = 0; s < numShells; s++) {
+      const r = baseR + s * stepR;
+      const count = shells[s];
+      const isValence = (s === numShells - 1);
+
+      // Keplerian/Bohr angular velocity: inner faster, outer slower
+      const omega = (1.5 / Math.pow(s + 1, 0.75)) * (s % 2 === 0 ? 1 : -1);
+      const phase = simTime * omega;
+
+      for (let e = 0; e < count; e++) {
+        const ang = (e / count) * Math.PI * 2 + phase;
+        const ex = cx + Math.cos(ang) * r;
+        const ey = cy + Math.sin(ang) * r;
+
+        // Electron circle
+        const elecR = isValence ? 5.5 : 4.5;
+        ctx.fillStyle = isValence ? '#D97706' : '#0284C7';
+        ctx.beginPath();
+        ctx.arc(ex, ey, elecR, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Glow ring for valence electrons
+        if (isValence) {
+          ctx.strokeStyle = 'rgba(217, 119, 6, 0.4)';
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(ex, ey, elecR + 2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.arc(ex, ey, elecR, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    }
+
+    requestAnimationFrame(draw);
+  }
+
+  draw(performance.now());
+})();
+</script>
+</body>
+</html>

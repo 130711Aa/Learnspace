@@ -1,0 +1,420 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 320px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #D97706; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #D97706; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #D97706; cursor: pointer; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Status Saklar:</span><span id="hudSwitch" class="hud-val">Tertutup (Arus Mengalir)</span></div>
+    <div class="hud-row"><span>Tegangan (V):</span><span id="hudVolt" class="hud-val">9.0 V</span></div>
+    <div class="hud-row"><span>Hambatan (R):</span><span id="hudRes" class="hud-val">10.0 Ω</span></div>
+    <div class="hud-row"><span>Kuat Arus (I):</span><span id="hudCurr" class="hud-val">0.90 A</span></div>
+    <div class="hud-row"><span>Daya Lampu (P):</span><span id="hudPower" class="hud-val">8.10 W</span></div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Tegangan Baterai (V)</span><span class="val-badge" id="valVolt">9.0 V</span></div>
+      <input type="range" id="rangeVolt" min="1.5" max="24.0" step="0.5" value="9.0">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Hambatan Lampu (R)</span><span class="val-badge" id="valRes">10.0 Ω</span></div>
+      <input type="range" id="rangeRes" min="2.0" max="50.0" step="1.0" value="10.0">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Jumlah Lampu</span><span class="val-badge" id="valBulbs">1 Lampu</span></div>
+      <input type="range" id="rangeBulbs" min="1" max="3" step="1" value="1">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Arah Aliran</span><span class="val-badge" id="valFlow">Elektron (e⁻)</span></div>
+      <div class="btn-group">
+        <button id="btnSwitch" class="active" style="flex:1;">Buka Saklar</button>
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnReset">Reset Default</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      Hukum Ohm: I = V / R = 9.0 V / 10.0 Ω = 0.90 A | P = V · I = 8.10 W
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  // Params
+  let voltage = 9.0;
+  let resistance = 10.0;
+  let numBulbs = 1;
+  let isSwitchClosed = true;
+  let electronPhase = 0;
+
+  // DOM
+  const rangeVolt = document.getElementById('rangeVolt');
+  const rangeRes = document.getElementById('rangeRes');
+  const rangeBulbs = document.getElementById('rangeBulbs');
+  const valVolt = document.getElementById('valVolt');
+  const valRes = document.getElementById('valRes');
+  const valBulbs = document.getElementById('valBulbs');
+  const hudSwitch = document.getElementById('hudSwitch');
+  const hudVolt = document.getElementById('hudVolt');
+  const hudRes = document.getElementById('hudRes');
+  const hudCurr = document.getElementById('hudCurr');
+  const hudPower = document.getElementById('hudPower');
+  const formulaPill = document.getElementById('formulaPill');
+  const btnSwitch = document.getElementById('btnSwitch');
+  const btnReset = document.getElementById('btnReset');
+
+  function updateHUD() {
+    valVolt.textContent = voltage.toFixed(1) + ' V';
+    valRes.textContent = resistance.toFixed(1) + ' Ω';
+    valBulbs.textContent = numBulbs + ' Lampu (Seri)';
+
+    const totalR = resistance * numBulbs;
+    const current = isSwitchClosed ? (voltage / totalR) : 0;
+    const power = isSwitchClosed ? (voltage * current) : 0;
+
+    hudSwitch.textContent = isSwitchClosed ? 'Tertutup (Arus Mengalir)' : 'Terbuka (Rangkaian Terputus)';
+    hudSwitch.style.color = isSwitchClosed ? '#059669' : '#DC2626';
+    hudVolt.textContent = voltage.toFixed(1) + ' V';
+    hudRes.textContent = totalR.toFixed(1) + ' Ω';
+    hudCurr.textContent = current.toFixed(2) + ' A';
+    hudPower.textContent = power.toFixed(2) + ' W';
+
+    formulaPill.textContent = 'Hukum Ohm: I = V / R = ' + voltage.toFixed(1) + ' V / ' + totalR.toFixed(1) + ' Ω = ' + current.toFixed(2) + ' A | P = ' + power.toFixed(2) + ' W';
+  }
+  updateHUD();
+
+  rangeVolt.oninput = (e) => { voltage = parseFloat(e.target.value); updateHUD(); };
+  rangeRes.oninput = (e) => { resistance = parseFloat(e.target.value); updateHUD(); };
+  rangeBulbs.oninput = (e) => { numBulbs = parseInt(e.target.value); updateHUD(); };
+
+  btnSwitch.onclick = () => {
+    isSwitchClosed = !isSwitchClosed;
+    btnSwitch.textContent = isSwitchClosed ? 'Buka Saklar' : 'Tutup Saklar';
+    btnSwitch.classList.toggle('active', isSwitchClosed);
+    updateHUD();
+  };
+
+  btnReset.onclick = () => {
+    voltage = 9.0;
+    resistance = 10.0;
+    numBulbs = 1;
+    isSwitchClosed = true;
+    rangeVolt.value = 9.0;
+    rangeRes.value = 10.0;
+    rangeBulbs.value = 1;
+    btnSwitch.textContent = 'Buka Saklar';
+    btnSwitch.classList.add('active');
+    updateHUD();
+  };
+
+  // Draw loop
+  let lastTime = performance.now();
+  function draw(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000);
+    lastTime = ts;
+
+    const totalR = resistance * numBulbs;
+    const current = isSwitchClosed ? (voltage / totalR) : 0;
+
+    if (isSwitchClosed && current > 0) {
+      electronPhase = (electronPhase + dt * current * 3.5) % 1.0;
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Subtle dot grid
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
+    for (let x = 20; x < width; x += 24) {
+      for (let y = 20; y < height; y += 24) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    // Circuit Layout Rectangle
+    const padX = Math.max(70, width * 0.12);
+    const padY = Math.max(50, height * 0.14);
+    const cW = width - padX * 2;
+    const cH = height - padY * 2 - 20;
+
+    const leftX = padX;
+    const rightX = padX + cW;
+    const topY = padY;
+    const bottomY = padY + cH;
+
+    // Draw Copper Wires
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    // Top wire
+    ctx.moveTo(leftX, topY); ctx.lineTo(rightX, topY);
+    // Right wire
+    ctx.lineTo(rightX, bottomY);
+    // Bottom wire
+    ctx.lineTo(leftX, bottomY);
+    // Left wire
+    ctx.lineTo(leftX, topY);
+    ctx.stroke();
+
+    // Active Current Flow Wire Glow
+    if (isSwitchClosed && current > 0) {
+      const glowAlpha = Math.min(0.8, 0.2 + (current / 2.4) * 0.6);
+      ctx.strokeStyle = 'rgba(217, 119, 6, ' + glowAlpha + ')';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+    }
+
+    // Moving Electrons in Circuit Wire
+    if (isSwitchClosed && current > 0) {
+      const perimeter = 2 * (cW + cH);
+      const numElectrons = 36;
+      ctx.fillStyle = '#0284C7';
+      for (let i = 0; i < numElectrons; i++) {
+        let dist = ((i / numElectrons + electronPhase) % 1.0) * perimeter;
+        let ex = leftX, ey = topY;
+        if (dist < cW) { // Top wire (left -> right)
+          ex = leftX + dist; ey = topY;
+        } else if (dist < cW + cH) { // Right wire (top -> bottom)
+          ex = rightX; ey = topY + (dist - cW);
+        } else if (dist < 2 * cW + cH) { // Bottom wire (right -> left)
+          ex = rightX - (dist - (cW + cH)); ey = bottomY;
+        } else { // Left wire (bottom -> top)
+          ex = leftX; ey = bottomY - (dist - (2 * cW + cH));
+        }
+        ctx.beginPath();
+        ctx.arc(ex, ey, 3.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // 1. Draw Battery on Left Wire
+    const batY = (topY + bottomY) / 2;
+    const batW = 40, batH = 65;
+    ctx.fillStyle = '#0F172A';
+    ctx.fillRect(leftX - batW / 2, batY - batH / 2, batW, batH);
+    // Battery terminal caps
+    ctx.fillStyle = '#D97706';
+    ctx.fillRect(leftX - 8, batY - batH / 2 - 6, 16, 6); // + top cap
+    // Battery Label
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 11px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    ctx.fillText('+', leftX, batY - 14);
+    ctx.fillText('-', leftX, batY + 22);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+    ctx.fillText(voltage.toFixed(1) + ' V', leftX - 42, batY + 4);
+
+    // 2. Draw Switch on Top Wire
+    const swX = (leftX + rightX) / 2 - 60;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(swX - 25, topY - 10, 50, 20); // clear wire gap
+    // Terminals
+    ctx.fillStyle = '#475569';
+    ctx.beginPath(); ctx.arc(swX - 18, topY, 4, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.arc(swX + 18, topY, 4, 0, Math.PI * 2); ctx.fill();
+    // Blade
+    ctx.strokeStyle = '#0F172A';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(swX - 18, topY);
+    if (isSwitchClosed) {
+      ctx.lineTo(swX + 18, topY);
+    } else {
+      ctx.lineTo(swX + 10, topY - 24); // open 35 deg
+    }
+    ctx.stroke();
+    ctx.fillStyle = '#64748B';
+    ctx.font = '10px ui-monospace, monospace';
+    ctx.fillText(isSwitchClosed ? 'Saklar ON' : 'Saklar OFF', swX, topY - 16);
+
+    // 3. Draw Light Bulbs on Bottom Wire
+    for (let b = 0; b < numBulbs; b++) {
+      const spacing = cW / (numBulbs + 1);
+      const bulbX = leftX + spacing * (b + 1);
+      const bulbY = bottomY;
+
+      // Glow Aura when lit
+      if (isSwitchClosed && current > 0) {
+        const pNorm = Math.min(1.0, current * (voltage / totalR) / 1.5);
+        const glowR = 25 + pNorm * 35;
+        const grad = ctx.createRadialGradient(bulbX, bulbY, 4, bulbX, bulbY, glowR);
+        grad.addColorStop(0, 'rgba(251, 191, 36, ' + (0.4 + pNorm * 0.5) + ')');
+        grad.addColorStop(1, 'rgba(251, 191, 36, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(bulbX, bulbY, glowR, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Bulb Glass Globe
+      ctx.fillStyle = (isSwitchClosed && current > 0) ? '#FDE68A' : '#F1F5F9';
+      ctx.beginPath();
+      ctx.arc(bulbX, bulbY, 18, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#94A3B8';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Filament
+      ctx.strokeStyle = (isSwitchClosed && current > 0) ? '#D97706' : '#64748B';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(bulbX - 6, bulbY + 12);
+      ctx.lineTo(bulbX - 4, bulbY - 4);
+      ctx.lineTo(bulbX, bulbY + 2);
+      ctx.lineTo(bulbX + 4, bulbY - 4);
+      ctx.lineTo(bulbX + 6, bulbY + 12);
+      ctx.stroke();
+
+      // Bulb Base Mount
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(bulbX - 10, bulbY + 14, 20, 8);
+
+      // Label below bulb
+      ctx.fillStyle = '#0F172A';
+      ctx.font = '11px ui-monospace, Menlo, monospace';
+      ctx.fillText(resistance.toFixed(1) + ' Ω', bulbX, bulbY + 36);
+    }
+
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

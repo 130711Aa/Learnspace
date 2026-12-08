@@ -1053,7 +1053,7 @@ object HandwrittenNoteRecognizer {
         if (!GeminiApiClient.isConfigured()) {
             return@withContext HandwritingRecognitionResult(
                 text = "",
-                sourceLabel = "Gemini API Key belum diatur di Pengaturan. Masukkan API Key gratis untuk membaca tulisan tangan dengan AI."
+                sourceLabel = "Layanan Learnspace Vision AI sedang tidak tersedia untuk membaca tulisan tangan."
             )
         }
 
@@ -1076,7 +1076,7 @@ object HandwrittenNoteRecognizer {
         topicTitle: String
     ): Result<HandwritingRecognitionResult> = withContext(Dispatchers.IO) {
         if (!GeminiApiClient.isConfigured()) {
-            return@withContext Result.failure(IllegalStateException("Gemini API Key belum diatur di Settings."))
+            return@withContext Result.failure(IllegalStateException("Layanan Learnspace Vision AI sedang tidak tersedia."))
         }
         val strokeCount = countHandwrittenStrokes(pages)
         if (strokeCount == 0) {
@@ -1088,7 +1088,7 @@ object HandwrittenNoteRecognizer {
         val cacheKey = "$cacheKeyId#$strokeCount#${GeminiApiClient.selectedModelId}"
         visionTextCache.get(cacheKey)?.let { cached ->
             return@withContext Result.success(
-                HandwritingRecognitionResult(cached, "Tulisan tangan (${GeminiApiClient.selectedModelId} Vision)")
+                HandwritingRecognitionResult(cached, "Tulisan tangan (Learnspace Vision AI)")
             )
         }
 
@@ -1125,7 +1125,7 @@ object HandwrittenNoteRecognizer {
                 }
                 HandwritingRecognitionResult(
                     text = cleaned,
-                    sourceLabel = "Tulisan tangan dibaca via ${GeminiApiClient.selectedModelId} Vision"
+                    sourceLabel = "Tulisan tangan dibaca via Learnspace Vision AI"
                 )
             }
         } finally {

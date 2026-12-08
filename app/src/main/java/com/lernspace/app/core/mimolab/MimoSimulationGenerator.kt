@@ -166,7 +166,7 @@ Respond ONLY with a single valid JSON object, no introductory or trailing commen
     ): Result<MimoSimulation> {
         if (!GeminiApiClient.isConfigured()) {
             return Result.failure(
-                IllegalStateException("Gemini API Key belum diatur. Silakan atur API Key di menu Settings untuk mengaktifkan Mimo Lab.")
+                IllegalStateException("Layanan Learnspace Cloud AI sedang tidak tersedia untuk membuat simulasi Mimo Lab.")
             )
         }
 

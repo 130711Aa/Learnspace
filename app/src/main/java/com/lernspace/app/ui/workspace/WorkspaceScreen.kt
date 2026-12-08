@@ -43,6 +43,7 @@ import com.lernspace.app.core.document.DocumentToPdfConverter
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.NoteStorageManager
+import com.lernspace.app.data.local.NoteThumbnailCache
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.cover.CoverPalette
@@ -683,7 +684,11 @@ private fun WorkspaceNoteCard(
             withContext(Dispatchers.IO) {
                 val file = NoteStorageManager.getCoverFile(context, note.id)
                 if (file.exists()) {
-                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                    NoteThumbnailCache.getOrLoad(
+                        cacheKey = "cover_${note.id}_${file.lastModified()}",
+                        file = file,
+                        maxDim = 540
+                    )
                 } else {
                     null
                 }
@@ -703,7 +708,11 @@ private fun WorkspaceNoteCard(
             withContext(Dispatchers.IO) {
                 val file = NoteStorageManager.getThumbnailFile(context, note.id)
                 if (file.exists()) {
-                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                    NoteThumbnailCache.getOrLoad(
+                        cacheKey = "thumb_${note.id}_${file.lastModified()}",
+                        file = file,
+                        maxDim = 540
+                    )
                 } else {
                     null
                 }
@@ -724,7 +733,11 @@ private fun WorkspaceNoteCard(
             withContext(Dispatchers.IO) {
                 val file = NoteStorageManager.getCoverStrokesFile(context, note.id)
                 if (file.exists()) {
-                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                    NoteThumbnailCache.getOrLoad(
+                        cacheKey = "strokes_${note.id}_${file.lastModified()}",
+                        file = file,
+                        maxDim = 540
+                    )
                 } else {
                     null
                 }
@@ -1449,13 +1462,7 @@ private fun CoverPickerSection(
     val customPreviewBitmap by produceState<ImageBitmap?>(initialValue = null, customCoverUri) {
         value = if (customCoverUri != null) {
             withContext(Dispatchers.IO) {
-                try {
-                    context.contentResolver.openInputStream(customCoverUri)?.use { stream ->
-                        android.graphics.BitmapFactory.decodeStream(stream)?.asImageBitmap()
-                    }
-                } catch (_: Exception) {
-                    null
-                }
+                NoteThumbnailCache.decodeSampledUri(context, customCoverUri, maxDim = 600)
             }
         } else {
             null

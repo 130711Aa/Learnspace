@@ -587,7 +587,7 @@ fun QuizScreen() {
                         enabled = !isGenerating && !isRecognizingInk && !isExtractingDoc && hasEnoughBaseContent,
                         onClick = {
                             if (!GeminiApiClient.isConfigured()) {
-                                errorMsg = "Gemini API Key belum diatur di Pengaturan."
+                                errorMsg = "Layanan Learnspace Cloud AI sedang tidak tersedia. Periksa koneksi internet kamu."
                                 return@Button
                             }
                             errorMsg = null

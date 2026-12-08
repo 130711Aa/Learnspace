@@ -1,0 +1,466 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 340px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #7C3AED; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #7C3AED; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #7C3AED; cursor: pointer; }
+  select { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 6px 8px; font-size: 12px; font-weight: 600; color: #0F172A; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+  .badge-part { display: inline-block; padding: 2px 8px; background: #EDE9FE; color: #6D28D9; border-radius: 4px; font-weight: 600; font-size: 11px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Lebar Partisi (Δx):</span><span id="hudDx" class="hud-val">0.250</span></div>
+    <div class="hud-row"><span>Luas Aproksimasi (S_N):</span><span id="hudApprox" class="hud-val">3.000</span></div>
+    <div class="hud-row"><span>Luas Eksak (∫ f(x)dx):</span><span id="hudExact" class="hud-val">3.000</span></div>
+    <div class="hud-row"><span>Galat / Error Absolut:</span><span id="hudError" class="hud-val">0.00%</span></div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Fungsi Matematika</span></div>
+      <select id="selectFunc">
+        <option value="parab" selected>f(x) = x²</option>
+        <option value="cubic">f(x) = x³ - x</option>
+        <option value="sine">f(x) = sin(x)</option>
+        <option value="bell">f(x) = e^(-x²)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Metode Partisi</span></div>
+      <select id="selectRule">
+        <option value="left" selected>Jumlah Riemann Kiri (Left)</option>
+        <option value="right">Jumlah Riemann Kanan (Right)</option>
+        <option value="midpoint">Titik Tengah (Midpoint)</option>
+        <option value="trapezoid">Aturan Trapesium (Trapezoid)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Jumlah Partisi (N)</span><span class="val-badge" id="valN">12</span></div>
+      <input type="range" id="rangeN" min="2" max="64" step="1" value="12">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Batas Integrasi [a, b]</span><span class="val-badge" id="valBounds">[-1.0, 2.0]</span></div>
+      <div style="font-size: 11px; color: #64748B; padding-top: 4px;">*Geser titik pegangan bulat a & b di sumbu X</div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <span class="badge-part">Kalkulus Integral Riemann</span>
+    <div class="formula-box" id="formulaPill">
+      lim (N→∞) Σ f(x_i) Δx = ∫_a^b f(x) dx
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  const FUNCS = {
+    parab: {
+      label: 'f(x) = x²',
+      f: (x) => x * x,
+      integral: (a, b) => (b ** 3 - a ** 3) / 3
+    },
+    cubic: {
+      label: 'f(x) = x³ - x',
+      f: (x) => x * x * x - x,
+      integral: (a, b) => (b ** 4 - a ** 4) / 4 - (b * b - a * a) / 2
+    },
+    sine: {
+      label: 'f(x) = sin(x)',
+      f: (x) => Math.sin(x),
+      integral: (a, b) => -Math.cos(b) + Math.cos(a)
+    },
+    bell: {
+      label: 'f(x) = e^(-x²)',
+      f: (x) => Math.exp(-x * x),
+      integral: null // Gaussian numerical fallback
+    }
+  };
+
+  let funcKey = 'parab';
+  let rule = 'left';
+  let N = 12;
+  let boundA = -1.0;
+  let boundB = 2.0;
+
+  const selectFunc = document.getElementById('selectFunc');
+  const selectRule = document.getElementById('selectRule');
+  const rangeN = document.getElementById('rangeN');
+  const valN = document.getElementById('valN');
+  const valBounds = document.getElementById('valBounds');
+  const hudDx = document.getElementById('hudDx');
+  const hudApprox = document.getElementById('hudApprox');
+  const hudExact = document.getElementById('hudExact');
+  const hudError = document.getElementById('hudError');
+  const formulaPill = document.getElementById('formulaPill');
+
+  const X_MIN = -3, X_MAX = 3, Y_MIN = -2, Y_MAX = 8;
+  function w2sX(x) { return 50 + ((x - X_MIN) / (X_MAX - X_MIN)) * (width - 80); }
+  function w2sY(y) { return 30 + ((Y_MAX - y) / (Y_MAX - Y_MIN)) * (height - 70); }
+  function s2wX(sx) { return X_MIN + ((sx - 50) / (width - 80)) * (X_MAX - X_MIN); }
+
+  function computeIntegral(a, b) {
+    const fObj = FUNCS[funcKey];
+    if (fObj.integral) return fObj.integral(a, b);
+    // Simpson's rule for Gaussian bell curve
+    const steps = 1000;
+    const h = (b - a) / steps;
+    let sum = fObj.f(a) + fObj.f(b);
+    for (let i = 1; i < steps; i++) {
+      const x = a + i * h;
+      sum += (i % 2 === 0 ? 2 : 4) * fObj.f(x);
+    }
+    return (sum * h) / 3;
+  }
+
+  function computeRiemannSum() {
+    const f = FUNCS[funcKey].f;
+    const dx = (boundB - boundA) / N;
+    let s = 0;
+    for (let i = 0; i < N; i++) {
+      const xi = boundA + i * dx;
+      let y;
+      if (rule === 'left') y = f(xi);
+      else if (rule === 'right') y = f(xi + dx);
+      else if (rule === 'midpoint') y = f(xi + dx / 2);
+      else y = (f(xi) + f(xi + dx)) / 2; // trapezoid
+      s += y * dx;
+    }
+    return s;
+  }
+
+  function updateHUD() {
+    const dx = (boundB - boundA) / N;
+    const approx = computeRiemannSum();
+    const exact = computeIntegral(boundA, boundB);
+    const err = Math.abs(approx - exact);
+    const errPct = exact !== 0 ? (err / Math.abs(exact)) * 100 : 0;
+
+    hudDx.textContent = dx.toFixed(3);
+    hudApprox.textContent = approx.toFixed(4);
+    hudExact.textContent = exact.toFixed(4);
+    hudError.textContent = err.toFixed(4) + ' (' + errPct.toFixed(2) + '%)';
+    valBounds.textContent = '[' + boundA.toFixed(1) + ', ' + boundB.toFixed(1) + ']';
+    formulaPill.textContent = FUNCS[funcKey].label + ' pada [' + boundA.toFixed(1) + ', ' + boundB.toFixed(1) + '] | N = ' + N;
+  }
+
+  selectFunc.onchange = (e) => { funcKey = e.target.value; updateHUD(); };
+  selectRule.onchange = (e) => { rule = e.target.value; updateHUD(); };
+  rangeN.oninput = (e) => {
+    N = parseInt(e.target.value);
+    valN.textContent = N;
+    updateHUD();
+  };
+
+  // Draggable Bound Handles directly on X-axis
+  let draggingHandle = null; // 'a' or 'b'
+  function getPos(e) {
+    const rect = canvas.getBoundingClientRect();
+    const cx = e.touches ? e.touches[0].clientX : e.clientX;
+    const cy = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: (cx - rect.left) * (canvas.width / rect.width) / (window.devicePixelRatio || 1),
+      y: (cy - rect.top) * (canvas.height / rect.height) / (window.devicePixelRatio || 1)
+    };
+  }
+
+  canvas.addEventListener('pointerdown', (e) => {
+    const p = getPos(e);
+    const ax = w2sX(boundA), ay = w2sY(0);
+    const bx = w2sX(boundB), by = w2sY(0);
+
+    if (Math.hypot(p.x - ax, p.y - ay) < 25) {
+      draggingHandle = 'a';
+      canvas.setPointerCapture(e.pointerId);
+    } else if (Math.hypot(p.x - bx, p.y - by) < 25) {
+      draggingHandle = 'b';
+      canvas.setPointerCapture(e.pointerId);
+    }
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!draggingHandle) return;
+    const p = getPos(e);
+    const wx = Math.round(s2wX(p.x) * 10) / 10;
+    if (draggingHandle === 'a') {
+      boundA = Math.max(-2.5, Math.min(boundB - 0.4, wx));
+    } else {
+      boundB = Math.max(boundA + 0.4, Math.min(2.5, wx));
+    }
+    updateHUD();
+  });
+
+  function stopDrag() { draggingHandle = null; }
+  canvas.addEventListener('pointerup', stopDrag);
+  canvas.addEventListener('pointercancel', stopDrag);
+
+  // Draw loop
+  function draw() {
+    ctx.clearRect(0, 0, width, height);
+
+    // Subtle background grid dots
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
+    for (let x = 20; x < width; x += 24) {
+      for (let y = 20; y < height; y += 24) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    // Gridlines & Axes
+    ctx.strokeStyle = '#F1F5F9';
+    ctx.lineWidth = 1;
+    for (let x = X_MIN; x <= X_MAX; x++) {
+      ctx.beginPath(); ctx.moveTo(w2sX(x), 30); ctx.lineTo(w2sX(x), height - 40); ctx.stroke();
+    }
+    for (let y = Y_MIN; y <= Y_MAX; y += 2) {
+      ctx.beginPath(); ctx.moveTo(50, w2sY(y)); ctx.lineTo(width - 30, w2sY(y)); ctx.stroke();
+    }
+
+    // Main Axes
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(50, w2sY(0)); ctx.lineTo(width - 30, w2sY(0)); // X axis
+    ctx.moveTo(w2sX(0), 30); ctx.lineTo(w2sX(0), height - 40); // Y axis
+    ctx.stroke();
+
+    // Axis Labels
+    ctx.fillStyle = '#64748B';
+    ctx.font = '10px ui-monospace, Menlo, monospace';
+    ctx.textAlign = 'center';
+    for (let x = X_MIN; x <= X_MAX; x++) {
+      if (x !== 0) ctx.fillText(x, w2sX(x), w2sY(0) + 14);
+    }
+    ctx.textAlign = 'right';
+    for (let y = Y_MIN; y <= Y_MAX; y += 2) {
+      if (y !== 0) ctx.fillText(y, 44, w2sY(y) + 4);
+    }
+
+    // Draw Riemann Partitions
+    const f = FUNCS[funcKey].f;
+    const dx = (boundB - boundA) / N;
+    const yBase = w2sY(0);
+
+    for (let i = 0; i < N; i++) {
+      const xi = boundA + i * dx;
+      const x1 = w2sX(xi);
+      const x2 = w2sX(xi + dx);
+
+      if (rule === 'trapezoid') {
+        const yL = w2sY(f(xi));
+        const yR = w2sY(f(xi + dx));
+        ctx.fillStyle = 'rgba(124, 58, 237, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(x1, yBase);
+        ctx.lineTo(x1, yL);
+        ctx.lineTo(x2, yR);
+        ctx.lineTo(x2, yBase);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = '#7C3AED';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.moveTo(x1, yL); ctx.lineTo(x2, yR);
+        ctx.stroke();
+      } else {
+        let sampleY;
+        if (rule === 'left') sampleY = f(xi);
+        else if (rule === 'right') sampleY = f(xi + dx);
+        else sampleY = f(xi + dx / 2);
+
+        const yTop = w2sY(sampleY);
+        const rectY = Math.min(yTop, yBase);
+        const rectH = Math.abs(yBase - yTop);
+
+        ctx.fillStyle = sampleY >= 0 ? 'rgba(124, 58, 237, 0.22)' : 'rgba(239, 68, 68, 0.22)';
+        ctx.fillRect(x1, rectY, x2 - x1, rectH);
+
+        ctx.strokeStyle = sampleY >= 0 ? '#7C3AED' : '#EF4444';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(x1, rectY, x2 - x1, rectH);
+      }
+    }
+
+    // Continuous Function Curve
+    ctx.strokeStyle = '#0284C7';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= 300; i++) {
+      const x = X_MIN + (i / 300) * (X_MAX - X_MIN);
+      const y = f(x);
+      if (!Number.isFinite(y)) { started = false; continue; }
+      const sx = w2sX(x);
+      const sy = w2sY(y);
+      if (!started) { ctx.moveTo(sx, sy); started = true; }
+      else { ctx.lineTo(sx, sy); }
+    }
+    ctx.stroke();
+
+    // Draggable Bound Markers a and b
+    function drawBoundHandle(xVal, label, color) {
+      const sx = w2sX(xVal);
+      const sy = w2sY(0);
+
+      // Vertical hairline
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(sx, 30);
+      ctx.lineTo(sx, height - 40);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Circular Handle
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(sx, sy, 4, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Label
+      ctx.fillStyle = color;
+      ctx.font = 'bold 12px ui-monospace, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(label + ' = ' + xVal.toFixed(1), sx, sy + 22);
+    }
+
+    drawBoundHandle(boundA, 'a', '#D97706');
+    drawBoundHandle(boundB, 'b', '#059669');
+
+    requestAnimationFrame(draw);
+  }
+  updateHUD();
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

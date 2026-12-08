@@ -37,7 +37,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.lernspace.app.BuildConfig
 import com.lernspace.app.R
-import com.lernspace.app.core.ai.GeminiApiClient
 import com.lernspace.app.core.updater.AppReleaseInfo
 import com.lernspace.app.core.updater.UpdateManager
 import com.lernspace.app.data.local.AppSettingsManager
@@ -60,7 +59,6 @@ private enum class SettingsCategory(val title: String, val subtitle: String, val
     STYLUS_ERGONOMICS("Stylus & Ergonomi", "Mode tangan, snap bentuk, scribble erase", Icons.Filled.Draw),
     APPEARANCE("Tampilan & Tema", "Mode gelap, terang, sistem", Icons.Filled.Palette),
     WORKSPACE_DEFAULTS("Format Catatan", "Template kertas bawaan", Icons.AutoMirrored.Filled.MenuBook),
-    OFFLINE_AI("AI Belajar", "Konfigurasi Gemini API (BYOK)", Icons.Filled.AutoAwesome),
     BACKUP_RESTORE("Cadangan & Pemulihan", "Backup .lernspace ZIP & Restore", Icons.Filled.Backup),
     ABOUT("Tentang & Sistem", "Info versi dan status memori", Icons.Filled.Info)
 }
@@ -231,11 +229,6 @@ fun SettingsScreen(
                         SettingsCategory.WORKSPACE_DEFAULTS -> {
                             item {
                                 WorkspaceDefaultsSection()
-                            }
-                        }
-                        SettingsCategory.OFFLINE_AI -> {
-                            item {
-                                OfflineSlmSection()
                             }
                         }
                         SettingsCategory.BACKUP_RESTORE -> {
@@ -1137,188 +1130,6 @@ private fun AboutAndSystemSection() {
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Unduh & Pasang", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ─────────────────────────────────────────────────────────────────────────────
-// SECTION: AI BELAJAR (Gemini Cloud API BYOK)
-// ─────────────────────────────────────────────────────────────────────────────
-@Composable
-private fun OfflineSlmSection() {
-    val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
-
-    var geminiTestResult by remember { mutableStateOf<String?>(null) }
-    var isTestingGemini by remember { mutableStateOf(false) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "AI Belajar: Learnspace Cloud AI",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold,
-                color = LernspaceDark
-            )
-            Text(
-                text = "Disediakan otomatis tanpa perlu API Key untuk asisten belajar cerdas, pembuatan flashcard otomatis, dan analisis rumus tulisan tangan.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = LernspaceTextSecondary
-            )
-        }
-
-        // Learnspace Managed Cloud AI Card
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = LernspaceSurfaceLow,
-            border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.45f)),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "Learnspace Cloud AI (Gemini Flash-Lite)",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = LernspaceDark
-                            )
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = AccentTeal.copy(alpha = 0.14f)
-                            ) {
-                                Text(
-                                    text = "Aktif",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AccentTeal,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            text = "Seluruh fitur AI Side Panel, Lasso Tutor/LaTeX, Flashcards, Quiz, dan OCR KRS langsung siap pakai melalui server Learnspace.",
-                            fontSize = 11.sp,
-                            color = LernspaceTextSecondary
-                        )
-                    }
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(
-                        text = "Model AI",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = LernspaceDark
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GeminiApiClient.availableModels.forEach { (modelId, label) ->
-                            FilterChip(
-                                selected = GeminiApiClient.selectedModelId == modelId,
-                                onClick = {
-                                    GeminiApiClient.updateModelId(context, modelId)
-                                    geminiTestResult = null
-                                },
-                                label = { Text(label, fontSize = 11.sp) },
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedButton(
-                        enabled = !isTestingGemini,
-                        onClick = {
-                            isTestingGemini = true
-                            geminiTestResult = null
-                            coroutineScope.launch {
-                                val res = GeminiApiClient.testConnection()
-                                geminiTestResult = res.fold(
-                                    onSuccess = { reply -> "Terhubung (${GeminiApiClient.selectedModelId}): $reply" },
-                                    onFailure = { err -> "Gagal: ${err.message}" }
-                                )
-                                isTestingGemini = false
-                            }
-                        },
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        if (isTestingGemini) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                        }
-                        Text("Tes Koneksi", fontSize = 12.sp)
-                    }
-                }
-
-                if (!geminiTestResult.isNullOrBlank()) {
-                    val isErr = geminiTestResult!!.startsWith("Gagal")
-                    Text(
-                        text = geminiTestResult!!,
-                        fontSize = 11.sp,
-                        color = if (isErr) AccentRed else AccentTeal
-                    )
-                }
-            }
-        }
-
-        // ── Card: Pengenal Matematika & Tulisan Tangan AI (Gemini Vision AI) ──
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = LernspaceSurfaceLow,
-            border = BorderStroke(1.dp, LernspaceBorder),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(Icons.Filled.Calculate, contentDescription = null, tint = LernspaceDark)
-                    Column {
-                        Text("Pengenal Matematika & Tulisan Tangan AI", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = LernspaceDark)
-                        Text("Ditenagai langsung oleh Gemini Multimodal Vision AI untuk kalkulasi '=', rumus LaTeX murni, dan plot fungsi.", fontSize = 12.sp, color = LernspaceTextSecondary)
-                    }
-                }
-
-                HorizontalDivider(color = LernspaceBorder)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Gemini Vision AI Engine", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = LernspaceDark)
-                        Text("Kecerdasan multimodal cloud untuk membaca struktur 2D rumit (matriks, integral, sistem persamaan).", fontSize = 11.5.sp, color = LernspaceTextSecondary)
-                    }
-                    val isAiReady = GeminiApiClient.isConfigured()
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isAiReady) Color(0xFF10B981).copy(alpha = 0.12f) else Color(0xFFEF4444).copy(alpha = 0.12f),
-                        border = BorderStroke(1.dp, if (isAiReady) Color(0xFF10B981).copy(alpha = 0.3f) else Color(0xFFEF4444).copy(alpha = 0.3f))
-                    ) {
-                        Text(
-                            text = "AKTIF (CLOUD AI)",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color(0xFF059669),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
                     }
                 }
             }

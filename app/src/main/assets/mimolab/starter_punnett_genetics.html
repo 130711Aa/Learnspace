@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { position: fixed; top: 0; left: 0; width: 100vw; height: 100vh; margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #main-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow-y: auto; overflow-x: hidden; padding: 16px 20px; display: flex; flex-direction: column; gap: 14px; }
+  .top-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 12px 18px; }
+  .cross-title { font-size: 16px; font-weight: 800; color: #0F172A; display: flex; align-items: center; gap: 10px; }
+  .badge-mode { background: #0284C7; color: #FFFFFF; font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 6px; }
+  .layout-grid { display: grid; grid-template-columns: 1fr 340px; gap: 16px; align-items: start; }
+  @media (max-width: 860px) {
+    .layout-grid { grid-template-columns: 1fr; }
+  }
+  .grid-card { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; box-shadow: 0 2px 8px rgba(0,0,0,0.03); overflow-x: auto; }
+  .stats-card { background: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+  
+  /* Punnett Table */
+  table.punnett-table { border-collapse: separate; border-spacing: 6px; margin: 0 auto; }
+  table.punnett-table th { background: #E0F2FE; color: #0369A1; font-weight: 700; font-size: 14px; padding: 8px 14px; border-radius: 8px; text-align: center; font-family: ui-monospace, Menlo, monospace; }
+  table.punnett-table td { background: #FFFFFF; border: 2px solid #E2E8F0; border-radius: 10px; padding: 10px 14px; text-align: center; vertical-align: middle; transition: all 0.15s ease; min-width: 65px; }
+  table.punnett-table td:hover { border-color: #0284C7; transform: scale(1.03); box-shadow: 0 4px 12px rgba(2, 132, 199, 0.15); }
+  .cell-geno { font-size: 15px; font-weight: 800; color: #0F172A; font-family: ui-monospace, Menlo, monospace; }
+  .cell-pheno { font-size: 10px; font-weight: 600; margin-top: 3px; display: block; border-radius: 4px; padding: 2px 4px; }
+  
+  /* Phenotype Tags */
+  .pheno-dominant { background: #FEE2E2; color: #DC2626; }
+  .pheno-recessive { background: #E0E7FF; color: #4338CA; }
+  .pheno-ry { background: #FEF3C7; color: #B45309; }
+  .pheno-rg { background: #DCFCE7; color: #15803D; }
+  .pheno-wy { background: #FFEDD5; color: #C2410C; }
+  .pheno-wg { background: #F3E8FF; color: #7E22CE; }
+
+  /* Stat Bars */
+  .ratio-group { display: flex; flex-direction: column; gap: 8px; }
+  .ratio-title { font-size: 11px; font-weight: 700; color: #64748B; text-transform: uppercase; letter-spacing: 0.5px; }
+  .bar-item { display: flex; flex-direction: column; gap: 3px; }
+  .bar-header { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; }
+  .bar-outer { width: 100%; height: 8px; background: #E2E8F0; border-radius: 4px; overflow: hidden; }
+  .bar-inner { height: 100%; background: #0284C7; border-radius: 4px; }
+
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #0284C7; font-family: ui-monospace, Menlo, monospace; }
+  select { width: 100%; padding: 6px 10px; font-size: 12px; font-weight: 600; border-radius: 8px; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 16px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+
+  .layout-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+  }
+        
+</style>
+</head>
+<body>
+<div id="main-container">
+  <div class="top-summary">
+    <div class="cross-title">
+      <span class="badge-mode" id="modeBadge">MONOHIBRID</span>
+      <span id="titleParents">Induk: Mm (Merah) × Mm (Merah)</span>
+    </div>
+    <div style="font-size: 12px; color: #64748B; font-weight: 600;" id="subtitleLaw">
+      Hukum I Mendel: Segregasi Bebas Alel
+    </div>
+  </div>
+
+  <div class="layout-grid">
+    <div class="grid-card">
+      <div id="tableContainer"></div>
+    </div>
+    <div class="stats-card">
+      <div class="ratio-group">
+        <div class="ratio-title">Rasio Fenotipe Anakan (F₂)</div>
+        <div id="phenoBars"></div>
+      </div>
+      <div class="ratio-group" style="border-top: 1px solid #E2E8F0; padding-top: 10px;">
+        <div class="ratio-title">Rasio Genotipe Anakan (F₂)</div>
+        <div id="genoBars"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Jenis Persilangan</span><span class="val-badge" id="valModeBadge">1 Pasang Sifat</span></div>
+      <select id="selectMode">
+        <option value="mono" selected>Monohibrid (1 Sifat: Mm)</option>
+        <option value="di">Dihibrid (2 Sifat: BbKk)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Genotipe Induk 1 (P₁)</span><span class="val-badge" id="valP1">Mm</span></div>
+      <select id="selectP1"></select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Genotipe Induk 2 (P₂)</span><span class="val-badge" id="valP2">Mm</span></div>
+      <select id="selectP2"></select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Contoh Klasik</span><span class="val-badge">Preset</span></div>
+      <div class="btn-group">
+        <button id="btnClassic" style="flex:1;">Heterozigot (Aa × Aa)</button>
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnReset">Reset Default</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      Monohibrid: 1 MM : 2 Mm : 1 mm (Fenotipe 3 Merah : 1 Putih)
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const MONO_OPTIONS = [
+    { code: 'MM', name: 'MM (Homozigot Dominan)' },
+    { code: 'Mm', name: 'Mm (Heterozigot)' },
+    { code: 'mm', name: 'mm (Homozigot Resesif)' }
+  ];
+
+  const DI_OPTIONS = [
+    { code: 'BBKK', name: 'BBKK (Bulat Kuning)' },
+    { code: 'BbKk', name: 'BbKk (Bulat Kuning)' },
+    { code: 'BBkk', name: 'BBkk (Bulat Hijau)' },
+    { code: 'Bbkk', name: 'Bbkk (Bulat Hijau)' },
+    { code: 'bbKK', name: 'bbKK (Keriput Kuning)' },
+    { code: 'bbKk', name: 'bbKk (Keriput Kuning)' },
+    { code: 'bbkk', name: 'bbkk (Keriput Hijau)' }
+  ];
+
+  let currentMode = 'mono';
+  let p1Geno = 'Mm';
+  let p2Geno = 'Mm';
+
+  const selectMode = document.getElementById('selectMode');
+  const selectP1 = document.getElementById('selectP1');
+  const selectP2 = document.getElementById('selectP2');
+  const modeBadge = document.getElementById('modeBadge');
+  const titleParents = document.getElementById('titleParents');
+  const subtitleLaw = document.getElementById('subtitleLaw');
+  const tableContainer = document.getElementById('tableContainer');
+  const phenoBars = document.getElementById('phenoBars');
+  const genoBars = document.getElementById('genoBars');
+  const formulaPill = document.getElementById('formulaPill');
+  const valModeBadge = document.getElementById('valModeBadge');
+  const valP1 = document.getElementById('valP1');
+  const valP2 = document.getElementById('valP2');
+  const btnClassic = document.getElementById('btnClassic');
+  const btnReset = document.getElementById('btnReset');
+
+  function populateParentSelects() {
+    const list = currentMode === 'mono' ? MONO_OPTIONS : DI_OPTIONS;
+    selectP1.innerHTML = '';
+    selectP2.innerHTML = '';
+    for (let i = 0; i < list.length; i++) {
+      const opt1 = document.createElement('option');
+      opt1.value = list[i].code;
+      opt1.textContent = list[i].name;
+      selectP1.appendChild(opt1);
+
+      const opt2 = document.createElement('option');
+      opt2.value = list[i].code;
+      opt2.textContent = list[i].name;
+      selectP2.appendChild(opt2);
+    }
+    selectP1.value = p1Geno;
+    selectP2.value = p2Geno;
+  }
+
+  function getGametes(geno) {
+    if (currentMode === 'mono') {
+      return [geno[0], geno[1]];
+    } else {
+      // Dihybrid: AaBb -> AB, Ab, aB, ab
+      const a = [geno[0], geno[1]];
+      const b = [geno[2], geno[3]];
+      const out = [];
+      for (let i = 0; i < 2; i++) {
+        for (let j = 0; j < 2; j++) {
+          out.push(a[i] + b[j]);
+        }
+      }
+      return out;
+    }
+  }
+
+  function combineGametes(g1, g2) {
+    if (currentMode === 'mono') {
+      const alleles = [g1, g2].sort();
+      // Dominant capital first
+      if (alleles[0] === alleles[0].toLowerCase() && alleles[1] === alleles[1].toUpperCase()) {
+        return alleles[1] + alleles[0];
+      }
+      return alleles[0] === alleles[0].toUpperCase() ? alleles[0] + alleles[1] : alleles[1] + alleles[0];
+    } else {
+      // Dihybrid: A1B1 + A2B2
+      const a1 = g1[0], b1 = g1[1];
+      const a2 = g2[0], b2 = g2[1];
+      const pairA = (a1.toUpperCase() === a1 ? a1 + a2 : (a2.toUpperCase() === a2 ? a2 + a1 : a1 + a2));
+      const pairB = (b1.toUpperCase() === b1 ? b1 + b2 : (b2.toUpperCase() === b2 ? b2 + b1 : b1 + b2));
+      return pairA + pairB;
+    }
+  }
+
+  function getPhenotype(childGeno) {
+    if (currentMode === 'mono') {
+      if (childGeno.indexOf('M') !== -1) {
+        return { name: 'Bunga Merah', class: 'pheno-dominant', color: '#DC2626' };
+      } else {
+        return { name: 'Bunga Putih', class: 'pheno-recessive', color: '#4338CA' };
+      }
+    } else {
+      // B = Bulat, b = Keriput; K = Kuning, k = Hijau
+      const isBulat = childGeno.indexOf('B') !== -1;
+      const isKuning = childGeno.indexOf('K') !== -1;
+      if (isBulat && isKuning) {
+        return { name: 'Bulat Kuning', class: 'pheno-ry', color: '#B45309' };
+      } else if (isBulat && !isKuning) {
+        return { name: 'Bulat Hijau', class: 'pheno-rg', color: '#15803D' };
+      } else if (!isBulat && isKuning) {
+        return { name: 'Keriput Kuning', class: 'pheno-wy', color: '#C2410C' };
+      } else {
+        return { name: 'Keriput Hijau', class: 'pheno-wg', color: '#7E22CE' };
+      }
+    }
+  }
+
+  function render() {
+    valP1.textContent = p1Geno;
+    valP2.textContent = p2Geno;
+    modeBadge.textContent = currentMode === 'mono' ? 'MONOHIBRID' : 'DIHIBRID';
+    valModeBadge.textContent = currentMode === 'mono' ? '1 Pasang Sifat' : '2 Pasang Sifat';
+    subtitleLaw.textContent = currentMode === 'mono' ? 'Hukum I Mendel: Segregasi Bebas Alel' : 'Hukum II Mendel: Asortasi Bebas Gen';
+
+    const p1Pheno = getPhenotype(p1Geno).name;
+    const p2Pheno = getPhenotype(p2Geno).name;
+    titleParents.textContent = 'Induk: ' + p1Geno + ' (' + p1Pheno + ') × ' + p2Geno + ' (' + p2Pheno + ')';
+
+    const gam1 = getGametes(p1Geno);
+    const gam2 = getGametes(p2Geno);
+
+    // Build Table
+    let tableHtml = '<table class="punnett-table">';
+    tableHtml += '<tr><th style="background:#F1F5F9; color:#64748B;">♀ \\ ♂</th>';
+    for (let j = 0; j < gam2.length; j++) {
+      tableHtml += '<th>' + gam2[j] + '</th>';
+    }
+    tableHtml += '</tr>';
+
+    const genoCounts = {};
+    const phenoCounts = {};
+    const totalOffspring = gam1.length * gam2.length;
+
+    for (let i = 0; i < gam1.length; i++) {
+      tableHtml += '<tr>';
+      tableHtml += '<th>' + gam1[i] + '</th>';
+      for (let j = 0; j < gam2.length; j++) {
+        const child = combineGametes(gam1[i], gam2[j]);
+        const ph = getPhenotype(child);
+        genoCounts[child] = (genoCounts[child] || 0) + 1;
+        phenoCounts[ph.name] = (phenoCounts[ph.name] || 0) + 1;
+
+        tableHtml += '<td>';
+        tableHtml += '<div class="cell-geno">' + child + '</div>';
+        tableHtml += '<span class="cell-pheno ' + ph.class + '">' + ph.name + '</span>';
+        tableHtml += '</td>';
+      }
+      tableHtml += '</tr>';
+    }
+    tableHtml += '</table>';
+    tableContainer.innerHTML = tableHtml;
+
+    // Render Phenotype Bars
+    let phenoHtml = '';
+    const phenoEntries = Object.keys(phenoCounts);
+    for (let i = 0; i < phenoEntries.length; i++) {
+      const name = phenoEntries[i];
+      const count = phenoCounts[name];
+      const pct = (count / totalOffspring * 100).toFixed(1);
+      phenoHtml += '<div class="bar-item">';
+      phenoHtml += '  <div class="bar-header"><span>' + name + ' (' + count + '/' + totalOffspring + ')</span><span style="font-family:ui-monospace,Menlo,monospace; font-weight:700;">' + pct + '%</span></div>';
+      phenoHtml += '  <div class="bar-outer"><div class="bar-inner" style="width:' + pct + '%; background: #0284C7;"></div></div>';
+      phenoHtml += '</div>';
+    }
+    phenoBars.innerHTML = phenoHtml;
+
+    // Render Genotype Bars
+    let genoHtml = '';
+    const genoEntries = Object.keys(genoCounts);
+    for (let i = 0; i < genoEntries.length; i++) {
+      const code = genoEntries[i];
+      const count = genoCounts[code];
+      const pct = (count / totalOffspring * 100).toFixed(1);
+      genoHtml += '<div class="bar-item">';
+      genoHtml += '  <div class="bar-header"><span style="font-family:ui-monospace,Menlo,monospace; font-weight:700;">' + code + ' (' + count + '/' + totalOffspring + ')</span><span>' + pct + '%</span></div>';
+      genoHtml += '  <div class="bar-outer"><div class="bar-inner" style="width:' + pct + '%; background: #64748B;"></div></div>';
+      genoHtml += '</div>';
+    }
+    genoBars.innerHTML = genoHtml;
+
+    // Formula summary pill
+    if (currentMode === 'mono') {
+      formulaPill.textContent = 'Rasio Fenotipe F₂: ' + phenoEntries.map((k) => k + ' ' + phenoCounts[k]).join(' : ') + ' (Total ' + totalOffspring + ' Anakan)';
+    } else {
+      formulaPill.textContent = 'Rasio Dihibrid Klasik: 9 Bulat-Kuning : 3 Bulat-Hijau : 3 Keriput-Kuning : 1 Keriput-Hijau';
+    }
+  }
+
+  selectMode.onchange = (e) => {
+    currentMode = e.target.value;
+    if (currentMode === 'mono') {
+      p1Geno = 'Mm';
+      p2Geno = 'Mm';
+    } else {
+      p1Geno = 'BbKk';
+      p2Geno = 'BbKk';
+    }
+    populateParentSelects();
+    render();
+  };
+
+  selectP1.onchange = (e) => { p1Geno = e.target.value; render(); };
+  selectP2.onchange = (e) => { p2Geno = e.target.value; render(); };
+
+  btnClassic.onclick = () => {
+    if (currentMode === 'mono') {
+      p1Geno = 'Mm'; p2Geno = 'Mm';
+    } else {
+      p1Geno = 'BbKk'; p2Geno = 'BbKk';
+    }
+    selectP1.value = p1Geno;
+    selectP2.value = p2Geno;
+    render();
+  };
+
+  btnReset.onclick = () => {
+    currentMode = 'mono';
+    selectMode.value = 'mono';
+    p1Geno = 'Mm';
+    p2Geno = 'Mm';
+    populateParentSelects();
+    render();
+  };
+
+  populateParentSelects();
+  render();
+})();
+</script>
+</body>
+</html>

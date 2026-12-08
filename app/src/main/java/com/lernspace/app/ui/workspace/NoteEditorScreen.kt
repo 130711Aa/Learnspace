@@ -125,6 +125,7 @@ import com.lernspace.app.core.audio.NoteAudioController
 import com.lernspace.app.ui.workspace.components.AudioLectureBar
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.NoteStorageManager
+import com.lernspace.app.data.local.NoteThumbnailCache
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.components.DrawingSurface
 import com.lernspace.app.ui.components.SharedStrokeBoundsCache
@@ -2551,9 +2552,10 @@ fun NoteEditorScreen(
                                 text = content,
                                 fontSize = 24f,
                                 hasBackground = true,
-                                isSelected = false
+                                isSelected = true
                             )
                         )
+                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                         activeState.saveActivePageData(immediate = true)
                         android.widget.Toast.makeText(context, "Materi AI berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
                     }
@@ -2731,7 +2733,7 @@ private fun NotePaneViewport(
 
         if (!GeminiApiClient.isConfigured()) {
             isAskingLassoAi = false
-            lassoAiError = "Gemini API Key belum diatur. Buka Pengaturan -> AI & Integrasi untuk memasukkan API Key gratis kamu."
+            lassoAiError = "Layanan Learnspace Cloud AI sedang tidak tersedia. Periksa koneksi internet kamu lalu coba lagi."
         } else {
             isAskingLassoAi = true
             val strokesSnapshot = effectiveStrokes
@@ -3007,7 +3009,7 @@ private fun NotePaneViewport(
                             lassoAiResponse = reply.trim()
                         },
                         onFailure = { err ->
-                            lassoAiError = err.message ?: "Gagal menghubungi Gemini AI."
+                            lassoAiError = err.message ?: "Gagal menghubungi Learnspace Cloud AI."
                         }
                     )
                 } finally {
@@ -3189,8 +3191,8 @@ private fun NotePaneViewport(
                                 val worldDownX = (down.position.x - state.panX) / state.scale
                                 val worldDownY = (down.position.y - state.panY) / state.scale
                                 val hitPlacedElement = state.textBoxes.any { tb ->
-                                    val topPad = if (tb.isSelected) with(density) { 72.dp.toPx() } / state.scale else 12f / state.scale
-                                    val sidePad = if (tb.isSelected) with(density) { 48.dp.toPx() } / state.scale else 12f / state.scale
+                                    val topPad = if (tb.isSelected) maxOf(with(density) { 72.dp.toPx() }, with(density) { 72.dp.toPx() } / state.scale) else 16f / state.scale
+                                    val sidePad = if (tb.isSelected) maxOf(with(density) { 48.dp.toPx() }, with(density) { 48.dp.toPx() } / state.scale) else 16f / state.scale
                                     worldDownX in (tb.x - sidePad)..(tb.x + tb.width + sidePad) &&
                                         worldDownY in (tb.y - topPad)..(tb.y + tb.height + sidePad)
                                 } || state.imageElements.any { img ->
@@ -3514,7 +3516,11 @@ private fun NotePaneViewport(
                             withContext(Dispatchers.IO) {
                                 val file = NoteStorageManager.getCoverFile(context, state.note.id)
                                 if (file.exists()) {
-                                    android.graphics.BitmapFactory.decodeFile(file.absolutePath)?.asImageBitmap()
+                                    NoteThumbnailCache.getOrLoad(
+                                        cacheKey = "editor_cover_${state.note.id}_${file.lastModified()}",
+                                        file = file,
+                                        maxDim = 1200
+                                    )
                                 } else {
                                     null
                                 }
@@ -4075,34 +4081,38 @@ private fun NotePaneViewport(
                             panYProvider = { state.panY },
                             isDarkPaper = state.isDarkPaper,
                             onCommitMove = { newWorldX, newWorldY ->
-                                if (index < state.textBoxes.size) {
+                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                                if (idx != -1) {
                                     state.pushUndoSnapshot()
-                                    state.textBoxes[index] = state.textBoxes[index].copy(x = newWorldX, y = newWorldY)
+                                    state.textBoxes[idx] = state.textBoxes[idx].copy(x = newWorldX, y = newWorldY)
                                     state.saveActivePageData()
                                 }
                             },
                             onCommitResize = { newWorldW, newWorldH ->
-                                if (index < state.textBoxes.size) {
+                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                                if (idx != -1) {
                                     state.pushUndoSnapshot()
-                                    state.textBoxes[index] = state.textBoxes[index].copy(width = newWorldW, height = newWorldH)
+                                    state.textBoxes[idx] = state.textBoxes[idx].copy(width = newWorldW, height = newWorldH)
                                     state.saveActivePageData()
                                 }
                             },
                             onTextChange = { newText ->
-                                if (index < state.textBoxes.size) {
-                                    state.textBoxes[index] = state.textBoxes[index].copy(text = newText)
+                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                                if (idx != -1) {
+                                    state.textBoxes[idx] = state.textBoxes[idx].copy(text = newText)
                                 }
                             },
                             onSelect = {
                                 state.deselectAll()
-                                if (index < state.textBoxes.size) {
-                                    state.textBoxes[index] = state.textBoxes[index].copy(isSelected = true)
+                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                                if (idx != -1) {
+                                    state.textBoxes[idx] = state.textBoxes[idx].copy(isSelected = true)
                                 }
                                 AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                             },
                             onDelete = {
                                 state.pushUndoSnapshot()
-                                state.textBoxes.remove(boxElement)
+                                state.textBoxes.removeAll { it.id == boxElement.id }
                                 state.saveActivePageData()
                             },
                             modifier = Modifier.zIndex(if (boxElement.isSelected) 10f else 3f)
@@ -5243,7 +5253,7 @@ private fun NotePaneViewport(
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = LernspaceDark)
-                                    Text("Gemini sedang membaca area yang dilingkari...", fontSize = 13.sp, color = LernspaceTextSecondary)
+                                    Text("Learnspace AI sedang membaca area yang dilingkari...", fontSize = 13.sp, color = LernspaceTextSecondary)
                                 }
                             }
                             lassoAiError != null && lassoAiResponse.isNullOrBlank() -> {
@@ -5418,6 +5428,7 @@ private fun NotePaneViewport(
                                 Button(
                                     onClick = {
                                         val formatted = formatLatexForCanvas(reply)
+                                        state.deselectAll()
                                         state.pushUndoSnapshot()
                                         state.strokes.removeAll(sel.selectedStrokes)
                                         val boxW = maxOf(sel.bounds.width + 48f, 220f)
@@ -5429,11 +5440,12 @@ private fun NotePaneViewport(
                                                 width = boxW,
                                                 height = boxH,
                                                 text = formatted,
-                                                isSelected = false,
+                                                isSelected = true,
                                                 fontSize = 32f,
                                                 hasBackground = false
                                             )
                                         )
+                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                                         state.saveActivePageData()
                                         showLassoAiDialog = false
                                         state.lassoSelection = null
@@ -5473,6 +5485,7 @@ private fun NotePaneViewport(
                                         val boxH = (approxLines * 42f + 56f).coerceIn(220f, 480f)
                                         val insertX = sel.bounds.left.coerceAtLeast(32f)
                                         val insertY = (sel.bounds.bottom + 24f).coerceAtLeast(32f)
+                                        state.deselectAll()
                                         state.pushUndoSnapshot()
                                         val textToInsert = if (lassoAiMode == LassoAiMode.FORMULA) {
                                             formatLatexForCanvas(reply)
@@ -5486,11 +5499,12 @@ private fun NotePaneViewport(
                                                 width = boxW,
                                                 height = boxH,
                                                 text = textToInsert,
-                                                isSelected = false,
+                                                isSelected = true,
                                                 fontSize = 30f,
                                                 hasBackground = true
                                             )
                                         )
+                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                                         state.saveActivePageData()
                                         showLassoAiDialog = false
                                         state.lassoSelection = null
@@ -5545,6 +5559,7 @@ private fun NotePaneViewport(
                                         val insertY = (sel.bounds.bottom + 20f).coerceAtLeast(32f)
                                         val boxW = maxOf(sel.bounds.width + 48f, 220f)
                                         val boxH = maxOf(sel.bounds.height + 28f, 80f)
+                                        state.deselectAll()
                                         state.pushUndoSnapshot()
                                         state.textBoxes.add(
                                             TextBoxElement(
@@ -5553,11 +5568,12 @@ private fun NotePaneViewport(
                                                 width = boxW,
                                                 height = boxH,
                                                 text = formatted,
-                                                isSelected = false,
+                                                isSelected = true,
                                                 fontSize = 30f,
                                                 hasBackground = true
                                             )
                                         )
+                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                                         state.saveActivePageData()
                                         showLassoAiDialog = false
                                         state.lassoSelection = null
@@ -7198,7 +7214,13 @@ private fun NeboPageThumbnailCard(
                         value = if (resolvedCoverStyle == CoverStyle.CUSTOM_IMAGE) {
                             withContext(Dispatchers.IO) {
                                 val f = NoteStorageManager.getCoverFile(context, noteId)
-                                if (f.exists()) android.graphics.BitmapFactory.decodeFile(f.absolutePath)?.asImageBitmap() else null
+                                if (f.exists()) {
+                                    NoteThumbnailCache.getOrLoad(
+                                        cacheKey = "sidebar_cover_${noteId}_${f.lastModified()}",
+                                        file = f,
+                                        maxDim = 360
+                                    )
+                                } else null
                             }
                         } else null
                     }

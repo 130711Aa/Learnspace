@@ -32,14 +32,14 @@ object HybridStudyAiRouter {
     ): Result<HybridFlashcardResult> {
         if (!GeminiApiClient.isConfigured()) {
             return Result.failure(
-                IllegalStateException("Gemini API Key belum diatur. Silakan atur API Key di menu Settings.")
+                IllegalStateException("Layanan Learnspace Cloud AI sedang tidak tersedia.")
             )
         }
 
         try {
             withContext(Dispatchers.Main) {
                 isUsingLocalFallback = false
-                statusMessage = "Menghubungi ${GeminiApiClient.selectedModelId}..."
+                statusMessage = "Menghubungi Learnspace Cloud AI..."
             }
             val geminiRes = GeminiApiClient.generateFlashcards(
                 sourceText = sourceText,
@@ -50,12 +50,12 @@ object HybridStudyAiRouter {
                 return Result.success(
                     HybridFlashcardResult(
                         cards = geminiRes.getOrThrow(),
-                        providerLabel = GeminiApiClient.selectedModelId
+                        providerLabel = "Learnspace Cloud AI"
                     )
                 )
             }
             return Result.failure(
-                geminiRes.exceptionOrNull() ?: IllegalStateException("Gagal menghubungi Gemini API.")
+                geminiRes.exceptionOrNull() ?: IllegalStateException("Gagal menghubungi Learnspace Cloud AI.")
             )
         } finally {
             withContext(NonCancellable + Dispatchers.Main) {

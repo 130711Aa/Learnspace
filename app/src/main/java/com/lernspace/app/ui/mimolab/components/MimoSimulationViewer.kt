@@ -31,9 +31,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import com.lernspace.app.BuildConfig
 import com.lernspace.app.R
+import com.lernspace.app.core.mimolab.MimoEnginePresets
 import com.lernspace.app.core.mimolab.MimoSimulation
 import com.lernspace.app.ui.theme.*
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Sandboxed, hardware-accelerated interactive STEM simulation viewer.
@@ -47,6 +51,7 @@ fun MimoSimulationViewer(
     isDarkTheme: Boolean = false,
     isFullscreen: Boolean = false,
     showHeader: Boolean = true,
+    isVisible: Boolean = true,
     onToggleFullscreen: (() -> Unit)? = null,
     onInsertSnapshotToNote: ((Bitmap) -> Unit)? = null,
     onClose: () -> Unit = {},
@@ -54,7 +59,26 @@ fun MimoSimulationViewer(
 ) {
     val context = LocalContext.current
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var isPageLoaded by remember { mutableStateOf(false) }
+    var isPageLoaded by remember(simulation.id) { mutableStateOf(false) }
+
+    val resolvedHtml by produceState<String?>(
+        initialValue = simulation.htmlContent.takeIf { it.isNotBlank() },
+        simulation.id,
+        simulation.htmlContent
+    ) {
+        value = if (simulation.htmlContent.isNotBlank()) {
+            simulation.htmlContent
+        } else {
+            withContext(Dispatchers.IO) {
+                MimoEnginePresets.loadPresetHtml(context, simulation.id)
+            }.takeIf { it.isNotBlank() }
+        }
+    }
+
+    LaunchedEffect(isVisible, webViewRef) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (isVisible) wv.onResume() else wv.onPause()
+    }
 
     val bgColor = if (isDarkTheme) Color(0xFF0F172A) else Color.White
     val cardColor = if (isDarkTheme) Color(0xFF1E293B) else Color.White
@@ -236,67 +260,86 @@ fun MimoSimulationViewer(
                     .weight(1f)
                     .background(bgColor)
             ) {
-                key(simulation.id) {
-                    AndroidView(
-                        factory = { ctx ->
-                            WebView(ctx).apply {
-                                android.util.Log.d("MimoWebView", "Loading simulation '${simulation.title}', HTML length: ${simulation.htmlContent.length}")
-                                layoutParams = android.view.ViewGroup.LayoutParams(
-                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                                )
-                                setBackgroundColor(android.graphics.Color.WHITE)
-                                settings.apply {
-                                    javaScriptEnabled = true
-                                    domStorageEnabled = true
-                                    useWideViewPort = true
-                                    loadWithOverviewMode = true
-                                    allowFileAccess = false
-                                    allowContentAccess = false
-                                    cacheMode = WebSettings.LOAD_NO_CACHE
-                                }
-                                try {
-                                    WebView.setWebContentsDebuggingEnabled(true)
-                                } catch (e: Exception) {
-                                    // ignore if not debuggable
-                                }
-                                webChromeClient = object : WebChromeClient() {
-                                    override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
-                                        android.util.Log.e(
-                                            "MimoWebView",
-                                            "JS CONSOLE: [${consoleMessage?.messageLevel()}] ${consoleMessage?.message()} (${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()})"
-                                        )
-                                        return true
+                val htmlToLoad = resolvedHtml
+                if (htmlToLoad != null) {
+                    key(simulation.id) {
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    if (BuildConfig.DEBUG) {
+                                        android.util.Log.d("MimoWebView", "Loading simulation '${simulation.title}', HTML length: ${htmlToLoad.length}")
+                                        try {
+                                            WebView.setWebContentsDebuggingEnabled(true)
+                                        } catch (_: Exception) {}
                                     }
+                                    layoutParams = android.view.ViewGroup.LayoutParams(
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    setBackgroundColor(android.graphics.Color.WHITE)
+                                    settings.apply {
+                                        javaScriptEnabled = true
+                                        domStorageEnabled = true
+                                        useWideViewPort = true
+                                        loadWithOverviewMode = true
+                                        allowFileAccess = false
+                                        allowContentAccess = false
+                                        cacheMode = WebSettings.LOAD_NO_CACHE
+                                    }
+                                    webChromeClient = object : WebChromeClient() {
+                                        override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
+                                            if (BuildConfig.DEBUG) {
+                                                android.util.Log.e(
+                                                    "MimoWebView",
+                                                    "JS CONSOLE: [${consoleMessage?.messageLevel()}] ${consoleMessage?.message()} (${consoleMessage?.sourceId()}:${consoleMessage?.lineNumber()})"
+                                                )
+                                            }
+                                            return true
+                                        }
+                                    }
+                                    webViewClient = object : WebViewClient() {
+                                        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+                                            if (BuildConfig.DEBUG) {
+                                                android.util.Log.d("MimoWebView", "onPageStarted: $url")
+                                            }
+                                        }
+                                        override fun onPageFinished(view: WebView?, url: String?) {
+                                            if (BuildConfig.DEBUG) {
+                                                android.util.Log.d("MimoWebView", "onPageFinished: $url")
+                                            }
+                                            super.onPageFinished(view, url)
+                                            isPageLoaded = true
+                                        }
+                                        override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
+                                            if (BuildConfig.DEBUG) {
+                                                android.util.Log.e("MimoWebView", "onReceivedError: $errorCode - $description for $failingUrl")
+                                            }
+                                        }
+                                    }
+                                    loadDataWithBaseURL(
+                                        null,
+                                        htmlToLoad,
+                                        "text/html",
+                                        "UTF-8",
+                                        null
+                                    )
+                                    webViewRef = this
                                 }
-                                webViewClient = object : WebViewClient() {
-                                    override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                        android.util.Log.d("MimoWebView", "onPageStarted: $url")
-                                    }
-                                    override fun onPageFinished(view: WebView?, url: String?) {
-                                        android.util.Log.d("MimoWebView", "onPageFinished: $url")
-                                        super.onPageFinished(view, url)
-                                        isPageLoaded = true
-                                    }
-                                    override fun onReceivedError(view: WebView?, errorCode: Int, description: String?, failingUrl: String?) {
-                                        android.util.Log.e("MimoWebView", "onReceivedError: $errorCode - $description for $failingUrl")
-                                    }
-                                }
-                                loadDataWithBaseURL(
-                                    null,
-                                    simulation.htmlContent,
-                                    "text/html",
-                                    "UTF-8",
-                                    null
-                                )
-                                webViewRef = this
-                            }
-                        },
-                        update = { wv ->
-                            webViewRef = wv
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                            },
+                            update = { wv ->
+                                webViewRef = wv
+                            },
+                            onRelease = { wv ->
+                                wv.stopLoading()
+                                wv.loadUrl("about:blank")
+                                wv.clearHistory()
+                                wv.removeAllViews()
+                                wv.destroy()
+                                if (webViewRef === wv) webViewRef = null
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
 
                 if (!isPageLoaded) {

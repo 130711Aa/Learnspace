@@ -189,7 +189,7 @@ fun AiAssistantSidePanel(
             messages.add(
                 AiChatMessage(
                     role = "model",
-                    content = "⚠️ **API Key Gemini belum diatur.**\n\nSilakan buka menu Pengaturan -> AI & Integrasi untuk memasukkan Gemini API Key gratis kamu agar AI Assistant dapat membaca halaman catatan ini.",
+                    content = "⚠️ **Layanan Learnspace Cloud AI sedang tidak tersedia.**\n\nPeriksa koneksi internet kamu lalu coba kirim ulang pertanyaan.",
                     hasError = true
                 )
             )

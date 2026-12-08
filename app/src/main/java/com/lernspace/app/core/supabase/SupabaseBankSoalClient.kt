@@ -86,6 +86,7 @@ object SupabaseBankSoalClient {
         limit: Int = 100,
         offset: Int = 0
     ): Result<List<BankQuestion>> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         try {
             val queryParams = mutableListOf("select=*,question_options(*)", "order=created_at.desc")
 
@@ -108,7 +109,7 @@ object SupabaseBankSoalClient {
 
             val urlString = "$SUPABASE_URL/rest/v1/questions?${queryParams.joinToString("&")}"
             val url = URL(urlString)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", SUPABASE_ANON_KEY)
                 setRequestProperty("Authorization", "Bearer $SUPABASE_ANON_KEY")
@@ -155,6 +156,8 @@ object SupabaseBankSoalClient {
             } else {
                 Result.failure(e)
             }
+        } finally {
+            conn?.disconnect()
         }
     }
 
@@ -293,10 +296,11 @@ object SupabaseBankSoalClient {
     suspend fun fetchExistingTaxonomies(): List<String> = withContext(Dispatchers.IO) {
         val results = linkedSetOf<String>()
         val parsedEntries = mutableListOf<TaxonomyEntry>()
+        var conn: HttpURLConnection? = null
         try {
             val urlString = "$SUPABASE_URL/rest/v1/questions?select=subject_name,topic_title,subtopic_title&limit=300"
             val url = URL(urlString)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", SUPABASE_ANON_KEY)
                 setRequestProperty("Authorization", "Bearer $SUPABASE_ANON_KEY")
@@ -325,6 +329,8 @@ object SupabaseBankSoalClient {
             }
         } catch (e: Exception) {
             Log.w(TAG, "fetchExistingTaxonomies network error: ${e.message}")
+        } finally {
+            conn?.disconnect()
         }
 
         // Fallback to local cache if offline or network returned empty

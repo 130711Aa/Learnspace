@@ -30,8 +30,8 @@ object SupabaseMimoLabClient {
     private const val TAG = "SupabaseMimoLab"
     private const val CACHE_FILE_NAME = "mimo_simulations_offline_cache.json"
 
-    const val SUPABASE_URL = "https://bcmpfokmuegoomcnpxis.supabase.co"
-    const val SUPABASE_ANON_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJjbXBmb2ttdWVnb29tY25weGlzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ4OTczNTIsImV4cCI6MjExMDQ3MzM1Mn0.wKvG5K90z3l7JY02u5AvAnx_SENfEjuBQk69pkU7HOA"
+    private const val SUPABASE_URL = SupabaseBankSoalClient.SUPABASE_URL
+    private const val SUPABASE_ANON_KEY = SupabaseBankSoalClient.SUPABASE_ANON_KEY
 
     private var appContext: Context? = null
 
@@ -52,6 +52,7 @@ object SupabaseMimoLabClient {
         limit: Int = 50,
         offset: Int = 0
     ): Result<List<MimoSimulation>> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         try {
             val queryParams = mutableListOf(
                 "select=*",
@@ -74,7 +75,7 @@ object SupabaseMimoLabClient {
 
             val urlString = "$SUPABASE_URL/rest/v1/mimo_simulations?${queryParams.joinToString("&")}"
             val url = URL(urlString)
-            val conn = (url.openConnection() as HttpURLConnection).apply {
+            conn = (url.openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 setRequestProperty("apikey", SUPABASE_ANON_KEY)
                 setRequestProperty("Authorization", "Bearer $SUPABASE_ANON_KEY")
@@ -106,40 +107,30 @@ object SupabaseMimoLabClient {
                 matchSubject && matchQuery
             }
 
-            if (combined.isNotEmpty()) {
-                saveSimulationsToCache(combined)
+            if (validRemote.isNotEmpty()) {
+                saveSimulationsToCache(validRemote)
             }
             isOperatingOffline = false
 
             Result.success(combined)
         } catch (e: Exception) {
             Log.w(TAG, "fetchSimulations network error: ${e.message}. Falling back to cache.")
-            val cached = loadSimulationsFromCache()
-            if (cached.isNotEmpty()) {
-                isOperatingOffline = true
-                var filtered = cached
-                if (subject != null && subject != MimoSubject.UMUM) {
-                    filtered = filtered.filter { it.subject == subject }
-                }
-                if (searchQuery.isNotBlank()) {
-                    val q = searchQuery.trim().lowercase()
-                    filtered = filtered.filter {
-                        it.title.lowercase().contains(q) || it.description.lowercase().contains(q)
-                    }
-                }
-                Result.success(filtered)
-            } else {
-                // If offline cache is empty, provide starter simulations
-                val presets = MimoEnginePresets.getPresetSimulations().filter { sim ->
-                    val matchSubject = subject == null || subject == MimoSubject.UMUM || sim.subject == subject
-                    val matchQuery = searchQuery.isBlank() ||
-                            sim.title.contains(searchQuery, ignoreCase = true) ||
-                            sim.description.contains(searchQuery, ignoreCase = true) ||
-                            sim.conceptTopic.contains(searchQuery, ignoreCase = true)
-                    matchSubject && matchQuery
-                }
-                Result.success(presets)
+            val presets = MimoEnginePresets.getPresetSimulations()
+            val presetIds = presets.map { it.id }.toSet()
+            val cachedRemote = loadSimulationsFromCache().filterNot { presetIds.contains(it.id) }
+            val source = presets + cachedRemote
+            isOperatingOffline = cachedRemote.isNotEmpty()
+            val filtered = source.filter { sim ->
+                val matchSubject = subject == null || subject == MimoSubject.UMUM || sim.subject == subject
+                val matchQuery = searchQuery.isBlank() ||
+                        sim.title.contains(searchQuery, ignoreCase = true) ||
+                        sim.description.contains(searchQuery, ignoreCase = true) ||
+                        sim.conceptTopic.contains(searchQuery, ignoreCase = true)
+                matchSubject && matchQuery
             }
+            Result.success(filtered)
+        } finally {
+            conn?.disconnect()
         }
     }
 

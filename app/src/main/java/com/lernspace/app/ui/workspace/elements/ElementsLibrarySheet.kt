@@ -44,8 +44,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import com.lernspace.app.data.local.NoteThumbnailCache
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -266,11 +268,27 @@ private fun ElementStampCard(
     onClick: () -> Unit,
     onDelete: (() -> Unit)? = null
 ) {
-    val thumbBitmap: ImageBitmap? = remember(stamp.thumbnailPath) {
+    val thumbBitmap: ImageBitmap? by produceState<ImageBitmap?>(
+        initialValue = null,
+        stamp.thumbnailPath
+    ) {
         val path = stamp.thumbnailPath
-        if (!path.isNullOrBlank() && File(path).exists()) {
-            runCatching { BitmapFactory.decodeFile(path)?.asImageBitmap() }.getOrNull()
-        } else null
+        value = if (!path.isNullOrBlank()) {
+            withContext(Dispatchers.IO) {
+                val file = File(path)
+                if (file.exists()) {
+                    NoteThumbnailCache.getOrLoad(
+                        cacheKey = "stamp_${path}_${file.lastModified()}",
+                        file = file,
+                        maxDim = 320
+                    )
+                } else {
+                    null
+                }
+            }
+        } else {
+            null
+        }
     }
 
     Surface(
@@ -290,9 +308,10 @@ private fun ElementStampCard(
                     .background(if (isDarkTheme) Color(0xFF111111) else Color.White),
                 contentAlignment = Alignment.Center
             ) {
-                if (thumbBitmap != null) {
+                val bmp = thumbBitmap
+                if (bmp != null) {
                     Image(
-                        bitmap = thumbBitmap,
+                        bitmap = bmp,
                         contentDescription = stamp.name,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier

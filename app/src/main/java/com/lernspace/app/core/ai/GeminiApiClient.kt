@@ -108,7 +108,7 @@ object GeminiApiClient {
             onSuccess = { text ->
                 val cards = parseCardsJson(text)
                 if (cards.isEmpty()) {
-                    Result.failure(IllegalStateException("Gemini tidak mengembalikan kartu yang valid."))
+                    Result.failure(IllegalStateException("Learnspace AI tidak mengembalikan kartu yang valid."))
                 } else {
                     Result.success(cards.take(maxCards))
                 }
@@ -213,7 +213,7 @@ object GeminiApiClient {
             onSuccess = { text ->
                 val quizResult = parseQuizResult(text, topicTitle)
                 if (quizResult.questions.isEmpty()) {
-                    Result.failure(IllegalStateException("Gemini tidak mengembalikan soal kuis yang valid."))
+                    Result.failure(IllegalStateException("Learnspace AI tidak mengembalikan soal kuis yang valid."))
                 } else {
                     Result.success(quizResult.copy(questions = quizResult.questions.take(maxQuestions)))
                 }
@@ -593,7 +593,7 @@ object GeminiApiClient {
 
             val finalStr = accumulated.toString().trim()
             if (finalStr.isBlank()) {
-                Result.failure(IllegalStateException("Respons Gemini kosong."))
+                Result.failure(IllegalStateException("Respons Learnspace AI kosong."))
             } else {
                 Result.success(finalStr)
             }
@@ -603,7 +603,7 @@ object GeminiApiClient {
                 (e.message?.contains("timeout", ignoreCase = true) == true) ||
                 (e.message?.contains("Socket closed", ignoreCase = true) == true)
             if (isTimeout) {
-                Result.failure(java.net.SocketTimeoutException("Koneksi ke Gemini timeout. Periksa internet atau coba ulangi."))
+                Result.failure(java.net.SocketTimeoutException("Koneksi ke Learnspace AI timeout. Periksa internet atau coba ulangi."))
             } else {
                 Result.failure(e)
             }
@@ -735,7 +735,7 @@ object GeminiApiClient {
                 val finishReason = cand0?.optString("finishReason").orEmpty()
                 Log.e("GeminiApiClient", "Empty text. finishReason=$finishReason body=${body.take(400)}")
                 val reasonSuffix = if (finishReason.isNotBlank()) " ($finishReason)" else ""
-                Result.failure(IllegalStateException("Respons Gemini kosong$reasonSuffix."))
+                Result.failure(IllegalStateException("Respons Learnspace AI kosong$reasonSuffix."))
             } else {
                 Result.success(text)
             }
@@ -745,7 +745,7 @@ object GeminiApiClient {
                 (e.message?.contains("timeout", ignoreCase = true) == true) ||
                 (e.message?.contains("Socket closed", ignoreCase = true) == true)
             if (isTimeout) {
-                Result.failure(java.net.SocketTimeoutException("Koneksi ke Gemini timeout. Periksa internet atau coba ulangi."))
+                Result.failure(java.net.SocketTimeoutException("Koneksi ke Learnspace AI timeout. Periksa internet atau coba ulangi."))
             } else {
                 Result.failure(e)
             }

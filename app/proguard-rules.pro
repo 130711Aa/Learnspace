@@ -7,6 +7,16 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 -keep class com.lernspace.app.ui.math3d.components.** { *; }
+-keep class com.lernspace.app.ui.workspace.document.DocumentJsBridge { *; }
+-keep class com.lernspace.app.ui.workspace.document.** {
+    @android.webkit.JavascriptInterface <methods>;
+}
+
+# Preserve enum values()/valueOf() for Room/JSON deserialization
+-keepclassmembers enum com.lernspace.app.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 
 # Preserve Room entities, DAOs, and generated implementations
 -keep class * extends androidx.room.RoomDatabase

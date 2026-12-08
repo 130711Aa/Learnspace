@@ -24,7 +24,7 @@ import com.lernspace.app.data.local.entity.*
         FlashcardEntity::class,
         MimoSimulationEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class LernspaceDatabase : RoomDatabase() {
@@ -131,6 +131,14 @@ abstract class LernspaceDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_notes_archivedAt_updatedAt` ON `notes` (`archivedAt`, `updatedAt`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_calendar_events_isWeeklyClass_dayOfWeek` ON `calendar_events` (`isWeeklyClass`, `dayOfWeek`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_calendar_events_isWeeklyClass_dayOffset` ON `calendar_events` (`isWeeklyClass`, `dayOffset`)")
+            }
+        }
+
         fun getInstance(context: Context): LernspaceDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -138,7 +146,7 @@ abstract class LernspaceDatabase : RoomDatabase() {
                     LernspaceDatabase::class.java,
                     "lernspace_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                 INSTANCE = instance

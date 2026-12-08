@@ -22,6 +22,53 @@ const TOKENROUTER_VISION_MODEL = (process.env.TOKENROUTER_VISION_MODEL || "").tr
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
+const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000);
+const RATE_LIMIT_MAX_REQUESTS = Number(process.env.RATE_LIMIT_MAX_REQUESTS || 60);
+const RATE_LIMIT_MAX_CLIENTS = 2000;
+const rateLimitBuckets = new Map(); // clientIp -> { count, windowStart }
+
+function getClientIp(req) {
+  const xff = req.headers["x-forwarded-for"];
+  if (typeof xff === "string" && xff.trim()) {
+    return xff.split(",")[0].trim();
+  }
+  return req.socket?.remoteAddress || "unknown";
+}
+
+function checkRateLimit(req) {
+  if (RATE_LIMIT_MAX_REQUESTS <= 0 || RATE_LIMIT_WINDOW_MS <= 0) {
+    return { allowed: true, retryAfterSec: 0 };
+  }
+  const now = Date.now();
+  const ip = getClientIp(req);
+
+  if (rateLimitBuckets.size >= RATE_LIMIT_MAX_CLIENTS) {
+    for (const [k, bucket] of rateLimitBuckets.entries()) {
+      if (now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
+        rateLimitBuckets.delete(k);
+      }
+    }
+    if (rateLimitBuckets.size >= RATE_LIMIT_MAX_CLIENTS) {
+      const oldestKey = rateLimitBuckets.keys().next().value;
+      if (oldestKey !== undefined) rateLimitBuckets.delete(oldestKey);
+    }
+  }
+
+  let bucket = rateLimitBuckets.get(ip);
+  if (!bucket || now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    bucket = { count: 1, windowStart: now };
+    rateLimitBuckets.set(ip, bucket);
+    return { allowed: true, retryAfterSec: 0 };
+  }
+
+  bucket.count += 1;
+  if (bucket.count > RATE_LIMIT_MAX_REQUESTS) {
+    const retryAfterSec = Math.max(1, Math.ceil((bucket.windowStart + RATE_LIMIT_WINDOW_MS - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
 // SHA-256 LRU Cache for Vision OCR transcriptions
 const OCR_CACHE_MAX_ENTRIES = 200;
 const OCR_CACHE_TTL_MS = 6 * 60 * 60 * 1000; // 6 hours
@@ -804,6 +851,16 @@ const server = http.createServer(async (req, res) => {
     if (provided !== PROXY_APP_TOKEN) {
       return sendJson(res, 401, { error: { message: "Unauthorized client token." } });
     }
+  }
+
+  const rateLimit = checkRateLimit(req);
+  if (!rateLimit.allowed) {
+    return sendJson(
+      res,
+      429,
+      { error: { message: "Too many AI requests. Please slow down and try again shortly." } },
+      { "Retry-After": String(rateLimit.retryAfterSec) },
+    );
   }
 
   let body;

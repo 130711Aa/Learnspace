@@ -31,9 +31,11 @@ fun Modifier.keepAliveTab(visible: Boolean): Modifier = this.then(
             alpha = if (visible) 1f else 0f
         }
         .layout { measurable, constraints ->
-            val placeable = measurable.measure(constraints)
-            layout(placeable.width, placeable.height) {
-                if (visible) {
+            if (!visible) {
+                layout(0, 0) {}
+            } else {
+                val placeable = measurable.measure(constraints)
+                layout(placeable.width, placeable.height) {
                     placeable.place(0, 0)
                 }
             }
@@ -115,12 +117,14 @@ fun LernspaceTabHost(
 
         // Tab: Mimo Lab
         if (visitedTabs.contains(Screen.MimoLab.route)) {
+            val isMimoVisible = currentRoute == Screen.MimoLab.route
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.MimoLab.route)
+                    .keepAliveTab(isMimoVisible)
             ) {
                 MimoLabScreen(
+                    isVisible = isMimoVisible,
                     onNavigateToWorkspace = {
                         onNavigate(Screen.Workspace.route)
                     }
@@ -185,13 +189,9 @@ fun LernspaceTabHost(
             }
         }
 
-        // Tab 6: Settings
-        if (visitedTabs.contains(Screen.Settings.route)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Settings.route)
-            ) {
+        // Tab 6: Settings (rendered only when active to save memory)
+        if (currentRoute == Screen.Settings.route) {
+            Box(modifier = Modifier.fillMaxSize()) {
                 SettingsScreen()
             }
         }

@@ -41,8 +41,12 @@ object AcademicWorkspaceState {
     }
 
     fun closeNoteEditor() {
-        activeEditingNote?.let { com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(it) }
+        val closingNote = activeEditingNote
         activeEditingNote = null
+        closingNote?.let {
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(it)
+            com.lernspace.app.data.local.AcademicDatabaseManager.evictExcessLoadedNotes()
+        }
     }
 
     val subjects = mutableStateListOf<SubjectUi>()

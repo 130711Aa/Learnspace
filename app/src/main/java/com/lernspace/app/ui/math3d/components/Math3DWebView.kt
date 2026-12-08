@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
+import com.lernspace.app.BuildConfig
 import com.lernspace.app.core.math3d.GeoElementModel
 import com.lernspace.app.core.math3d.geoElementToJson
 import org.json.JSONArray
@@ -52,15 +53,17 @@ class Math3DWebViewController(
 
     fun setVariable(name: String, value: Float) {
         val wv = webViewProvider() ?: return
+        val quotedName = JSONObject.quote(name)
         wv.post {
-            wv.evaluateJavascript("window.Math3D && window.Math3D.setVariable('$name', $value);", null)
+            wv.evaluateJavascript("window.Math3D && window.Math3D.setVariable($quotedName, $value);", null)
         }
     }
 
     fun setCameraView(preset: String) {
         val wv = webViewProvider() ?: return
+        val quotedPreset = JSONObject.quote(preset)
         wv.post {
-            wv.evaluateJavascript("window.Math3D && window.Math3D.setCameraView('$preset');", null)
+            wv.evaluateJavascript("window.Math3D && window.Math3D.setCameraView($quotedPreset);", null)
         }
     }
 
@@ -87,8 +90,9 @@ class Math3DWebViewController(
 
     fun setMode(mode: String) {
         val wv = webViewProvider() ?: return
+        val quotedMode = JSONObject.quote(mode)
         wv.post {
-            wv.evaluateJavascript("window.Math3D && window.Math3D.setMode('$mode');", null)
+            wv.evaluateJavascript("window.Math3D && window.Math3D.setMode($quotedMode);", null)
         }
     }
 
@@ -110,8 +114,9 @@ class Math3DWebViewController(
 
     fun setTheme(theme: String) {
         val wv = webViewProvider() ?: return
+        val quotedTheme = JSONObject.quote(theme)
         wv.post {
-            wv.evaluateJavascript("window.Math3D && window.Math3D.setTheme('$theme');", null)
+            wv.evaluateJavascript("window.Math3D && window.Math3D.setTheme($quotedTheme);", null)
         }
     }
 }
@@ -173,7 +178,7 @@ fun Math3DWebView(
                     allowContentAccess = true
                     loadWithOverviewMode = true
                     useWideViewPort = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     setSupportZoom(false)
                     builtInZoomControls = false
                     displayZoomControls = false
@@ -183,7 +188,9 @@ fun Math3DWebView(
 
                 webChromeClient = object : WebChromeClient() {
                     override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
-                        android.util.Log.e("Math3DConsole", "${consoleMessage?.message()} (${consoleMessage?.lineNumber()})")
+                        if (BuildConfig.DEBUG) {
+                            android.util.Log.e("Math3DConsole", "${consoleMessage?.message()} (${consoleMessage?.lineNumber()})")
+                        }
                         return true
                     }
                 }
@@ -209,6 +216,14 @@ fun Math3DWebView(
 
                 onControllerReady(controller)
             }
+        },
+        onRelease = { wv ->
+            wv.stopLoading()
+            wv.removeJavascriptInterface("LernspaceBridge")
+            wv.loadUrl("about:blank")
+            wv.clearHistory()
+            wv.removeAllViews()
+            wv.destroy()
         },
         modifier = modifier.fillMaxSize()
     )

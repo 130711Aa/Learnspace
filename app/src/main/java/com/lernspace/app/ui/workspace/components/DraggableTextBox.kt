@@ -17,8 +17,10 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -36,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +47,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -78,6 +82,15 @@ fun DraggableTextBox(
     var worldWidth by remember(box.id) { mutableFloatStateOf(box.width) }
     var worldHeight by remember(box.id) { mutableFloatStateOf(box.height) }
     var textContent by remember(box.id) { mutableStateOf(box.text) }
+    var isEditingText by remember(box.id) { mutableStateOf(box.isSelected && box.text.isEmpty()) }
+    var showRawMarkdown by remember(box.id) { mutableStateOf(false) }
+    var lastTapTimeMs by remember(box.id) { mutableLongStateOf(0L) }
+
+    val currentIsSelected by rememberUpdatedState(box.isSelected)
+    val currentOnSelect by rememberUpdatedState(onSelect)
+    val currentOnCommitMove by rememberUpdatedState(onCommitMove)
+    val currentOnCommitResize by rememberUpdatedState(onCommitResize)
+    val currentOnDelete by rememberUpdatedState(onDelete)
 
     LaunchedEffect(box.x, box.y) {
         worldX = box.x
@@ -93,16 +106,26 @@ fun DraggableTextBox(
         }
     }
 
-    // Auto focus text cursor and show keyboard when selected; clear when unselected
     LaunchedEffect(box.isSelected) {
-        if (box.isSelected) {
+        if (!box.isSelected) {
+            if (isEditingText) {
+                focusManager.clearFocus(force = true)
+                keyboardController?.hide()
+            }
+            isEditingText = false
+            showRawMarkdown = false
+        } else if (textContent.isEmpty()) {
+            isEditingText = true
+        }
+    }
+
+    LaunchedEffect(box.isSelected, isEditingText) {
+        if (box.isSelected && isEditingText) {
             try {
                 focusRequester.requestFocus()
                 keyboardController?.show()
-            } catch (e: Exception) {
-                // ignore
-            }
-        } else {
+            } catch (_: Exception) {}
+        } else if (box.isSelected && !isEditingText) {
             focusManager.clearFocus(force = true)
             keyboardController?.hide()
         }
@@ -120,12 +143,21 @@ fun DraggableTextBox(
     val textScrollState = rememberScrollState()
     val isScrollable = textScrollState.maxValue > 0
     val resolvedTextColor = box.colorArgb?.let { Color(it) } ?: if (isDarkPaper) Color(0xFFF8FAFC) else LernspaceDark
+    val resolvedAccentColor = if (isDarkPaper) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val resolvedWeight = if (box.isBold) FontWeight.Bold else FontWeight.Normal
     val resolvedStyle = if (box.isItalic) FontStyle.Italic else FontStyle.Normal
     val resolvedAlign = when (box.textAlign) {
         TextBoxAlign.LEFT -> TextAlign.Start
         TextBoxAlign.CENTER -> TextAlign.Center
         TextBoxAlign.RIGHT -> TextAlign.End
+    }
+    val markdownVisualTransformation = remember(baseFontSize, resolvedTextColor, resolvedAccentColor, isDarkPaper) {
+        MarkdownLatexVisualTransformation(
+            baseFontSize = baseFontSize,
+            textColor = resolvedTextColor,
+            accentColor = resolvedAccentColor,
+            isDarkSurface = isDarkPaper
+        )
     }
 
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
@@ -173,8 +205,44 @@ fun DraggableTextBox(
                         .fillMaxSize()
                         .clipToBounds()
                         .padding(baseTextPad)
+                        .then(
+                            if (!isEditingText && isScrollable) {
+                                Modifier.pointerInput(box.id) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
+                                        val downPos = down.position
+                                        val downTime = down.uptimeMillis
+                                        var moved = false
+                                        var upTime = downTime
+                                        val slop = viewConfiguration.touchSlop
+                                        while (true) {
+                                            val ev = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                            upTime = ch.uptimeMillis
+                                            if ((ch.position - downPos).getDistance() > slop) {
+                                                moved = true
+                                            }
+                                            if (!ch.pressed) break
+                                        }
+                                        if (!moved && (upTime - downTime) < 450L) {
+                                            if (!currentIsSelected) {
+                                                currentOnSelect()
+                                                lastTapTimeMs = upTime
+                                            } else {
+                                                if (upTime - lastTapTimeMs < 380L) {
+                                                    isEditingText = true
+                                                }
+                                                lastTapTimeMs = upTime
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
-                    if (box.isSelected) {
+                    if (box.isSelected && isEditingText) {
                         if (textContent.isEmpty()) {
                             Text(
                                 text = "Ketik catatan...",
@@ -200,6 +268,7 @@ fun DraggableTextBox(
                                 fontStyle = resolvedStyle,
                                 textAlign = resolvedAlign
                             ),
+                            visualTransformation = if (showRawMarkdown) VisualTransformation.None else markdownVisualTransformation,
                             cursorBrush = SolidColor(selectionColor),
                             modifier = Modifier
                                 .fillMaxSize()
@@ -213,16 +282,13 @@ fun DraggableTextBox(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(textScrollState)
-                                        .pointerInput(box.id) {
-                                            detectTapGestures(onTap = { onSelect() })
-                                        }
                                 ) {
                                     MarkdownLatexContent(
                                         markdown = textContent,
                                         baseFontSize = baseFontSize,
                                         lineHeight = baseLineHeight,
                                         textColor = resolvedTextColor,
-                                        accentColor = if (isDarkPaper) Color(0xFF60A5FA) else Color(0xFF2563EB),
+                                        accentColor = resolvedAccentColor,
                                         isDarkSurface = isDarkPaper,
                                         defaultBold = box.isBold,
                                         defaultItalic = box.isItalic,
@@ -253,15 +319,16 @@ fun DraggableTextBox(
                 }
             }
 
-            // When unselected and content doesn't overflow: tap selects or drag anywhere moves immediately.
-            // When scrollable (content overflows): no overlay blocks verticalScroll; tapping Column selects cleanly.
-            if (!box.isSelected && !isScrollable) {
+            // When not editing text and content doesn't overflow: tap selects (double-tap edits) or drag moves immediately.
+            // When scrollable: no overlay blocks verticalScroll; inner PointerEventPass.Initial handles tap/double-tap cleanly.
+            if (!isEditingText && !isScrollable) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(box.id) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                val downTime = down.uptimeMillis
                                 var moved = false
                                 var overSlop = Offset.Zero
                                 val dragChange = awaitTouchSlopOrCancellation(down.id) { change, over ->
@@ -270,7 +337,9 @@ fun DraggableTextBox(
                                     moved = true
                                 }
                                 if (dragChange != null && moved) {
-                                    onSelect()
+                                    if (!currentIsSelected) {
+                                        currentOnSelect()
+                                    }
                                     // Inside graphicsLayer(scaleX = scale, scaleY = scale), pointer deltas are already in world units.
                                     worldX += overSlop.x
                                     worldY += overSlop.y
@@ -279,9 +348,17 @@ fun DraggableTextBox(
                                         worldX += change.positionChange().x
                                         worldY += change.positionChange().y
                                     }
-                                    onCommitMove(worldX, worldY)
+                                    currentOnCommitMove(worldX, worldY)
                                 } else {
-                                    onSelect()
+                                    if (!currentIsSelected) {
+                                        currentOnSelect()
+                                        lastTapTimeMs = downTime
+                                    } else {
+                                        if (downTime - lastTapTimeMs < 380L) {
+                                            isEditingText = true
+                                        }
+                                        lastTapTimeMs = downTime
+                                    }
                                 }
                             }
                         }
@@ -312,8 +389,8 @@ fun DraggableTextBox(
                             modifier = Modifier
                                 .pointerInput(box.id) {
                                     detectDragGestures(
-                                        onDragEnd = { onCommitMove(worldX, worldY) },
-                                        onDragCancel = { onCommitMove(worldX, worldY) },
+                                        onDragEnd = { currentOnCommitMove(worldX, worldY) },
+                                        onDragCancel = { currentOnCommitMove(worldX, worldY) },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
                                             worldX += dragAmount.x
@@ -344,12 +421,76 @@ fun DraggableTextBox(
                                 .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
                         )
 
+                        // Edit / Selesai Mode Toggle
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    if (isEditingText) {
+                                        isEditingText = false
+                                        showRawMarkdown = false
+                                    } else {
+                                        isEditingText = true
+                                    }
+                                }
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isEditingText) Icons.Filled.Check else Icons.Filled.Edit,
+                                contentDescription = if (isEditingText) "Selesai Edit" else "Edit Teks",
+                                tint = if (isEditingText) Color(0xFF10B981) else selectionColor,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (isEditingText) "Selesai" else "Edit",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isEditingText) Color(0xFF10B981) else selectionColor
+                            )
+                        }
+
+                        if (isEditingText) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(15.dp)
+                                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (showRawMarkdown) selectionColor.copy(alpha = 0.14f)
+                                        else Color.Transparent
+                                    )
+                                    .clickable { showRawMarkdown = !showRawMarkdown }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = if (showRawMarkdown) "Visual" else "MD",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (showRawMarkdown) selectionColor
+                                    else if (isDarkPaper) Color(0xFFA1A1AA) else Color(0xFF64748B)
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(15.dp)
+                                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+                        )
+
                         // Red Trash Delete Button
                         Box(
                             modifier = Modifier
                                 .size(26.dp)
                                 .clip(CircleShape)
-                                .clickable { onDelete() },
+                                .clickable { currentOnDelete() },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
@@ -370,8 +511,8 @@ fun DraggableTextBox(
                         .fillMaxHeight()
                         .pointerInput(box.id) {
                             detectDragGestures(
-                                onDragEnd = { onCommitMove(worldX, worldY) },
-                                onDragCancel = { onCommitMove(worldX, worldY) },
+                                onDragEnd = { currentOnCommitMove(worldX, worldY) },
+                                onDragCancel = { currentOnCommitMove(worldX, worldY) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     worldX += dragAmount.x
@@ -391,12 +532,12 @@ fun DraggableTextBox(
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDragCancel = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -425,8 +566,8 @@ fun DraggableTextBox(
                         .size(32.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
-                                onDragEnd = { onCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { onCommitResize(worldWidth, worldHeight) },
+                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     worldWidth = maxOf(120f, worldWidth + dragAmount.x)
@@ -453,12 +594,12 @@ fun DraggableTextBox(
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDragCancel = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -487,8 +628,8 @@ fun DraggableTextBox(
                         .size(32.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
-                                onDragEnd = { onCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { onCommitResize(worldWidth, worldHeight) },
+                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     worldHeight = maxOf(64f, worldHeight + dragAmount.y)
@@ -516,12 +657,12 @@ fun DraggableTextBox(
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDragCancel = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -554,12 +695,12 @@ fun DraggableTextBox(
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDragCancel = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -591,12 +732,12 @@ fun DraggableTextBox(
                         .pointerInput(box.id) {
                             detectDragGestures(
                                 onDragEnd = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDragCancel = {
-                                    onCommitMove(worldX, worldY)
-                                    onCommitResize(worldWidth, worldHeight)
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
@@ -627,8 +768,8 @@ fun DraggableTextBox(
                         .size(36.dp)
                         .pointerInput(box.id) {
                             detectDragGestures(
-                                onDragEnd = { onCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { onCommitResize(worldWidth, worldHeight) },
+                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
+                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     worldWidth = maxOf(120f, worldWidth + dragAmount.x)

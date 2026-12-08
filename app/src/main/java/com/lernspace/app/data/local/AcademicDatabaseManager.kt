@@ -43,6 +43,8 @@ object AcademicDatabaseManager {
     val savingNoteIds: StateFlow<Set<String>> = _savingNoteIds.asStateFlow()
     private val noteWriteMutexes = ConcurrentHashMap<String, Mutex>()
     private val inFlightNoteLoads = ConcurrentHashMap<String, Deferred<LoadedNoteContent?>>()
+    private val loadedNoteLruOrder = LinkedHashSet<String>()
+    private const val MAX_LOADED_NOTES_IN_RAM = 4
     private var preloadJob: Job? = null
 
     fun init(database: LernspaceDatabase, context: Context) {
@@ -70,188 +72,165 @@ object AcademicDatabaseManager {
 
     private suspend fun loadAllFromDatabase() {
         val database = db ?: return
-        val storage = storageManager ?: return
 
         try {
+            val dateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
 
-        // 1. Subjects
-        val existingSubjects = database.subjectDao().getAllActiveSubjects().firstOrNull() ?: emptyList()
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.subjects.clear()
-            AcademicWorkspaceState.subjects.addAll(existingSubjects.map { entity ->
-                SubjectUi(
-                    id = entity.id,
-                    name = entity.name,
-                    code = entity.code,
-                    description = entity.description ?: "",
-                    color = if (entity.colorArgb != null) Color(entity.colorArgb.toULong()) else AccentBlue
-                )
-            })
-        }
-
-        // 2. Topics
-        val existingTopics = database.topicDao().getAllActiveTopics().firstOrNull() ?: emptyList()
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.topics.clear()
-            AcademicWorkspaceState.topics.addAll(existingTopics.map { entity ->
-                val status = try {
-                    TopicStatus.valueOf(entity.status)
-                } catch (e: Exception) {
-                    TopicStatus.NOT_STARTED
+            val (
+                mappedSubjects,
+                mappedTopics,
+                mappedTasks,
+                loadedNoteModels,
+                mappedPlanner,
+                mappedWeekly,
+                mappedSessions,
+                totalFocusMins,
+                mappedDecks,
+                mappedCards
+            ) = coroutineScope {
+                val subjectsDeferred = async {
+                    (database.subjectDao().getAllActiveSubjects().firstOrNull() ?: emptyList()).map { entity ->
+                        SubjectUi(
+                            id = entity.id,
+                            name = entity.name,
+                            code = entity.code,
+                            description = entity.description ?: "",
+                            color = if (entity.colorArgb != null) Color(entity.colorArgb.toULong()) else AccentBlue
+                        )
+                    }
                 }
-                TopicUi(
-                    id = entity.id,
-                    subjectId = entity.subjectId,
-                    title = entity.name,
-                    description = entity.description ?: "",
-                    status = status,
-                    targetDate = entity.targetDate
-                )
-            })
-        }
 
-        // 3. Tasks
-        val existingTasks = database.taskDao().getAllActiveTasks().firstOrNull() ?: emptyList()
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.tasks.clear()
-            AcademicWorkspaceState.tasks.addAll(existingTasks.map { entity ->
-                TaskUiModel(
-                    id = entity.id,
-                    title = entity.title,
-                    subjectId = entity.subjectId,
-                    subjectName = entity.subjectName,
-                    topicId = entity.topicId,
-                    topicName = entity.topicName,
-                    dueDate = entity.dueDate ?: "",
-                    dueDayNumber = entity.dueDayNumber,
-                    dueTime = entity.dueTime,
-                    priority = entity.priority,
-                    estimatedMinutes = entity.estimatedMinutes ?: 60,
-                    isCompleted = entity.status == "COMPLETED",
-                    notes = entity.notes
-                )
-            })
-        }
-
-        // 4. Notes (Instant metadata-only load from Room; heavy strokes/images load lazily when opened!)
-        val existingNotes = database.noteDao().getAllActiveNotes().firstOrNull() ?: emptyList()
-        val dateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
-        val loadedNoteModels = existingNotes.map { entity ->
-            val paperStyle = try {
-                PaperStyle.valueOf(entity.paperStyle)
-            } catch (e: Exception) {
-                PaperStyle.RULED
-            }
-            val dateFormatted = dateFormat.format(Date(entity.updatedAt))
-            val isDoc = entity.paperStyle == "DOC_DOCUMENT"
-            val cleanSnippet = if (entity.snippet.contains('<') || entity.snippet.contains("<!--LSPAGE")) {
-                val text = DocxDocumentCodec.exportToPlainText(entity.snippet).replace("\n", " ").trim()
-                if (text.isNotBlank()) text.take(120) + (if (text.length > 120) "..." else "") else if (isDoc) "Dokumen Teks Kosong..." else "Catatan kosong..."
-            } else {
-                entity.snippet
-            }
-
-            NoteUiModel(
-                id = entity.id,
-                title = entity.title,
-                subject = entity.subject,
-                date = dateFormatted,
-                snippet = cleanSnippet,
-                subjectId = entity.subjectId,
-                topicId = entity.topicId,
-                topicName = entity.topicName,
-                isScratchpad = entity.isScratchpad,
-                canvasType = when {
-                    isDoc -> NoteCanvasType.DOC_DOCUMENT
-                    !entity.pdfUri.isNullOrBlank() -> NoteCanvasType.PDF_DOCUMENT
-                    entity.isScratchpad -> NoteCanvasType.INFINITE_SCRATCHPAD
-                    else -> NoteCanvasType.PAGED_NOTE
-                },
-                paperStyle = paperStyle,
-                isDarkPaper = false,
-                coverStyle = entity.coverStyle,
-                coverColorArgb = entity.coverColorArgb,
-                pdfUri = entity.pdfUri,
-                pdfTotalPages = entity.pdfTotalPages,
-                pages = mutableListOf(NotePageData(pageIndex = 0)),
-                documentContent = "",
-                isContentLoaded = false
-            )
-        }
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.notes.clear()
-            AcademicWorkspaceState.notes.addAll(loadedNoteModels)
-        }
-
-        // Background Preload: diam-diam muat 6 catatan terbaru setelah Workspace tampil agar buka catatan langsung instan
-        preloadJob?.cancel()
-        preloadJob = scope.launch(Dispatchers.IO) {
-            for (noteModel in loadedNoteModels.take(6)) {
-                if (!isActive) break
-                if (!noteModel.isContentLoaded) {
-                    try {
-                        ensureNoteLoaded(noteModel)
-                    } catch (_: Exception) {}
+                val topicsDeferred = async {
+                    (database.topicDao().getAllActiveTopics().firstOrNull() ?: emptyList()).map { entity ->
+                        val status = try {
+                            TopicStatus.valueOf(entity.status)
+                        } catch (_: Exception) {
+                            TopicStatus.NOT_STARTED
+                        }
+                        TopicUi(
+                            id = entity.id,
+                            subjectId = entity.subjectId,
+                            title = entity.name,
+                            description = entity.description ?: "",
+                            status = status,
+                            targetDate = entity.targetDate
+                        )
+                    }
                 }
-            }
-        }
 
-        // 5. Calendar Events & Weekly Classes
-        val existingPlanner = database.calendarEventDao().getPlannerItems().firstOrNull() ?: emptyList()
-        val existingWeekly = database.calendarEventDao().getWeeklyClasses().firstOrNull() ?: emptyList()
-
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.scheduleItems.clear()
-            AcademicWorkspaceState.scheduleItems.addAll(existingPlanner.map { entity ->
-                val schedType = try {
-                    ScheduleType.valueOf(entity.eventType)
-                } catch (e: Exception) {
-                    ScheduleType.LECTURE
+                val tasksDeferred = async {
+                    (database.taskDao().getAllActiveTasks().firstOrNull() ?: emptyList()).map { entity ->
+                        TaskUiModel(
+                            id = entity.id,
+                            title = entity.title,
+                            subjectId = entity.subjectId,
+                            subjectName = entity.subjectName,
+                            topicId = entity.topicId,
+                            topicName = entity.topicName,
+                            dueDate = entity.dueDate ?: "",
+                            dueDayNumber = entity.dueDayNumber,
+                            dueTime = entity.dueTime,
+                            priority = entity.priority,
+                            estimatedMinutes = entity.estimatedMinutes ?: 60,
+                            isCompleted = entity.status == "COMPLETED",
+                            notes = entity.notes
+                        )
+                    }
                 }
-                PlannerItemUi(
-                    id = entity.id,
-                    title = entity.title,
-                    type = schedType,
-                    startTime = entity.startTime,
-                    endTime = entity.endTime,
-                    dayOfWeek = entity.dayOfWeek,
-                    dayOffset = entity.dayOffset,
-                    subjectId = entity.subjectId,
-                    subjectName = entity.subjectName,
-                    topicId = entity.topicId,
-                    topicName = entity.topicName,
-                    locationOrRoom = entity.locationOrRoom,
-                    isCompleted = entity.isCompleted,
-                    aiReason = entity.aiReason
-                )
-            })
 
-            AcademicWorkspaceState.weeklyClasses.clear()
-            AcademicWorkspaceState.weeklyClasses.addAll(existingWeekly.map { entity ->
-                WeeklyClassUi(
-                    id = entity.id,
-                    subjectId = entity.subjectId ?: "",
-                    subjectName = entity.subjectName ?: "",
-                    subjectCode = entity.subjectCode ?: "",
-                    dayOfWeek = entity.dayOfWeek,
-                    startTime = entity.startTime,
-                    endTime = entity.endTime,
-                    room = entity.locationOrRoom ?: "",
-                    lecturer = entity.lecturer ?: "",
-                    type = entity.eventType
-                )
-            })
-        }
+                val notesDeferred = async {
+                    (database.noteDao().getAllActiveNotes().firstOrNull() ?: emptyList()).map { entity ->
+                        val paperStyle = try {
+                            PaperStyle.valueOf(entity.paperStyle)
+                        } catch (_: Exception) {
+                            PaperStyle.RULED
+                        }
+                        val dateFormatted = dateFormat.format(Date(entity.updatedAt))
+                        val isDoc = entity.paperStyle == "DOC_DOCUMENT"
+                        val cleanSnippet = if (entity.snippet.contains('<') || entity.snippet.contains("<!--LSPAGE")) {
+                            val text = DocxDocumentCodec.exportToPlainText(entity.snippet).replace("\n", " ").trim()
+                            if (text.isNotBlank()) text.take(120) + (if (text.length > 120) "..." else "") else if (isDoc) "Dokumen Teks Kosong..." else "Catatan kosong..."
+                        } else {
+                            entity.snippet
+                        }
 
-        // 6. Focus Sessions History
-        val existingSessions = database.studySessionDao().getAllSessions().firstOrNull() ?: emptyList()
-        withContext(Dispatchers.Main) {
-            if (existingSessions.isNotEmpty()) {
-                AcademicWorkspaceState.focusSessionHistory.clear()
-                var totalMins = 0
-                existingSessions.forEach { entity ->
-                    totalMins += entity.durationMinutes
-                    AcademicWorkspaceState.focusSessionHistory.add(
+                        NoteUiModel(
+                            id = entity.id,
+                            title = entity.title,
+                            subject = entity.subject,
+                            date = dateFormatted,
+                            snippet = cleanSnippet,
+                            subjectId = entity.subjectId,
+                            topicId = entity.topicId,
+                            topicName = entity.topicName,
+                            isScratchpad = entity.isScratchpad,
+                            canvasType = when {
+                                isDoc -> NoteCanvasType.DOC_DOCUMENT
+                                !entity.pdfUri.isNullOrBlank() -> NoteCanvasType.PDF_DOCUMENT
+                                entity.isScratchpad -> NoteCanvasType.INFINITE_SCRATCHPAD
+                                else -> NoteCanvasType.PAGED_NOTE
+                            },
+                            paperStyle = paperStyle,
+                            isDarkPaper = false,
+                            coverStyle = entity.coverStyle,
+                            coverColorArgb = entity.coverColorArgb,
+                            pdfUri = entity.pdfUri,
+                            pdfTotalPages = entity.pdfTotalPages,
+                            pages = mutableListOf(NotePageData(pageIndex = 0)),
+                            documentContent = "",
+                            isContentLoaded = false
+                        )
+                    }
+                }
+
+                val plannerDeferred = async {
+                    (database.calendarEventDao().getPlannerItems().firstOrNull() ?: emptyList()).map { entity ->
+                        val schedType = try {
+                            ScheduleType.valueOf(entity.eventType)
+                        } catch (_: Exception) {
+                            ScheduleType.LECTURE
+                        }
+                        PlannerItemUi(
+                            id = entity.id,
+                            title = entity.title,
+                            type = schedType,
+                            startTime = entity.startTime,
+                            endTime = entity.endTime,
+                            dayOfWeek = entity.dayOfWeek,
+                            dayOffset = entity.dayOffset,
+                            subjectId = entity.subjectId,
+                            subjectName = entity.subjectName,
+                            topicId = entity.topicId,
+                            topicName = entity.topicName,
+                            locationOrRoom = entity.locationOrRoom,
+                            isCompleted = entity.isCompleted,
+                            aiReason = entity.aiReason
+                        )
+                    }
+                }
+
+                val weeklyDeferred = async {
+                    (database.calendarEventDao().getWeeklyClasses().firstOrNull() ?: emptyList()).map { entity ->
+                        WeeklyClassUi(
+                            id = entity.id,
+                            subjectId = entity.subjectId ?: "",
+                            subjectName = entity.subjectName ?: "",
+                            subjectCode = entity.subjectCode ?: "",
+                            dayOfWeek = entity.dayOfWeek,
+                            startTime = entity.startTime,
+                            endTime = entity.endTime,
+                            room = entity.locationOrRoom ?: "",
+                            lecturer = entity.lecturer ?: "",
+                            type = entity.eventType
+                        )
+                    }
+                }
+
+                val sessionsDeferred = async {
+                    val existingSessions = database.studySessionDao().getAllSessions().firstOrNull() ?: emptyList()
+                    var totalMins = 0
+                    val records = existingSessions.map { entity ->
+                        totalMins += entity.durationMinutes
                         FocusSessionRecord(
                             id = entity.id,
                             subjectId = entity.subjectId,
@@ -261,52 +240,125 @@ object AcademicDatabaseManager {
                             durationMinutes = entity.durationMinutes,
                             completedAt = entity.completedAt
                         )
-                    )
+                    }
+                    records to totalMins
                 }
-                AcademicWorkspaceState.totalFocusStudyMinutes = totalMins
-            }
-        }
 
-        // 7. Flashcards & Decks
-        val existingDecks = database.flashcardDao().getAllDecks()
-        val existingCards = database.flashcardDao().getAllCards()
-        withContext(Dispatchers.Main) {
-            AcademicWorkspaceState.flashcardDecks.clear()
-            AcademicWorkspaceState.flashcardDecks.addAll(existingDecks.map { entity ->
-                FlashcardDeckUi(
-                    id = entity.id,
-                    title = entity.title,
-                    description = entity.description,
-                    subjectId = entity.subjectId,
-                    subjectName = entity.subjectName,
-                    topicId = entity.topicId,
-                    topicName = entity.topicName,
-                    sourceNoteId = entity.sourceNoteId,
-                    createdAt = entity.createdAt,
-                    updatedAt = entity.updatedAt
+                val decksDeferred = async {
+                    database.flashcardDao().getAllDecks().map { entity ->
+                        FlashcardDeckUi(
+                            id = entity.id,
+                            title = entity.title,
+                            description = entity.description,
+                            subjectId = entity.subjectId,
+                            subjectName = entity.subjectName,
+                            topicId = entity.topicId,
+                            topicName = entity.topicName,
+                            sourceNoteId = entity.sourceNoteId,
+                            createdAt = entity.createdAt,
+                            updatedAt = entity.updatedAt
+                        )
+                    }
+                }
+
+                val cardsDeferred = async {
+                    database.flashcardDao().getAllCards().map { entity ->
+                        FlashcardUi(
+                            id = entity.id,
+                            deckId = entity.deckId,
+                            front = entity.front,
+                            back = entity.back,
+                            hint = entity.hint,
+                            repetitions = entity.repetitions,
+                            intervalDays = entity.intervalDays,
+                            easeFactor = entity.easeFactor,
+                            nextReviewAt = entity.nextReviewAt,
+                            lastReviewedAt = entity.lastReviewedAt,
+                            createdAt = entity.createdAt
+                        )
+                    }
+                }
+
+                val (sessions, focusMins) = sessionsDeferred.await()
+                LoadedSnapshot(
+                    subjects = subjectsDeferred.await(),
+                    topics = topicsDeferred.await(),
+                    tasks = tasksDeferred.await(),
+                    notes = notesDeferred.await(),
+                    planner = plannerDeferred.await(),
+                    weekly = weeklyDeferred.await(),
+                    sessions = sessions,
+                    totalFocusMins = focusMins,
+                    decks = decksDeferred.await(),
+                    cards = cardsDeferred.await()
                 )
-            })
-            AcademicWorkspaceState.flashcards.clear()
-            AcademicWorkspaceState.flashcards.addAll(existingCards.map { entity ->
-                FlashcardUi(
-                    id = entity.id,
-                    deckId = entity.deckId,
-                    front = entity.front,
-                    back = entity.back,
-                    hint = entity.hint,
-                    repetitions = entity.repetitions,
-                    intervalDays = entity.intervalDays,
-                    easeFactor = entity.easeFactor,
-                    nextReviewAt = entity.nextReviewAt,
-                    lastReviewedAt = entity.lastReviewedAt,
-                    createdAt = entity.createdAt
-                )
-            })
-        }
+            }
+
+            synchronized(loadedNoteLruOrder) {
+                loadedNoteLruOrder.clear()
+            }
+
+            withContext(Dispatchers.Main) {
+                AcademicWorkspaceState.subjects.clear()
+                AcademicWorkspaceState.subjects.addAll(mappedSubjects)
+
+                AcademicWorkspaceState.topics.clear()
+                AcademicWorkspaceState.topics.addAll(mappedTopics)
+
+                AcademicWorkspaceState.tasks.clear()
+                AcademicWorkspaceState.tasks.addAll(mappedTasks)
+
+                AcademicWorkspaceState.notes.clear()
+                AcademicWorkspaceState.notes.addAll(loadedNoteModels)
+
+                AcademicWorkspaceState.scheduleItems.clear()
+                AcademicWorkspaceState.scheduleItems.addAll(mappedPlanner)
+
+                AcademicWorkspaceState.weeklyClasses.clear()
+                AcademicWorkspaceState.weeklyClasses.addAll(mappedWeekly)
+
+                if (mappedSessions.isNotEmpty()) {
+                    AcademicWorkspaceState.focusSessionHistory.clear()
+                    AcademicWorkspaceState.focusSessionHistory.addAll(mappedSessions)
+                    AcademicWorkspaceState.totalFocusStudyMinutes = totalFocusMins
+                }
+
+                AcademicWorkspaceState.flashcardDecks.clear()
+                AcademicWorkspaceState.flashcardDecks.addAll(mappedDecks)
+
+                AcademicWorkspaceState.flashcards.clear()
+                AcademicWorkspaceState.flashcards.addAll(mappedCards)
+            }
+
+            // Background Preload: muat 2 catatan terbaru agar buka catatan terasa instan tanpa boros RAM
+            preloadJob?.cancel()
+            preloadJob = scope.launch(Dispatchers.IO) {
+                for (noteModel in loadedNoteModels.take(2)) {
+                    if (!isActive) break
+                    if (!noteModel.isContentLoaded) {
+                        try {
+                            ensureNoteLoaded(noteModel)
+                        } catch (_: Exception) {}
+                    }
+                }
+            }
         } catch (e: Exception) {
             android.util.Log.e("AcademicDatabaseManager", "Error loading data from database", e)
         }
     }
+
+    private data class LoadedSnapshot(
+        val subjects: List<SubjectUi>,
+        val topics: List<TopicUi>,
+        val tasks: List<TaskUiModel>,
+        val notes: List<NoteUiModel>,
+        val planner: List<PlannerItemUi>,
+        val weekly: List<WeeklyClassUi>,
+        val sessions: List<FocusSessionRecord>,
+        val totalFocusMins: Int,
+        val decks: List<FlashcardDeckUi>,
+        val cards: List<FlashcardUi>
+    )
 
     // ── Persistent Operations (Async background writes) ───────────────────────
 
@@ -358,6 +410,9 @@ object AcademicDatabaseManager {
         )
 
         val shouldSaveContent = note.isContentLoaded
+        if (shouldSaveContent) {
+            touchLoadedNote(note.id)
+        }
         pendingNoteSaves.remove(note.id)?.cancel()
         _savingNoteIds.update { it + note.id }
         val mutex = noteWriteMutexes.getOrPut(note.id) { Mutex() }
@@ -436,9 +491,51 @@ object AcademicDatabaseManager {
         }
     }
 
+    private fun touchLoadedNote(noteId: String) {
+        synchronized(loadedNoteLruOrder) {
+            loadedNoteLruOrder.remove(noteId)
+            loadedNoteLruOrder.add(noteId)
+        }
+    }
+
+    fun evictExcessLoadedNotes(protectedIds: Set<String> = emptySet()) {
+        val toEvict = synchronized(loadedNoteLruOrder) {
+            if (loadedNoteLruOrder.size <= MAX_LOADED_NOTES_IN_RAM) {
+                emptyList()
+            } else {
+                val activeId = AcademicWorkspaceState.activeEditingNote?.id
+                val candidates = mutableListOf<String>()
+                val iterator = loadedNoteLruOrder.iterator()
+                while (iterator.hasNext() && loadedNoteLruOrder.size - candidates.size > MAX_LOADED_NOTES_IN_RAM) {
+                    val id = iterator.next()
+                    if (id != activeId && id !in protectedIds && !hasPendingSave(id)) {
+                        candidates.add(id)
+                    }
+                }
+                candidates.forEach { loadedNoteLruOrder.remove(it) }
+                candidates
+            }
+        }
+        if (toEvict.isEmpty()) return
+        scope.launch(Dispatchers.Main) {
+            val activeId = AcademicWorkspaceState.activeEditingNote?.id
+            for (evictId in toEvict) {
+                if (evictId == activeId || hasPendingSave(evictId)) continue
+                val note = AcademicWorkspaceState.notes.firstOrNull { it.id == evictId } ?: continue
+                if (note.isContentLoaded) {
+                    note.pages.clear()
+                    note.pages.add(NotePageData(pageIndex = 0))
+                    note.documentContent = ""
+                    note.isContentLoaded = false
+                }
+            }
+        }
+    }
+
     suspend fun ensureNoteLoaded(note: NoteUiModel) {
         if (note.isContentLoaded || hasPendingSave(note.id)) {
             note.isContentLoaded = true
+            touchLoadedNote(note.id)
             return
         }
         awaitPendingSave(note.id)
@@ -459,10 +556,15 @@ object AcademicDatabaseManager {
             }
             note.isContentLoaded = true
         }
+        touchLoadedNote(note.id)
+        evictExcessLoadedNotes(protectedIds = setOf(note.id))
     }
 
     fun deleteNote(noteId: String) {
         pendingNoteSaves.remove(noteId)?.cancel()
+        synchronized(loadedNoteLruOrder) {
+            loadedNoteLruOrder.remove(noteId)
+        }
         val database = db ?: return
         val storage = storageManager ?: return
 

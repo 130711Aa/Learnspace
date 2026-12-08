@@ -1,0 +1,524 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
+  html, body { width: 100%; height: 100%; overflow: hidden; display: flex; flex-direction: column; background: #FFFFFF; color: #0F172A; user-select: none; -webkit-user-select: none; }
+  #canvas-container { flex: 1 1 0%; min-height: 0; position: relative; width: 100%; background: #FFFFFF; overflow: hidden; }
+  canvas { position: absolute; top: 0; left: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+  #glass-hud { position: absolute; top: 14px; left: 14px; background: rgba(255, 255, 255, 0.94); backdrop-filter: blur(8px); border: 1px solid #E2E8F0; border-radius: 12px; padding: 10px 14px; box-shadow: 0 4px 14px rgba(0,0,0,0.06); font-size: 12px; line-height: 1.6; max-width: 320px; pointer-events: none; z-index: 5; }
+  .hud-row { display: flex; justify-content: space-between; gap: 12px; }
+  .hud-val { font-weight: 700; color: #059669; font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #control-dock { flex-shrink: 0; background: #F8FAFC; border-top: 1px solid #E2E8F0; padding: 12px 18px; display: flex; flex-direction: column; gap: 10px; z-index: 10; }
+  .sliders-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+  .control-group { display: flex; flex-direction: column; gap: 4px; }
+  .control-label { display: flex; justify-content: space-between; font-size: 11px; font-weight: 600; color: #64748B; }
+  .val-badge { font-weight: 700; color: #059669; font-family: ui-monospace, Menlo, monospace; }
+  input[type="range"] { width: 100%; height: 26px; accent-color: #059669; cursor: pointer; }
+  select { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 6px; padding: 5px 8px; font-size: 12px; font-weight: 600; color: #0F172A; }
+  .actions-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid #E2E8F0; padding-top: 8px; }
+  .btn-group { display: flex; gap: 8px; }
+  button { padding: 8px 14px; font-size: 12px; font-weight: 600; border-radius: 8px; cursor: pointer; border: 1px solid #CBD5E1; background: #FFFFFF; color: #0F172A; }
+  button.active { background: #0F172A; color: #FFFFFF; border-color: #0F172A; }
+  .formula-box { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 11px; color: #334155; background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 6px; padding: 6px 12px; }
+
+  /* ── Studio Workbench Layout Upgrade ── */
+  html, body {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: hidden !important;
+    display: flex !important;
+    flex-direction: row !important;
+    background: #FFFFFF !important;
+    color: #0F172A !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+  }
+  #canvas-container, #main-container {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    height: 100% !important;
+    position: relative !important;
+    background: #FFFFFF !important;
+    overflow: hidden !important;
+  }
+  #control-dock, #inspector-sidebar {
+    width: 340px !important;
+    max-width: 35vw !important;
+    flex-shrink: 0 !important;
+    height: 100% !important;
+    background: #F8FAFC !important;
+    border-left: 1px solid #E2E8F0 !important;
+    border-top: none !important;
+    padding: 20px 18px !important;
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 14px !important;
+    overflow-y: auto !important;
+    z-index: 10 !important;
+    box-shadow: -4px 0 16px rgba(0,0,0,0.02) !important;
+  }
+  .sliders-grid {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+  }
+  .control-group {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 6px !important;
+    background: #FFFFFF !important;
+    border: 1px solid #E2E8F0 !important;
+    border-radius: 10px !important;
+    padding: 10px 12px !important;
+    box-shadow: 0 1px 3px rgba(0,0,0,0.02) !important;
+  }
+  .actions-row {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 10px !important;
+    border-top: 1px solid #E2E8F0 !important;
+    padding-top: 14px !important;
+    margin-top: auto !important;
+  }
+  .btn-group {
+    display: flex !important;
+    gap: 8px !important;
+    width: 100% !important;
+  }
+  .btn-group button {
+    flex: 1 !important;
+  }
+  .formula-box, .theory-card {
+    font-family: ui-monospace, Menlo, Consolas, monospace !important;
+    font-size: 11px !important;
+    color: #0369A1 !important;
+    background: #EFF6FF !important;
+    border: 1px solid #BFDBFE !important;
+    border-radius: 8px !important;
+    padding: 10px 12px !important;
+    line-height: 1.5 !important;
+    word-break: break-word !important;
+  }
+
+</style>
+</head>
+<body>
+<div id="canvas-container">
+  <canvas id="simCanvas"></canvas>
+  <div id="glass-hud">
+    <div class="hud-row"><span>Status Titrasi:</span><span id="hudStatus" class="hud-val">Sebelum Titik Ekuivalen</span></div>
+    <div class="hud-row"><span>Volume NaOH (V_b):</span><span id="hudVol" class="hud-val">0.00 mL</span></div>
+    <div class="hud-row"><span>Derajat Keasaman (pH):</span><span id="hudPh" class="hud-val">1.00</span></div>
+    <div class="hud-row"><span>Titik Ekuivalen:</span><span id="hudEq" class="hud-val">25.0 mL</span></div>
+  </div>
+</div>
+<div id="control-dock">
+  <div class="sliders-grid">
+    <div class="control-group">
+      <div class="control-label"><span>Sampel Asam (25 mL, 0.1M)</span></div>
+      <select id="selectAcid">
+        <option value="strong" selected>HCl (Asam Kuat)</option>
+        <option value="weak">CH₃COOH (Asam Lemah, Ka = 1.8e-5)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Indikator Asam-Basa</span></div>
+      <select id="selectIndicator">
+        <option value="pp" selected>Fenolftalein (PP, 8.2 - 10.0)</option>
+        <option value="btb">Bromotimol Biru (BTB, 6.0 - 7.6)</option>
+        <option value="mo">Metil Jingga (MO, 3.1 - 4.4)</option>
+      </select>
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Volume NaOH Ditambahkan</span><span class="val-badge" id="valVol">0.0 mL</span></div>
+      <input type="range" id="rangeVol" min="0" max="50" step="0.2" value="0">
+    </div>
+    <div class="control-group">
+      <div class="control-label"><span>Laju Aliran Buret</span><span class="val-badge" id="valFlow">Diam</span></div>
+      <div class="btn-group">
+        <button id="btnDrip" style="flex:1;">Tetes (+0.5mL)</button>
+        <button id="btnAutoDrip" style="flex:1;">Auto-Tetes</button>
+      </div>
+    </div>
+  </div>
+  <div class="actions-row">
+    <div class="btn-group">
+      <button id="btnReset">Reset Titrasi</button>
+    </div>
+    <div class="formula-box" id="formulaPill">
+      Titik Ekuivalen: V_a · M_a = V_b · M_b → V_eq = 25.0 mL
+    </div>
+  </div>
+</div>
+
+<script>
+(function() {
+  const container = document.getElementById('canvas-container');
+  const canvas = document.getElementById('simCanvas');
+  const ctx = canvas.getContext('2d');
+
+  let width = 600, height = 400;
+  function resize() {
+    const w = container.clientWidth || 600;
+    const h = container.clientHeight || 400;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    width = w;
+    height = h;
+  }
+  window.addEventListener('resize', resize);
+  if (window.ResizeObserver) {
+    new ResizeObserver(resize).observe(container);
+  }
+  resize();
+
+  // Params
+  let acidType = 'strong';
+  let indicator = 'pp';
+  let volNaOH = 0.0; // 0 to 50 mL
+  const Va = 25.0; // mL
+  const Ca = 0.10; // M
+  const Cb = 0.10; // M
+  const Ka = 1.8e-5;
+
+  let isAutoDripping = false;
+  let droplets = []; // [{x, y, vy}]
+
+  // DOM
+  const selectAcid = document.getElementById('selectAcid');
+  const selectIndicator = document.getElementById('selectIndicator');
+  const rangeVol = document.getElementById('rangeVol');
+  const valVol = document.getElementById('valVol');
+  const valFlow = document.getElementById('valFlow');
+  const hudStatus = document.getElementById('hudStatus');
+  const hudVol = document.getElementById('hudVol');
+  const hudPh = document.getElementById('hudPh');
+  const hudEq = document.getElementById('hudEq');
+  const formulaPill = document.getElementById('formulaPill');
+  const btnDrip = document.getElementById('btnDrip');
+  const btnAutoDrip = document.getElementById('btnAutoDrip');
+  const btnReset = document.getElementById('btnReset');
+
+  // Exact charge balance pH computation
+  function computePH(vBase) {
+    const moleA = (Va / 1000) * Ca;
+    const moleB = (vBase / 1000) * Cb;
+    const Vtot = (Va + vBase) / 1000; // L
+
+    if (acidType === 'strong') {
+      if (moleA > moleB + 1e-11) {
+        const Hplus = (moleA - moleB) / Vtot;
+        return -Math.log10(Math.max(Hplus, 1e-14));
+      }
+      if (moleB > moleA + 1e-11) {
+        const OHm = (moleB - moleA) / Vtot;
+        return 14 + Math.log10(Math.max(OHm, 1e-14));
+      }
+      return 7.0; // exact neutral
+    }
+
+    // Weak acid exact bisection
+    const CT = moleA / Vtot;
+    const Na = moleB / Vtot;
+    const f = (h) => Na + h - (CT * Ka) / (Ka + h) - 1e-14 / h;
+    let lo = -1, hi = 15;
+    for (let i = 0; i < 55; i++) {
+      const mid = (lo + hi) / 2;
+      if (f(Math.pow(10, -mid)) > 0) lo = mid; else hi = mid;
+    }
+    return (lo + hi) / 2;
+  }
+
+  function getIndicatorColor(ph) {
+    if (indicator === 'pp') {
+      // Phenolphthalein: colorless below 8.2, intense pink/fuchsia above 10.0
+      if (ph < 8.2) return 'rgba(241, 245, 249, 0.4)';
+      const t = Math.min(1, (ph - 8.2) / 1.8);
+      return 'rgba(236, 72, 153, ' + (0.15 + t * 0.75) + ')';
+    } else if (indicator === 'btb') {
+      // Bromothymol blue: yellow below 6.0, green ~7.0, blue above 7.6
+      if (ph < 6.0) return 'rgba(234, 179, 8, 0.7)';
+      if (ph > 7.6) return 'rgba(37, 99, 235, 0.75)';
+      const t = (ph - 6.0) / 1.6;
+      const r = Math.round(234 * (1 - t) + 37 * t);
+      const g = Math.round(179 * (1 - t) + 99 * t);
+      const b = Math.round(8 * (1 - t) + 235 * t);
+      return 'rgba(' + r + ', ' + g + ', ' + b + ', 0.7)';
+    } else {
+      // Methyl orange: red below 3.1, orange ~3.8, yellow above 4.4
+      if (ph < 3.1) return 'rgba(239, 68, 68, 0.8)';
+      if (ph > 4.4) return 'rgba(245, 158, 11, 0.8)';
+      return 'rgba(249, 115, 22, 0.8)';
+    }
+  }
+
+  function updateHUD() {
+    const ph = computePH(volNaOH);
+    hudVol.textContent = volNaOH.toFixed(1) + ' mL';
+    hudPh.textContent = ph.toFixed(2);
+    valVol.textContent = volNaOH.toFixed(1) + ' mL';
+
+    if (Math.abs(volNaOH - 25.0) < 0.3) {
+      hudStatus.textContent = 'Mencapai Titik Ekuivalen!';
+      hudStatus.style.color = '#7C3AED';
+    } else if (volNaOH < 25.0) {
+      hudStatus.textContent = 'Sebelum Titik Ekuivalen (Kelebihan Asam)';
+      hudStatus.style.color = '#0284C7';
+    } else {
+      hudStatus.textContent = 'Melewati Titik Ekuivalen (Kelebihan Basa)';
+      hudStatus.style.color = '#D97706';
+    }
+
+    const eqPH = acidType === 'strong' ? '7.00' : '8.72';
+    hudEq.textContent = '25.0 mL (pH = ' + eqPH + ')';
+    formulaPill.textContent = (acidType === 'strong' ? 'HCl' : 'CH₃COOH') + ' + NaOH → pH = ' + ph.toFixed(2) + ' | V_eq = 25.0 mL';
+  }
+  updateHUD();
+
+  selectAcid.onchange = (e) => { acidType = e.target.value; updateHUD(); };
+  selectIndicator.onchange = (e) => { indicator = e.target.value; updateHUD(); };
+  rangeVol.oninput = (e) => {
+    volNaOH = parseFloat(e.target.value);
+    updateHUD();
+  };
+
+  btnDrip.onclick = () => {
+    volNaOH = Math.min(50, volNaOH + 0.5);
+    rangeVol.value = volNaOH;
+    updateHUD();
+  };
+
+  btnAutoDrip.onclick = () => {
+    isAutoDripping = !isAutoDripping;
+    btnAutoDrip.textContent = isAutoDripping ? 'Stop Auto' : 'Auto-Tetes';
+    btnAutoDrip.classList.toggle('active', isAutoDripping);
+    valFlow.textContent = isAutoDripping ? 'Menetes...' : 'Diam';
+  };
+
+  btnReset.onclick = () => {
+    volNaOH = 0;
+    isAutoDripping = false;
+    btnAutoDrip.textContent = 'Auto-Tetes';
+    btnAutoDrip.classList.remove('active');
+    valFlow.textContent = 'Diam';
+    rangeVol.value = 0;
+    droplets = [];
+    updateHUD();
+  };
+
+  // Draw loop
+  let lastTime = performance.now();
+  function draw(ts) {
+    const dt = Math.min(0.05, (ts - lastTime) / 1000);
+    lastTime = ts;
+
+    if (isAutoDripping && volNaOH < 50) {
+      volNaOH = Math.min(50, volNaOH + dt * 2.5);
+      rangeVol.value = volNaOH;
+      updateHUD();
+    } else if (isAutoDripping && volNaOH >= 50) {
+      isAutoDripping = false;
+      btnAutoDrip.textContent = 'Auto-Tetes';
+      btnAutoDrip.classList.remove('active');
+      valFlow.textContent = 'Penuh (50 mL)';
+    }
+
+    ctx.clearRect(0, 0, width, height);
+
+    // Subtle dot grid
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.04)';
+    for (let x = 20; x < width; x += 24) {
+      for (let y = 20; y < height; y += 24) {
+        ctx.fillRect(x, y, 2, 2);
+      }
+    }
+
+    const curPH = computePH(volNaOH);
+
+    // Left Side: Burette & Erlenmeyer Flask apparatus
+    const labW = Math.max(200, width * 0.38);
+    const flaskCenterX = labW / 2 + 10;
+    const flaskBottomY = height - 45;
+
+    // Burette (Buret kaca)
+    const buretteW = 20;
+    const buretteTopY = 30;
+    const buretteBottomY = flaskBottomY - 140;
+    const buretteX = flaskCenterX - buretteW / 2;
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+    ctx.fillRect(buretteX, buretteTopY, buretteW, buretteBottomY - buretteTopY);
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(buretteX, buretteTopY, buretteW, buretteBottomY - buretteTopY);
+
+    // Liquid inside burette (NaOH level decreases as volNaOH increases)
+    const liquidTopY = buretteTopY + (volNaOH / 50) * (buretteBottomY - buretteTopY - 20);
+    ctx.fillStyle = 'rgba(14, 165, 233, 0.25)';
+    ctx.fillRect(buretteX + 1, liquidTopY, buretteW - 2, (buretteBottomY - 10) - liquidTopY);
+
+    // Burette graduations
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1;
+    for (let ml = 0; ml <= 50; ml += 10) {
+      const gy = buretteTopY + (ml / 50) * (buretteBottomY - buretteTopY - 20);
+      ctx.beginPath();
+      ctx.moveTo(buretteX + buretteW, gy);
+      ctx.lineTo(buretteX + buretteW + 6, gy);
+      ctx.stroke();
+    }
+
+    // Burette tip & valve
+    ctx.fillStyle = '#64748B';
+    ctx.fillRect(flaskCenterX - 3, buretteBottomY - 10, 6, 16);
+    ctx.fillRect(flaskCenterX - 8, buretteBottomY - 4, 16, 4);
+
+    // Falling droplet
+    if (isAutoDripping && Math.random() < 0.25) {
+      droplets.push({ x: flaskCenterX, y: buretteBottomY + 8, vy: 120 });
+    }
+    ctx.fillStyle = '#0284C7';
+    for (let i = droplets.length - 1; i >= 0; i--) {
+      const d = droplets[i];
+      d.y += d.vy * dt;
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (d.y > flaskBottomY - 30) droplets.splice(i, 1);
+    }
+
+    // Erlenmeyer Flask
+    const neckTopY = flaskBottomY - 100;
+    const neckW = 28;
+    const baseW = 100;
+
+    // Solution inside flask
+    const solColor = getIndicatorColor(curPH);
+    ctx.fillStyle = solColor;
+    ctx.beginPath();
+    ctx.moveTo(flaskCenterX - neckW / 2 + 2, neckTopY + 35);
+    ctx.lineTo(flaskCenterX - baseW / 2 + 4, flaskBottomY - 4);
+    ctx.lineTo(flaskCenterX + baseW / 2 - 4, flaskBottomY - 4);
+    ctx.lineTo(flaskCenterX + neckW / 2 - 2, neckTopY + 35);
+    ctx.closePath();
+    ctx.fill();
+
+    // Flask Glass Outline
+    ctx.strokeStyle = '#64748B';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(flaskCenterX - neckW / 2, neckTopY);
+    ctx.lineTo(flaskCenterX - neckW / 2, neckTopY + 30);
+    ctx.lineTo(flaskCenterX - baseW / 2, flaskBottomY);
+    ctx.lineTo(flaskCenterX + baseW / 2, flaskBottomY);
+    ctx.lineTo(flaskCenterX + neckW / 2, neckTopY + 30);
+    ctx.lineTo(flaskCenterX + neckW / 2, neckTopY);
+    ctx.stroke();
+
+    // Lab apparatus base stand
+    ctx.fillStyle = '#E2E8F0';
+    ctx.fillRect(flaskCenterX - baseW / 2 - 15, flaskBottomY, baseW + 30, 8);
+
+    // -------------------------------------------------------------
+    // Right Side: Titration S-Curve Graph (pH vs Volume NaOH)
+    // -------------------------------------------------------------
+    const graphLeft = labW + 30;
+    const graphRight = width - 25;
+    const graphTop = 35;
+    const graphBottom = height - 45;
+    const gW = graphRight - graphLeft;
+    const gH = graphBottom - graphTop;
+
+    function v2x(v) { return graphLeft + (v / 50) * gW; }
+    function p2y(p) { return graphBottom - (p / 14) * gH; }
+
+    // Graph background
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(graphLeft, graphTop, gW, gH);
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(graphLeft, graphTop, gW, gH);
+
+    // Equivalence Vertical Guideline (V = 25 mL)
+    ctx.strokeStyle = '#CBD5E1';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.moveTo(v2x(25), graphTop);
+    ctx.lineTo(v2x(25), graphBottom);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // pH 7 Neutral Guideline
+    ctx.strokeStyle = '#E2E8F0';
+    ctx.beginPath();
+    ctx.moveTo(graphLeft, p2y(7));
+    ctx.lineTo(graphRight, p2y(7));
+    ctx.stroke();
+
+    // Graph Axes Labels
+    ctx.fillStyle = '#64748B';
+    ctx.font = '10px ui-monospace, Menlo, monospace';
+    ctx.fillText('pH', graphLeft + 6, graphTop - 8);
+    ctx.fillText('Volume NaOH (mL)', graphRight - 90, graphBottom + 22);
+
+    for (let p = 0; p <= 14; p += 2) {
+      ctx.fillText(p, graphLeft - 18, p2y(p) + 4);
+    }
+    for (let v = 0; v <= 50; v += 10) {
+      ctx.fillText(v, v2x(v) - 6, graphBottom + 16);
+    }
+
+    // Draw Complete Theoretical Titration S-Curve
+    ctx.strokeStyle = '#059669';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    for (let i = 0; i <= 200; i++) {
+      const v = (i / 200) * 50;
+      const ph = computePH(v);
+      const sx = v2x(v);
+      const sy = p2y(ph);
+      if (i === 0) ctx.moveTo(sx, sy); else ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+
+    // Active Titration Progress Point
+    const curSx = v2x(volNaOH);
+    const curSy = p2y(curPH);
+
+    // Crosshairs
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(curSx, graphBottom);
+    ctx.lineTo(curSx, curSy);
+    ctx.lineTo(graphLeft, curSy);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Dot
+    ctx.fillStyle = '#059669';
+    ctx.beginPath();
+    ctx.arc(curSx, curSy, 6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    requestAnimationFrame(draw);
+  }
+  requestAnimationFrame(draw);
+})();
+</script>
+</body>
+</html>

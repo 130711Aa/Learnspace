@@ -47,6 +47,7 @@ class NoteStorageManager(private val context: Context) {
 
     private val noteLocks = ConcurrentHashMap<String, Any>()
     private val lastThumbnailSavedAt = ConcurrentHashMap<String, Long>()
+    private val lastThumbnailSignature = ConcurrentHashMap<String, Int>()
     private fun lockFor(noteId: String): Any = noteLocks.getOrPut(noteId) { Any() }
 
     private val notesDir: File
@@ -80,12 +81,28 @@ class NoteStorageManager(private val context: Context) {
         fun saveCoverImage(context: Context, noteId: String, uri: Uri): Boolean {
             return try {
                 val targetFile = getCoverFile(context, noteId)
-                val inputStream = context.contentResolver.openInputStream(uri) ?: return false
-                val bitmap = inputStream.use { android.graphics.BitmapFactory.decodeStream(it) } ?: return false
                 val maxDim = 1200
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, bounds)
+                } ?: return false
+                val rawW = bounds.outWidth
+                val rawH = bounds.outHeight
+                if (rawW <= 0 || rawH <= 0) return false
+
+                var sampleSize = 1
+                val largest = maxOf(rawW, rawH)
+                while (largest / sampleSize > maxDim * 2) {
+                    sampleSize *= 2
+                }
+                val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                    BitmapFactory.decodeStream(stream, null, decodeOpts)
+                } ?: return false
+
                 val scale = minOf(1f, maxDim.toFloat() / maxOf(bitmap.width, bitmap.height).coerceAtLeast(1))
                 val scaled = if (scale < 1f) {
-                    android.graphics.Bitmap.createScaledBitmap(
+                    Bitmap.createScaledBitmap(
                         bitmap,
                         (bitmap.width * scale).toInt().coerceAtLeast(1),
                         (bitmap.height * scale).toInt().coerceAtLeast(1),
@@ -94,11 +111,12 @@ class NoteStorageManager(private val context: Context) {
                 } else {
                     bitmap
                 }
-                java.io.FileOutputStream(targetFile).use { out ->
-                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, out)
+                FileOutputStream(targetFile).use { out ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 88, out)
                 }
                 if (scaled !== bitmap) scaled.recycle()
                 bitmap.recycle()
+                NoteThumbnailCache.invalidateNote(noteId)
                 true
             } catch (e: Exception) {
                 android.util.Log.e("NoteStorageManager", "Failed to save cover image: ${e.message}", e)
@@ -458,15 +476,19 @@ class NoteStorageManager(private val context: Context) {
                     tempFile.delete()
                 }
             }
-            // Generate lightweight Page-1 / Cover thumbnail for Workspace cards
+            // Generate lightweight Page-1 / Cover thumbnail only when content changed or files are missing
             pages.firstOrNull()?.let { firstPage ->
                 val thumbFile = getThumbnailFile(context, noteId)
                 val strokesFile = getCoverStrokesFile(context, noteId)
                 val now = System.currentTimeMillis()
                 val lastSaved = lastThumbnailSavedAt[noteId] ?: 0L
-                if (!thumbFile.exists() || !strokesFile.exists() || now - lastSaved >= 3_000L) {
+                val sig = computeThumbnailSignature(firstPage, isDarkPaper)
+                val prevSig = lastThumbnailSignature[noteId]
+                val missingFiles = !thumbFile.exists() || (!strokesFile.exists() && (firstPage.strokes.isNotEmpty() || firstPage.textBoxes.isNotEmpty()))
+                if (missingFiles || (sig != prevSig && now - lastSaved >= 3_000L)) {
                     savePageThumbnail(noteId, firstPage, isDarkPaper)
                     lastThumbnailSavedAt[noteId] = now
+                    lastThumbnailSignature[noteId] = sig
                 }
             }
         } catch (e: Exception) {
@@ -692,13 +714,49 @@ class NoteStorageManager(private val context: Context) {
         }
     }
 
+    private fun computeThumbnailSignature(pageData: NotePageData, isDarkPaper: Boolean): Int {
+        var hash = if (isDarkPaper) 1 else 0
+        hash = 31 * hash + pageData.strokes.size
+        hash = 31 * hash + pageData.textBoxes.size
+        val firstStroke = pageData.strokes.firstOrNull()
+        val lastStroke = pageData.strokes.lastOrNull()
+        if (firstStroke != null) {
+            hash = 31 * hash + firstStroke.inputs.size
+            hash = 31 * hash + firstStroke.brush.colorIntArgb
+        }
+        if (lastStroke != null) {
+            hash = 31 * hash + lastStroke.inputs.size
+            hash = 31 * hash + lastStroke.brush.colorIntArgb
+        }
+        return hash
+    }
+
     /**
-     * Deletes note storage file and any internal PDF copy.
+     * Deletes note storage file, internal PDF copy, extracted text, thumbnails, and referenced images.
      */
     fun deleteNoteStorage(noteId: String) {
         val noteFile = File(notesDir, "$noteId.json")
         if (noteFile.exists()) {
+            runCatching {
+                val rootObj = JSONObject(noteFile.readText())
+                val pagesArray = rootObj.optJSONArray("pages")
+                if (pagesArray != null) {
+                    for (i in 0 until pagesArray.length()) {
+                        val imagesArray = pagesArray.optJSONObject(i)?.optJSONArray("images") ?: continue
+                        for (j in 0 until imagesArray.length()) {
+                            val fileName = imagesArray.optJSONObject(j)?.optString("fileName").orEmpty()
+                            if (fileName.isNotBlank()) {
+                                File(imagesDir, fileName).takeIf { it.exists() }?.delete()
+                            }
+                        }
+                    }
+                }
+            }
             noteFile.delete()
+        }
+        val textFile = File(File(notesDir, "texts"), "$noteId.txt")
+        if (textFile.exists()) {
+            textFile.delete()
         }
         val pdfFile = File(pdfsDir, "$noteId.pdf")
         if (pdfFile.exists()) {
@@ -716,6 +774,9 @@ class NoteStorageManager(private val context: Context) {
         if (coverFile.exists()) {
             coverFile.delete()
         }
+        lastThumbnailSavedAt.remove(noteId)
+        lastThumbnailSignature.remove(noteId)
+        NoteThumbnailCache.invalidateNote(noteId)
     }
 
     private fun savePageThumbnail(noteId: String, pageData: NotePageData, isDarkPaper: Boolean) {
@@ -779,6 +840,7 @@ class NoteStorageManager(private val context: Context) {
                 bmp.compress(Bitmap.CompressFormat.PNG, 85, out)
             }
             bmp.recycle()
+            NoteThumbnailCache.invalidateNote(noteId)
         } catch (_: Exception) {}
     }
 

@@ -41,6 +41,7 @@ import kotlinx.coroutines.withContext
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MimoLabScreen(
+    isVisible: Boolean = true,
     onNavigateToWorkspace: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
@@ -74,6 +75,9 @@ fun MimoLabScreen(
     }
 
     LaunchedEffect(selectedSubject, searchQuery) {
+        if (searchQuery.isNotBlank()) {
+            kotlinx.coroutines.delay(300L)
+        }
         loadData()
     }
 
@@ -95,6 +99,7 @@ fun MimoLabScreen(
             isDarkTheme = isDark,
             isFullscreen = true,
             showHeader = true,
+            isVisible = isVisible,
             onInsertSnapshotToNote = { bitmap ->
                 MimoLabActiveSession.pendingSnapshotBitmap = bitmap
                 Toast.makeText(context, "Snapshot simulasi berhasil disalin ke catatan!", Toast.LENGTH_SHORT).show()

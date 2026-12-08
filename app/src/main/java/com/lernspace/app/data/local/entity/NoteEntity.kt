@@ -9,7 +9,8 @@ import androidx.room.PrimaryKey
     tableName = "notes",
     indices = [
         Index("subjectId"),
-        Index("topicId")
+        Index("topicId"),
+        Index(value = ["archivedAt", "updatedAt"])
     ],
     foreignKeys = [
         ForeignKey(

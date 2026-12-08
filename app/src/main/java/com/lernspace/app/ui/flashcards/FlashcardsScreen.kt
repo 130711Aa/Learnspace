@@ -1874,8 +1874,8 @@ private fun GenerateFlashcardsFromNoteDialog(
                             Text(
                                 text = when {
                                     activeProviderResult != null -> "Hasil terakhir: $activeProviderResult"
-                                    hasGeminiReady -> "Engine aktif: ${GeminiApiClient.selectedModelId} (Learnspace Cloud AI)"
-                                    else -> "Aktifkan Gemini API di Settings untuk generate otomatis"
+                                    hasGeminiReady -> "Engine aktif: Learnspace Cloud AI"
+                                    else -> "Learnspace Cloud AI sedang tidak tersedia"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasAnyAi) AccentTeal else LernspaceTextSecondary
@@ -1908,7 +1908,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Aktifkan Gemini API Key di menu Settings untuk membuat flashcard otomatis dari catatan, atau gunakan pola \"Istilah : Penjelasan\" secara manual.",
+                                text = "Learnspace Cloud AI sedang tidak tersedia untuk membuat flashcard otomatis, atau gunakan pola \"Istilah : Penjelasan\" secara manual.",
                                 fontSize = 12.sp,
                                 color = LernspaceDark
                             )
@@ -2057,7 +2057,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                                             val cacheId = if (sourceMode == 0) selectedNote?.id ?: "note" else "topic_${selectedTopic?.id ?: ""}"
                                             val titleForVision = if (sourceMode == 0) selectedNote?.title ?: "Catatan" else selectedTopic?.title ?: "Sub-bab"
                                             isRecognizingInk = true
-                                            handwritingStatus = "Membaca tulisan tangan via ${GeminiApiClient.selectedModelId} Vision..."
+                                            handwritingStatus = "Membaca tulisan tangan via Learnspace Vision AI..."
                                             coroutineScope.launch {
                                                 try {
                                                     val res = HandwrittenNoteRecognizer.recognizePagesWithGeminiVision(
@@ -2084,7 +2084,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                                     ) {
                                         Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(13.dp), tint = AccentBlue)
                                         Spacer(modifier = Modifier.width(5.dp))
-                                        Text("Baca via Gemini Vision", fontSize = 11.sp)
+                                        Text("Baca via AI Vision", fontSize = 11.sp)
                                     }
                                 }
                             }
@@ -2305,7 +2305,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                 // Bottom Actions
                 val liveStatus = when {
                     !isGenerating -> ""
-                    else -> HybridStudyAiRouter.statusMessage.ifBlank { "Menghubungi ${GeminiApiClient.selectedModelId}..." }
+                    else -> HybridStudyAiRouter.statusMessage.ifBlank { "Menghubungi Learnspace Cloud AI..." }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2392,8 +2392,7 @@ private fun GenerateFlashcardsFromNoteDialog(
                                 Text(
                                     text = when {
                                         generatedCards.isNotEmpty() -> "Ulangi"
-                                        hasGeminiReady -> "Generate AI"
-                                        else -> "Generate (Atur API Key)"
+                                        else -> "Generate AI"
                                     },
                                     fontSize = 12.sp
                                 )
