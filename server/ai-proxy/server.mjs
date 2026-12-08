@@ -9,6 +9,10 @@ const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
 const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
 const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "llama-3.3-70b-versatile").trim();
 const PREFER_GROQ_TEXT = (process.env.PREFER_GROQ_TEXT || "true").trim().toLowerCase() !== "false";
+const GROQ_MAX_TOKENS = Number(process.env.GROQ_MAX_TOKENS || 3072);
+const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "low").trim();
+const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS || 15000);
+const TEXT_TIMEOUT_MS = Number(process.env.TEXT_TIMEOUT_MS || 25000);
 
 const TOKENROUTER_BASE_URL = (process.env.TOKENROUTER_BASE_URL || "https://api.tokenrouter.com/v1").replace(/\/+$/, "");
 const TOKENROUTER_API_KEY = (process.env.TOKENROUTER_API_KEY || "").trim();
@@ -27,6 +31,7 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Expose-Headers": "X-AI-Text-Provider, X-AI-Vision-Provider",
 };
 
 class UpstreamHttpError extends Error {
@@ -37,9 +42,45 @@ class UpstreamHttpError extends Error {
   }
 }
 
-function sendJson(res, status, obj) {
+function getGroqReasoningEffort(model, isOcr) {
+  if (isOcr) {
+    if (/qwen/i.test(model)) return "none";
+    if (/gpt-oss/i.test(model)) return "low";
+    return null;
+  }
+  if (/gpt-oss/i.test(model)) {
+    return GROQ_TEXT_REASONING_EFFORT || null;
+  }
+  if (/qwen/i.test(model)) {
+    return GROQ_TEXT_REASONING_EFFORT || "none";
+  }
+  return null;
+}
+
+function stripThinkTags(text) {
+  return String(text || "").replace(/<think>[\s\S]*?<\/think>/gi, "").trim();
+}
+
+async function fetchWithConnectTimeout(url, options, timeoutMs) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new Error(`Upstream connect timeout after ${timeoutMs}ms`)),
+    timeoutMs,
+  );
+  try {
+    const response = await fetch(url, { ...options, signal: controller.signal });
+    clearTimeout(timer);
+    return { response, clearTimer: () => clearTimeout(timer) };
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
+}
+
+function sendJson(res, status, obj, extraHeaders = {}) {
   res.writeHead(status, {
     ...CORS_HEADERS,
+    ...extraHeaders,
     "Content-Type": "application/json; charset=utf-8",
   });
   res.end(JSON.stringify(obj));
@@ -122,14 +163,10 @@ const OCR_INSTRUCTION =
   "Transkripsikan seluruh isi gambar/tulisan tangan/dokumen ini secara faktual, lengkap, dan terstruktur tanpa menyelesaikan soal atau menambah komentar. " +
   "Tuliskan semua rumus matematika dalam LaTeX ($...$ atau $$...$$), pertahankan struktur tabel/jadwal, dan jelaskan diagram/grafik secara singkat jika ada.";
 
-async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64Data) {
-  const upstream = await fetch(`${baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
+async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64Data, isGroq = false) {
+  const reasoningEffort = isGroq ? getGroqReasoningEffort(model, true) : null;
+  const buildBody = (withExtras) => {
+    const reqBody = {
       model,
       stream: false,
       temperature: 0.0,
@@ -150,8 +187,35 @@ async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64
           ],
         },
       ],
-    }),
+    };
+    if (withExtras && reasoningEffort) {
+      reqBody.reasoning_effort = reasoningEffort;
+    }
+    return reqBody;
+  };
+
+  const url = `${baseUrl}/chat/completions`;
+  let upstream = await fetch(url, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify(buildBody(true)),
+    signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
   });
+
+  if (!upstream.ok && upstream.status === 400 && reasoningEffort) {
+    upstream = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify(buildBody(false)),
+      signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
+    });
+  }
 
   if (!upstream.ok) {
     const errText = await upstream.text();
@@ -166,7 +230,7 @@ async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64
   }
 
   const root = await upstream.json();
-  return String(root?.choices?.[0]?.message?.content || "").trim();
+  return stripThinkTags(root?.choices?.[0]?.message?.content || "");
 }
 
 async function ocrImageWithGemini(mime, base64Data, requestedModel) {
@@ -207,6 +271,7 @@ async function ocrImageWithGemini(mime, base64Data, requestedModel) {
       "x-goog-api-key": GEMINI_API_KEY,
     },
     body: JSON.stringify(buildOcrPayload(true)),
+    signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
   });
 
   if (!upstream.ok && upstream.status === 400) {
@@ -217,6 +282,7 @@ async function ocrImageWithGemini(mime, base64Data, requestedModel) {
         "x-goog-api-key": GEMINI_API_KEY,
       },
       body: JSON.stringify(buildOcrPayload(false)),
+      signal: AbortSignal.timeout(OCR_TIMEOUT_MS),
     });
   }
 
@@ -244,25 +310,41 @@ async function ocrImageWithGemini(mime, base64Data, requestedModel) {
 async function ocrImageCached(inlineData, requestedModel) {
   const mime = inlineData?.mime_type || inlineData?.mimeType || "image/jpeg";
   const base64Data = String(inlineData?.data || "").trim();
-  if (!base64Data) return "";
+  if (!base64Data) return { text: "", provider: "none" };
 
   const hash = crypto.createHash("sha256").update(mime).update(":").update(base64Data).digest("hex");
   const cached = getCachedOcr(hash);
   if (cached !== null) {
-    return cached;
+    return { text: cached, provider: "ocr-cache" };
   }
 
+  const safeGeminiModel = requestedModel === "gemini-3.5-flash" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
   const providers = [];
   if (GROQ_API_KEY && GROQ_VISION_MODEL) {
-    providers.push(() => ocrImageWithOpenAiCompatible(GROQ_BASE_URL, GROQ_API_KEY, GROQ_VISION_MODEL, mime, base64Data));
+    providers.push({
+      name: `groq:${GROQ_VISION_MODEL}`,
+      run: () => ocrImageWithOpenAiCompatible(GROQ_BASE_URL, GROQ_API_KEY, GROQ_VISION_MODEL, mime, base64Data, true),
+    });
   }
   if (TOKENROUTER_API_KEY && TOKENROUTER_VISION_MODEL) {
-    providers.push(() =>
-      ocrImageWithOpenAiCompatible(TOKENROUTER_BASE_URL, TOKENROUTER_API_KEY, TOKENROUTER_VISION_MODEL, mime, base64Data),
-    );
+    providers.push({
+      name: `tokenrouter:${TOKENROUTER_VISION_MODEL}`,
+      run: () =>
+        ocrImageWithOpenAiCompatible(
+          TOKENROUTER_BASE_URL,
+          TOKENROUTER_API_KEY,
+          TOKENROUTER_VISION_MODEL,
+          mime,
+          base64Data,
+          false,
+        ),
+    });
   }
   if (GEMINI_API_KEY) {
-    providers.push(() => ocrImageWithGemini(mime, base64Data, requestedModel));
+    providers.push({
+      name: `gemini:${safeGeminiModel}`,
+      run: () => ocrImageWithGemini(mime, base64Data, requestedModel),
+    });
   }
 
   if (providers.length === 0) {
@@ -274,46 +356,56 @@ async function ocrImageCached(inlineData, requestedModel) {
   }
 
   let lastErr = null;
-  for (const runOcr of providers) {
+  for (const p of providers) {
     try {
-      const extracted = await runOcr();
+      const extracted = await p.run();
       if (extracted) {
         setCachedOcr(hash, extracted);
-        return extracted;
+        return { text: extracted, provider: p.name };
       }
+      console.warn(`[OCR] provider=${p.name} returned empty text`);
     } catch (err) {
       lastErr = err;
+      console.warn(`[OCR] provider=${p.name} failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
   if (lastErr) throw lastErr;
-  return "(Gambar kosong atau tidak terbaca)";
+  return { text: "(Gambar kosong atau tidak terbaca)", provider: "none" };
 }
 
 async function rewritePayloadWithOcr(payload, requestedModel) {
   const contents = Array.isArray(payload?.contents) ? payload.contents : [];
-  const newContents = [];
+  const usedProviders = new Set();
 
-  for (const item of contents) {
-    const parts = Array.isArray(item?.parts) ? item.parts : [];
-    const newParts = [];
-    for (const part of parts) {
-      const inline = part?.inline_data || part?.inlineData;
-      if (inline?.data) {
-        const ocrText = await ocrImageCached(inline, requestedModel);
-        newParts.push({
-          text: `[Konten gambar/tulisan tangan yang terbaca]:\n${ocrText}`,
-        });
-      } else {
-        newParts.push(part);
-      }
-    }
-    newContents.push({ ...item, parts: newParts });
-  }
+  const newContents = await Promise.all(
+    contents.map(async (item) => {
+      const parts = Array.isArray(item?.parts) ? item.parts : [];
+      const newParts = await Promise.all(
+        parts.map(async (part) => {
+          const inline = part?.inline_data || part?.inlineData;
+          if (inline?.data) {
+            const { text: ocrText, provider } = await ocrImageCached(inline, requestedModel);
+            if (provider && provider !== "none") {
+              usedProviders.add(provider);
+            }
+            return {
+              text: `[Konten gambar/tulisan tangan yang terbaca]:\n${ocrText}`,
+            };
+          }
+          return part;
+        }),
+      );
+      return { ...item, parts: newParts };
+    }),
+  );
 
   return {
-    ...payload,
-    contents: newContents,
+    payload: {
+      ...payload,
+      contents: newContents,
+    },
+    visionProvider: Array.from(usedProviders).join(","),
   };
 }
 
@@ -359,10 +451,30 @@ function geminiToOpenAiMessages(payload, includeImages = false) {
   return messages;
 }
 
-async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payload, allowThinkingFlag = false }) {
+async function tryOpenAiCompatible({
+  res,
+  baseUrl,
+  apiKey,
+  model,
+  stream,
+  payload,
+  allowThinkingFlag = false,
+  isGroq = false,
+  providerName = "",
+  visionProvider = "",
+}) {
   const genConfig = payload?.generationConfig || {};
   const messages = geminiToOpenAiMessages(payload, false);
   const wantJson = genConfig.responseMimeType === "application/json";
+  const requestedMax = typeof genConfig.maxOutputTokens === "number" ? genConfig.maxOutputTokens : 4096;
+  const maxTokens = isGroq ? Math.min(requestedMax, GROQ_MAX_TOKENS) : requestedMax;
+  const reasoningEffort = isGroq ? getGroqReasoningEffort(model, false) : null;
+  const hasExtras = allowThinkingFlag || wantJson || Boolean(reasoningEffort);
+
+  const extraHeaders = {
+    ...(providerName ? { "X-AI-Text-Provider": providerName } : {}),
+    ...(visionProvider ? { "X-AI-Vision-Provider": visionProvider } : {}),
+  };
 
   const buildBody = (withExtras) => {
     const reqBody = {
@@ -370,11 +482,14 @@ async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payloa
       messages,
       stream: Boolean(stream),
       temperature: typeof genConfig.temperature === "number" ? genConfig.temperature : 0.2,
-      max_tokens: typeof genConfig.maxOutputTokens === "number" ? genConfig.maxOutputTokens : 8192,
+      max_tokens: maxTokens,
     };
     if (withExtras) {
       if (allowThinkingFlag) {
         reqBody.enable_thinking = false;
+      }
+      if (reasoningEffort) {
+        reqBody.reasoning_effort = reasoningEffort;
       }
       if (wantJson) {
         reqBody.response_format = { type: "json_object" };
@@ -384,24 +499,40 @@ async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payloa
   };
 
   const url = `${baseUrl}/chat/completions`;
-  let upstream = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify(buildBody(true)),
-  });
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+  };
 
-  if (!upstream.ok && upstream.status === 400 && (allowThinkingFlag || wantJson)) {
+  let upstream;
+  if (stream) {
+    ({ response: upstream } = await fetchWithConnectTimeout(
+      url,
+      { method: "POST", headers, body: JSON.stringify(buildBody(true)) },
+      TEXT_TIMEOUT_MS,
+    ));
+    if (!upstream.ok && upstream.status === 400 && hasExtras) {
+      ({ response: upstream } = await fetchWithConnectTimeout(
+        url,
+        { method: "POST", headers, body: JSON.stringify(buildBody(false)) },
+        TEXT_TIMEOUT_MS,
+      ));
+    }
+  } else {
     upstream = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify(buildBody(false)),
+      headers,
+      body: JSON.stringify(buildBody(true)),
+      signal: AbortSignal.timeout(TEXT_TIMEOUT_MS),
     });
+    if (!upstream.ok && upstream.status === 400 && hasExtras) {
+      upstream = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(buildBody(false)),
+        signal: AbortSignal.timeout(TEXT_TIMEOUT_MS),
+      });
+    }
   }
 
   if (!upstream.ok) {
@@ -414,66 +545,95 @@ async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payloa
   }
 
   if (stream) {
-    res.writeHead(200, {
-      ...CORS_HEADERS,
-      "Content-Type": "text/event-stream; charset=utf-8",
-      "Cache-Control": "no-cache",
-      "X-Accel-Buffering": "no",
-      Connection: "keep-alive",
-    });
-
     const reader = upstream.body?.getReader();
     if (!reader) {
-      res.write("data: [DONE]\n\n");
-      res.end();
-      return { ok: true };
+      return {
+        ok: false,
+        status: 502,
+        errText: JSON.stringify({ error: { message: "Upstream stream body unavailable" } }),
+      };
     }
 
     const decoder = new TextDecoder();
     let buffer = "";
+    let headersSent = false;
     let sentDone = false;
 
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
+    const ensureStreamHeaders = () => {
+      if (!headersSent) {
+        res.writeHead(200, {
+          ...CORS_HEADERS,
+          ...extraHeaders,
+          "Content-Type": "text/event-stream; charset=utf-8",
+          "Cache-Control": "no-cache",
+          "X-Accel-Buffering": "no",
+          Connection: "keep-alive",
+        });
+        headersSent = true;
+      }
+    };
 
-      const lines = buffer.split("\n");
-      buffer = lines.pop() ?? "";
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
 
-      for (const rawLine of lines) {
-        const line = rawLine.trim();
-        if (!line.startsWith("data:")) continue;
-        const dataStr = line.slice(5).trim();
-        if (!dataStr) continue;
-        if (dataStr === "[DONE]") {
-          if (!sentDone) {
-            res.write("data: [DONE]\n\n");
-            sentDone = true;
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line.startsWith("data:")) continue;
+          const dataStr = line.slice(5).trim();
+          if (!dataStr) continue;
+          if (dataStr === "[DONE]") {
+            if (headersSent && !sentDone) {
+              res.write("data: [DONE]\n\n");
+              sentDone = true;
+            }
+            continue;
           }
-          continue;
-        }
-        try {
-          const parsed = JSON.parse(dataStr);
-          const delta = parsed?.choices?.[0]?.delta;
-          const textPiece = typeof delta?.content === "string" ? delta.content : "";
-          if (textPiece) {
-            const geminiChunk = {
-              candidates: [
-                {
-                  content: {
-                    parts: [{ text: textPiece }],
-                    role: "model",
+          try {
+            const parsed = JSON.parse(dataStr);
+            const delta = parsed?.choices?.[0]?.delta;
+            const textPiece = typeof delta?.content === "string" ? delta.content : "";
+            if (textPiece) {
+              ensureStreamHeaders();
+              const geminiChunk = {
+                candidates: [
+                  {
+                    content: {
+                      parts: [{ text: textPiece }],
+                      role: "model",
+                    },
                   },
-                },
-              ],
-            };
-            res.write(`data: ${JSON.stringify(geminiChunk)}\n\n`);
+                ],
+              };
+              res.write(`data: ${JSON.stringify(geminiChunk)}\n\n`);
+            }
+          } catch {
+            // Ignore partial SSE chunk
           }
-        } catch {
-          // Ignore partial SSE chunk
         }
       }
+    } catch (err) {
+      if (headersSent) {
+        if (!sentDone) {
+          res.write("data: [DONE]\n\n");
+        }
+        res.end();
+        return { ok: true };
+      }
+      throw err;
+    }
+
+    if (!headersSent) {
+      return {
+        ok: false,
+        status: 502,
+        errText: JSON.stringify({ error: { message: "Upstream stream returned empty content" } }),
+      };
     }
 
     if (!sentDone) {
@@ -487,7 +647,14 @@ async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payloa
   const choice0 = upstreamJson?.choices?.[0];
   const rawContent = typeof choice0?.message?.content === "string" ? choice0.message.content : "";
   const rawReasoning = typeof choice0?.message?.reasoning_content === "string" ? choice0.message.reasoning_content : "";
-  const contentText = rawContent || rawReasoning;
+  const contentText = stripThinkTags(rawContent) || stripThinkTags(rawReasoning);
+  if (!contentText) {
+    return {
+      ok: false,
+      status: 502,
+      errText: JSON.stringify({ error: { message: "Upstream returned empty content" } }),
+    };
+  }
   const geminiResponse = {
     candidates: [
       {
@@ -499,44 +666,52 @@ async function tryOpenAiCompatible({ res, baseUrl, apiKey, model, stream, payloa
       },
     ],
   };
-  sendJson(res, 200, geminiResponse);
+  sendJson(res, 200, geminiResponse, extraHeaders);
   return { ok: true };
 }
 
-async function handleTextWithFallback({ res, stream, payload }) {
+async function handleTextWithFallback({ res, stream, payload, visionProvider = "", startedAt = Date.now() }) {
   const candidates = [];
   if (PREFER_GROQ_TEXT) {
     if (GROQ_API_KEY) {
       candidates.push({
+        name: `groq:${GROQ_TEXT_MODEL}`,
         baseUrl: GROQ_BASE_URL,
         apiKey: GROQ_API_KEY,
         model: GROQ_TEXT_MODEL,
         allowThinkingFlag: false,
+        isGroq: true,
       });
     }
     if (TOKENROUTER_API_KEY) {
       candidates.push({
+        name: `tokenrouter:${TOKENROUTER_TEXT_MODEL}`,
         baseUrl: TOKENROUTER_BASE_URL,
         apiKey: TOKENROUTER_API_KEY,
         model: TOKENROUTER_TEXT_MODEL,
         allowThinkingFlag: true,
+        isGroq: false,
       });
     }
   } else {
     if (TOKENROUTER_API_KEY) {
       candidates.push({
+        name: `tokenrouter:${TOKENROUTER_TEXT_MODEL}`,
         baseUrl: TOKENROUTER_BASE_URL,
         apiKey: TOKENROUTER_API_KEY,
         model: TOKENROUTER_TEXT_MODEL,
         allowThinkingFlag: true,
+        isGroq: false,
       });
     }
     if (GROQ_API_KEY) {
       candidates.push({
+        name: `groq:${GROQ_TEXT_MODEL}`,
         baseUrl: GROQ_BASE_URL,
         apiKey: GROQ_API_KEY,
         model: GROQ_TEXT_MODEL,
         allowThinkingFlag: false,
+        isGroq: true,
       });
     }
   }
@@ -558,14 +733,27 @@ async function handleTextWithFallback({ res, stream, payload }) {
         stream,
         payload,
         allowThinkingFlag: cfg.allowThinkingFlag,
+        isGroq: cfg.isGroq,
+        providerName: cfg.name,
+        visionProvider,
       });
-      if (result.ok) return;
+      if (result.ok) {
+        console.log(
+          `[AI] ok stream=${stream} text=${cfg.name} vision=${visionProvider || "none"} ms=${Date.now() - startedAt}`,
+        );
+        return;
+      }
       lastFailure = result;
+      console.warn(
+        `[AI] provider=${cfg.name} failed status=${result.status} msg=${String(result.errText || "").slice(0, 200)}`,
+      );
     } catch (err) {
+      const msg = err instanceof Error ? err.message : "Upstream request failed";
       lastFailure = {
         status: 502,
-        errText: JSON.stringify({ error: { message: err instanceof Error ? err.message : "Upstream request failed" } }),
+        errText: JSON.stringify({ error: { message: msg } }),
       };
+      console.warn(`[AI] provider=${cfg.name} failed status=502 msg=${msg.slice(0, 200)}`);
     }
   }
 
@@ -633,15 +821,22 @@ const server = http.createServer(async (req, res) => {
     return sendJson(res, 400, { error: { message: "Missing or invalid 'payload' object." } });
   }
 
+  const startedAt = Date.now();
   try {
-    const finalPayload = hasImageParts(payload)
-      ? await rewritePayloadWithOcr(payload, requestedModel)
-      : payload;
+    let finalPayload = payload;
+    let visionProvider = "";
+    if (hasImageParts(payload)) {
+      const rewritten = await rewritePayloadWithOcr(payload, requestedModel);
+      finalPayload = rewritten.payload;
+      visionProvider = rewritten.visionProvider;
+    }
 
     return await handleTextWithFallback({
       res,
       stream: isStream,
       payload: finalPayload,
+      visionProvider,
+      startedAt,
     });
   } catch (err) {
     if (err instanceof UpstreamHttpError) {
