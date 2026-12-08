@@ -2,6 +2,8 @@ package com.lernspace.app.data.local
 
 import android.content.Context
 import androidx.compose.ui.graphics.Color
+import com.lernspace.app.core.notifications.ReminderManager
+import com.lernspace.app.core.scheduling.PlannerDateUtils
 import com.lernspace.app.data.local.entity.*
 import com.lernspace.app.data.repository.*
 import com.lernspace.app.ui.learning.SubjectUi
@@ -54,6 +56,7 @@ object AcademicDatabaseManager {
 
         scope.launch {
             loadAllFromDatabase()
+            appContext?.let { ReminderManager.reconcileAllActiveReminders(it, database) }
             notifyWidgetRefresh()
         }
     }
@@ -120,6 +123,8 @@ object AcademicDatabaseManager {
 
                 val tasksDeferred = async {
                     (database.taskDao().getAllActiveTasks().firstOrNull() ?: emptyList()).map { entity ->
+                        val parsedDate = PlannerDateUtils.parseDueLocalDate(entity.dueDate, entity.dueDayNumber)
+                        val normalizedDueDate = parsedDate?.let { PlannerDateUtils.toIsoDateString(it) } ?: (entity.dueDate ?: "")
                         TaskUiModel(
                             id = entity.id,
                             title = entity.title,
@@ -127,13 +132,14 @@ object AcademicDatabaseManager {
                             subjectName = entity.subjectName,
                             topicId = entity.topicId,
                             topicName = entity.topicName,
-                            dueDate = entity.dueDate ?: "",
-                            dueDayNumber = entity.dueDayNumber,
+                            dueDate = normalizedDueDate,
+                            dueDayNumber = parsedDate?.dayOfMonth ?: entity.dueDayNumber,
                             dueTime = entity.dueTime,
                             priority = entity.priority,
                             estimatedMinutes = entity.estimatedMinutes ?: 60,
                             isCompleted = entity.status == "COMPLETED",
-                            notes = entity.notes
+                            notes = entity.notes,
+                            status = entity.status
                         )
                     }
                 }
@@ -578,6 +584,10 @@ object AcademicDatabaseManager {
     fun persistTask(task: TaskUiModel) {
         val database = db ?: return
         scope.launch {
+            val parsedDate = PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber)
+            val normalizedIsoDate = parsedDate?.let { PlannerDateUtils.toIsoDateString(it) } ?: task.dueDate
+            val dueAtMillis = parsedDate?.let { PlannerDateUtils.computeDueAtEpochMillis(it, task.dueTime) }
+            val resolvedStatus = if (task.isCompleted) "COMPLETED" else task.status.ifBlank { "TODO" }
             val entity = TaskEntity(
                 id = task.id,
                 title = task.title,
@@ -585,37 +595,71 @@ object AcademicDatabaseManager {
                 topicId = task.topicId,
                 subjectName = task.subjectName,
                 topicName = task.topicName,
-                status = if (task.isCompleted) "COMPLETED" else "TODO",
+                status = resolvedStatus,
                 priority = task.priority,
-                dueDate = task.dueDate,
+                dueDate = normalizedIsoDate,
                 dueTime = task.dueTime,
-                dueDayNumber = task.dueDayNumber,
+                dueDayNumber = parsedDate?.dayOfMonth ?: task.dueDayNumber,
+                dueAt = dueAtMillis,
                 estimatedMinutes = task.estimatedMinutes,
                 notes = task.notes,
-                completedAt = if (task.isCompleted) System.currentTimeMillis() else null,
+                completedAt = if (resolvedStatus == "COMPLETED") System.currentTimeMillis() else null,
                 updatedAt = System.currentTimeMillis()
             )
             database.taskDao().insertTask(entity)
+            appContext?.let { ReminderManager.syncTaskReminder(it, database, task.copy(dueDate = normalizedIsoDate, status = resolvedStatus)) }
+            notifyWidgetRefresh()
+        }
+    }
+
+    fun updateTaskStatus(taskId: String, status: String) {
+        val database = db ?: return
+        scope.launch {
+            val normalized = status.uppercase()
+            val isCompleted = normalized == "COMPLETED"
+            database.taskDao().updateStatus(
+                id = taskId,
+                status = normalized,
+                completedAt = if (isCompleted) System.currentTimeMillis() else null,
+                updatedAt = System.currentTimeMillis()
+            )
+            appContext?.let { ctx ->
+                if (normalized == "COMPLETED" || normalized == "CANCELLED") {
+                    ReminderManager.cancelRemindersForTarget(ctx, database, taskId)
+                } else {
+                    database.taskDao().getTaskById(taskId)?.let { entity ->
+                        val uiModel = TaskUiModel(
+                            id = entity.id,
+                            title = entity.title,
+                            subjectId = entity.subjectId,
+                            subjectName = entity.subjectName,
+                            topicId = entity.topicId,
+                            topicName = entity.topicName,
+                            dueDate = entity.dueDate ?: "",
+                            dueDayNumber = entity.dueDayNumber,
+                            dueTime = entity.dueTime,
+                            priority = entity.priority,
+                            estimatedMinutes = entity.estimatedMinutes ?: 60,
+                            isCompleted = false,
+                            notes = entity.notes,
+                            status = normalized
+                        )
+                        ReminderManager.syncTaskReminder(ctx, database, uiModel)
+                    }
+                }
+            }
             notifyWidgetRefresh()
         }
     }
 
     fun updateTaskCompletion(taskId: String, isCompleted: Boolean) {
-        val database = db ?: return
-        scope.launch {
-            database.taskDao().updateStatus(
-                id = taskId,
-                status = if (isCompleted) "COMPLETED" else "TODO",
-                completedAt = if (isCompleted) System.currentTimeMillis() else null,
-                updatedAt = System.currentTimeMillis()
-            )
-            notifyWidgetRefresh()
-        }
+        updateTaskStatus(taskId, if (isCompleted) "COMPLETED" else "TODO")
     }
 
     fun deleteTask(taskId: String) {
         val database = db ?: return
         scope.launch {
+            appContext?.let { ReminderManager.cancelRemindersForTarget(it, database, taskId) }
             database.taskDao().deleteTaskById(taskId)
             notifyWidgetRefresh()
         }
@@ -688,6 +732,8 @@ object AcademicDatabaseManager {
                 aiReason = item.aiReason
             )
             database.calendarEventDao().insertEvent(entity)
+            appContext?.let { ReminderManager.syncPlannerItemReminder(it, database, item) }
+            notifyWidgetRefresh()
         }
     }
 
@@ -783,6 +829,7 @@ object AcademicDatabaseManager {
     fun deleteCalendarEvent(id: String) {
         val database = db ?: return
         scope.launch {
+            appContext?.let { ReminderManager.cancelRemindersForTarget(it, database, id) }
             database.calendarEventDao().deleteEventById(id)
             notifyWidgetRefresh()
         }

@@ -1,12 +1,18 @@
 package com.lernspace.app
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +25,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.lernspace.app.core.notifications.ReminderScheduler
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
@@ -96,11 +103,35 @@ class MainActivity : ComponentActivity() {
                     currentRoute = route
                 }
 
+                val notificationPermissionLauncher = rememberLauncherForActivityResult(
+                    contract = ActivityResultContracts.RequestPermission()
+                ) { _ ->
+                    AppSettingsManager.markNotificationPermissionAsked()
+                }
+                LaunchedEffect(Unit) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                        !AppSettingsManager.hasAskedNotificationPermission &&
+                        ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        AppSettingsManager.markNotificationPermissionAsked()
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
+
                 val widgetIntent = pendingWidgetIntent.value
                 LaunchedEffect(widgetIntent) {
                     val incoming = widgetIntent ?: return@LaunchedEffect
                     pendingWidgetIntent.value = null
                     when (incoming.action) {
+                        ReminderScheduler.ACTION_OPEN_REMINDER -> {
+                            val targetType = incoming.getStringExtra(ReminderScheduler.EXTRA_TARGET_TYPE)
+                            AcademicWorkspaceState.closeNoteEditor()
+                            AcademicWorkspaceState.selectedPlannerTab = if (targetType == "TASK") 1 else 3
+                            navigateTo(Screen.Planner.route)
+                        }
                         LearnspaceStudyWidgetProvider.ACTION_WIDGET_OPEN_ROUTE -> {
                             val targetRoute = incoming.getStringExtra(LearnspaceStudyWidgetProvider.EXTRA_WIDGET_ROUTE)
                             if (!targetRoute.isNullOrBlank()) {
@@ -263,6 +294,7 @@ class MainActivity : ComponentActivity() {
 
     private fun captureWidgetIntent(incomingIntent: Intent?) {
         when (incomingIntent?.action) {
+            ReminderScheduler.ACTION_OPEN_REMINDER,
             LearnspaceStudyWidgetProvider.ACTION_WIDGET_OPEN_ROUTE,
             LearnspaceStudyWidgetProvider.ACTION_WIDGET_NEW_NOTE,
             LearnspaceStudyWidgetProvider.ACTION_WIDGET_START_FOCUS -> {

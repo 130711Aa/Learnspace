@@ -23,6 +23,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lernspace.app.R
+import com.lernspace.app.core.scheduling.PlannerDateUtils
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.data.repository.TaskUiModel
 import com.lernspace.app.data.repository.WeeklyClassUi
@@ -33,6 +34,8 @@ import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.NoteEditorScreen
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import java.text.SimpleDateFormat
+import java.time.LocalDate
+import java.time.LocalTime
 import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
@@ -179,8 +182,22 @@ fun HomeScreen(
         topics.find { it.subjectId == nextUpClass?.subjectId } ?: topics.firstOrNull()
     }
 
-    val pendingTasks = remember(tasks.size, tasks.map { it.isCompleted }) {
-        tasks.filter { !it.isCompleted }.sortedBy { it.dueDayNumber }
+    val todayLocalDate = remember { LocalDate.now() }
+    val currentLocalTime = remember { LocalTime.now() }
+    val pendingTasks = remember(tasks.toList(), todayLocalDate) {
+        tasks.filter { !it.isCompleted && !it.status.equals("COMPLETED", true) && !it.status.equals("CANCELLED", true) }
+            .sortedWith(compareBy<TaskUiModel> {
+                val parsed = PlannerDateUtils.parseDueLocalDate(it.dueDate, it.dueDayNumber, todayLocalDate)
+                !PlannerDateUtils.isTaskOverdue(parsed, it.dueTime, it.isCompleted, it.status, todayLocalDate, currentLocalTime)
+            }.thenBy {
+                PlannerDateUtils.parseDueLocalDate(it.dueDate, it.dueDayNumber, todayLocalDate) ?: LocalDate.MAX
+            }.thenBy { it.dueTime })
+    }
+    val overdueTasksCount = remember(pendingTasks, todayLocalDate) {
+        pendingTasks.count { task ->
+            val parsed = PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber, todayLocalDate)
+            PlannerDateUtils.isTaskOverdue(parsed, task.dueTime, task.isCompleted, task.status, todayLocalDate, currentLocalTime)
+        }
     }
     val masteredTopicsCount = remember(topics.size, topics.map { it.status }) {
         topics.count { it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED }
@@ -647,6 +664,21 @@ fun HomeScreen(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
+                                        if (overdueTasksCount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFFFEE2E2),
+                                                border = BorderStroke(1.dp, Color(0xFFFCA5A5))
+                                            ) {
+                                                Text(
+                                                    text = "$overdueTasksCount Overdue",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFDC2626),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
 
                                     Row(
@@ -680,13 +712,27 @@ fun HomeScreen(
                                         pendingTasks.take(4).forEach { task ->
                                             val subj = subjects.find { it.id == task.subjectId }
                                             val subColor = subj?.color ?: AccentBlue
+                                            val parsedDue = PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber, todayLocalDate)
+                                            val isOverdue = PlannerDateUtils.isTaskOverdue(
+                                                parsedDue, task.dueTime, task.isCompleted, task.status, todayLocalDate, currentLocalTime
+                                            )
+                                            val isDueToday = !isOverdue && parsedDue == todayLocalDate
+                                            val displayDue = PlannerDateUtils.formatDueDateDisplay(task.dueDate, task.dueDayNumber, todayLocalDate)
 
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = if (task.isCompleted) Color(0xFFF8FAFC) else Color.White,
+                                                color = when {
+                                                    task.isCompleted -> Color(0xFFF8FAFC)
+                                                    isOverdue -> Color(0xFFFEF2F2)
+                                                    else -> Color.White
+                                                },
                                                 border = androidx.compose.foundation.BorderStroke(
                                                     1.dp,
-                                                    if (task.isCompleted) LernspaceBorder else subColor.copy(alpha = 0.5f)
+                                                    when {
+                                                        task.isCompleted -> LernspaceBorder
+                                                        isOverdue -> Color(0xFFEF4444)
+                                                        else -> subColor.copy(alpha = 0.5f)
+                                                    }
                                                 ),
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
@@ -709,7 +755,7 @@ fun HomeScreen(
                                                             Icon(
                                                                 imageVector = if (task.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
                                                                 contentDescription = "Done",
-                                                                tint = if (task.isCompleted) Color(0xFF16A34A) else LernspaceTextSecondary,
+                                                                tint = if (task.isCompleted) Color(0xFF16A34A) else if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary,
                                                                 modifier = Modifier.size(20.dp)
                                                             )
                                                         }
@@ -724,24 +770,56 @@ fun HomeScreen(
                                                                 overflow = TextOverflow.Ellipsis
                                                             )
                                                             Text(
-                                                                text = "${task.subjectName ?: "Umum"} • Due ${task.dueDate} (${task.dueTime})",
+                                                                text = "${task.subjectName ?: "Umum"} • Due $displayDue (${task.dueTime})",
                                                                 fontSize = 10.sp,
-                                                                color = LernspaceTextSecondary
+                                                                color = if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary
                                                             )
                                                         }
                                                     }
 
-                                                    Surface(
-                                                        shape = RoundedCornerShape(4.dp),
-                                                        color = if (task.priority.uppercase() == "HIGH") Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
+                                                    Row(
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                        verticalAlignment = Alignment.CenterVertically
                                                     ) {
-                                                        Text(
-                                                            text = task.priority.uppercase(),
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = if (task.priority.uppercase() == "HIGH") Color(0xFFDC2626) else Color(0xFFD97706),
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
+                                                        if (isOverdue) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(4.dp),
+                                                                color = Color(0xFFDC2626)
+                                                            ) {
+                                                                Text(
+                                                                    text = "OVERDUE",
+                                                                    fontSize = 8.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = Color.White,
+                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        } else if (isDueToday) {
+                                                            Surface(
+                                                                shape = RoundedCornerShape(4.dp),
+                                                                color = AccentTeal.copy(alpha = 0.16f)
+                                                            ) {
+                                                                Text(
+                                                                    text = "TODAY",
+                                                                    fontSize = 8.5.sp,
+                                                                    fontWeight = FontWeight.Bold,
+                                                                    color = AccentTeal,
+                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Surface(
+                                                            shape = RoundedCornerShape(4.dp),
+                                                            color = if (task.priority.uppercase() == "HIGH") Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
+                                                        ) {
+                                                            Text(
+                                                                text = task.priority.uppercase(),
+                                                                fontSize = 9.sp,
+                                                                fontWeight = FontWeight.Bold,
+                                                                color = if (task.priority.uppercase() == "HIGH") Color(0xFFDC2626) else Color(0xFFD97706),
+                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -1173,9 +1251,10 @@ fun HomeScreen(
         InputTaskDialog(
             subjects = subjects,
             topics = topics,
-            initialDayNumber = 8,
+            initialDayNumber = todayLocalDate.dayOfMonth,
+            initialDate = todayLocalDate,
             onDismiss = { showAddTaskDialog = false },
-            onConfirm = { title, subject, topic, dueDate, dueDayNumber, dueTime, priority, estMins, notesStr ->
+            onConfirm = { title, subject, topic, dueDate, dueDayNumber, dueTime, priority, estMins, notesStr, reminderEnabled, reminderLeadMins ->
                 val newTask = TaskUiModel(
                     id = UUID.randomUUID().toString(),
                     title = title,
@@ -1189,7 +1268,10 @@ fun HomeScreen(
                     priority = priority,
                     estimatedMinutes = estMins,
                     isCompleted = false,
-                    notes = notesStr
+                    notes = notesStr,
+                    status = "TODO",
+                    reminderEnabled = reminderEnabled,
+                    reminderLeadMinutes = reminderLeadMins
                 )
                 AcademicWorkspaceState.addTask(newTask)
                 showAddTaskDialog = false

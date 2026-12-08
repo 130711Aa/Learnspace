@@ -36,12 +36,14 @@ class HomeViewModel(
     )
 
     fun quickAddTask(title: String) {
+        val today = java.time.LocalDate.now()
         val newTask = com.lernspace.app.data.repository.TaskUiModel(
             title = title,
-            dueDate = "Today",
-            dueDayNumber = 8,
+            dueDate = com.lernspace.app.core.scheduling.PlannerDateUtils.toIsoDateString(today),
+            dueDayNumber = today.dayOfMonth,
             priority = "MEDIUM",
-            isCompleted = false
+            isCompleted = false,
+            status = "TODO"
         )
         com.lernspace.app.data.repository.AcademicWorkspaceState.addTask(newTask)
     }

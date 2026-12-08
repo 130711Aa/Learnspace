@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
@@ -78,6 +79,19 @@ object AppSettingsManager {
     private const val KEY_PINNED_NOTE_IDS = "pinned_note_ids"
     private const val KEY_WORKSPACE_SORT_ORDER = "workspace_sort_order"
 
+    // Planner, Reminders & Availability Window persistence
+    private const val KEY_REMINDERS_ENABLED = "reminders_enabled"
+    private const val KEY_DEFAULT_REMINDER_LEAD_MINS = "default_reminder_lead_mins"
+    private const val KEY_QUIET_HOURS_ENABLED = "quiet_hours_enabled"
+    private const val KEY_QUIET_HOURS_START = "quiet_hours_start_hour"
+    private const val KEY_QUIET_HOURS_END = "quiet_hours_end_hour"
+    private const val KEY_WEEK_STARTS_MONDAY = "week_starts_monday"
+    private const val KEY_AVAIL_START_HOUR = "availability_start_hour"
+    private const val KEY_AVAIL_END_HOUR = "availability_end_hour"
+    private const val KEY_AVAIL_DAYS = "availability_days"
+    private const val KEY_SCHEDULER_BUFFER_MINS = "scheduler_buffer_mins"
+    private const val KEY_ASKED_NOTIF_PERM = "asked_notification_permission"
+
     val DEFAULT_PEN_COLOR = Color(0xFF0F172A)
     val DEFAULT_HIGHLIGHTER_COLOR = Color(0xFFFDE047)
 
@@ -100,6 +114,19 @@ object AppSettingsManager {
     var selectedShapeType by mutableStateOf(GeometricShapeType.RECTANGLE)
     var pinnedNoteIds by mutableStateOf<Set<String>>(emptySet())
     var workspaceSortOrder by mutableStateOf(WorkspaceSortOrder.RECENT)
+
+    // Reactive states for Planner, Reminders & Availability Windows
+    var remindersEnabled by mutableStateOf(true)
+    var defaultReminderLeadMinutes by mutableIntStateOf(60)
+    var quietHoursEnabled by mutableStateOf(false)
+    var quietHoursStartHour by mutableIntStateOf(22)
+    var quietHoursEndHour by mutableIntStateOf(7)
+    var weekStartsOnMonday by mutableStateOf(true)
+    var availabilityStartHour by mutableIntStateOf(8)
+    var availabilityEndHour by mutableIntStateOf(21)
+    var availabilityDays by mutableStateOf(setOf(1, 2, 3, 4, 5, 6, 7))
+    var schedulerBufferMinutes by mutableIntStateOf(15)
+    var hasAskedNotificationPermission by mutableStateOf(false)
 
     val isFingerDrawingEnabled: Boolean
         get() = touchInputMode == TouchInputMode.FINGER_AND_STYLUS
@@ -195,6 +222,26 @@ object AppSettingsManager {
         } catch (e: Exception) {
             WorkspaceSortOrder.RECENT
         }
+
+        remindersEnabled = sp.getBoolean(KEY_REMINDERS_ENABLED, true)
+        defaultReminderLeadMinutes = sp.getInt(KEY_DEFAULT_REMINDER_LEAD_MINS, 60).coerceIn(5, 1440)
+        quietHoursEnabled = sp.getBoolean(KEY_QUIET_HOURS_ENABLED, false)
+        quietHoursStartHour = sp.getInt(KEY_QUIET_HOURS_START, 22).coerceIn(0, 23)
+        quietHoursEndHour = sp.getInt(KEY_QUIET_HOURS_END, 7).coerceIn(0, 23)
+        weekStartsOnMonday = sp.getBoolean(KEY_WEEK_STARTS_MONDAY, true)
+        availabilityStartHour = sp.getInt(KEY_AVAIL_START_HOUR, 8).coerceIn(5, 22)
+        availabilityEndHour = sp.getInt(KEY_AVAIL_END_HOUR, 21).coerceIn(6, 23)
+        if (availabilityEndHour <= availabilityStartHour) {
+            availabilityEndHour = (availabilityStartHour + 2).coerceAtMost(23)
+        }
+        val rawDays = sp.getString(KEY_AVAIL_DAYS, "1,2,3,4,5,6,7").orEmpty()
+        availabilityDays = rawDays.split(",")
+            .mapNotNull { it.trim().toIntOrNull() }
+            .filter { it in 1..7 }
+            .toSet()
+            .ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }
+        schedulerBufferMinutes = sp.getInt(KEY_SCHEDULER_BUFFER_MINS, 15).coerceIn(0, 60)
+        hasAskedNotificationPermission = sp.getBoolean(KEY_ASKED_NOTIF_PERM, false)
     }
 
     fun ensureSafeActiveTool() {
@@ -293,6 +340,58 @@ object AppSettingsManager {
     fun updateWorkspaceSortOrder(order: WorkspaceSortOrder) {
         workspaceSortOrder = order
         prefs?.edit()?.putString(KEY_WORKSPACE_SORT_ORDER, order.name)?.apply()
+    }
+
+    fun updateRemindersEnabled(enabled: Boolean) {
+        remindersEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_REMINDERS_ENABLED, enabled)?.apply()
+    }
+
+    fun updateDefaultReminderLeadMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(5, 1440)
+        defaultReminderLeadMinutes = clamped
+        prefs?.edit()?.putInt(KEY_DEFAULT_REMINDER_LEAD_MINS, clamped)?.apply()
+    }
+
+    fun updateQuietHours(enabled: Boolean, startHour: Int = quietHoursStartHour, endHour: Int = quietHoursEndHour) {
+        quietHoursEnabled = enabled
+        quietHoursStartHour = startHour.coerceIn(0, 23)
+        quietHoursEndHour = endHour.coerceIn(0, 23)
+        prefs?.edit()
+            ?.putBoolean(KEY_QUIET_HOURS_ENABLED, enabled)
+            ?.putInt(KEY_QUIET_HOURS_START, quietHoursStartHour)
+            ?.putInt(KEY_QUIET_HOURS_END, quietHoursEndHour)
+            ?.apply()
+    }
+
+    fun updateWeekStartsOnMonday(mondayFirst: Boolean) {
+        weekStartsOnMonday = mondayFirst
+        prefs?.edit()?.putBoolean(KEY_WEEK_STARTS_MONDAY, mondayFirst)?.apply()
+    }
+
+    fun updateAvailabilityWindow(startHour: Int, endHour: Int, days: Set<Int> = availabilityDays) {
+        val safeStart = startHour.coerceIn(5, 22)
+        val safeEnd = endHour.coerceIn(safeStart + 1, 23)
+        val safeDays = days.filter { it in 1..7 }.toSet().ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }
+        availabilityStartHour = safeStart
+        availabilityEndHour = safeEnd
+        availabilityDays = safeDays
+        prefs?.edit()
+            ?.putInt(KEY_AVAIL_START_HOUR, safeStart)
+            ?.putInt(KEY_AVAIL_END_HOUR, safeEnd)
+            ?.putString(KEY_AVAIL_DAYS, safeDays.sorted().joinToString(","))
+            ?.apply()
+    }
+
+    fun updateSchedulerBufferMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 60)
+        schedulerBufferMinutes = clamped
+        prefs?.edit()?.putInt(KEY_SCHEDULER_BUFFER_MINS, clamped)?.apply()
+    }
+
+    fun markNotificationPermissionAsked() {
+        hasAskedNotificationPermission = true
+        prefs?.edit()?.putBoolean(KEY_ASKED_NOTIF_PERM, true)?.apply()
     }
 }
 

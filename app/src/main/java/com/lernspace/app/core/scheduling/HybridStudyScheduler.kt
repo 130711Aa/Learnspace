@@ -30,7 +30,9 @@ data class SchedulerRequest(
     val endDate: LocalDate = LocalDate.now().plusDays(7),
     val startHourOfDay: Int = 9,
     val endHourOfDay: Int = 21,
-    val bufferMinutes: Int = 15
+    val bufferMinutes: Int = 15,
+    val allowedDaysOfWeek: Set<Int> = setOf(1, 2, 3, 4, 5, 6, 7),
+    val maxSuggestions: Int = 5
 )
 
 /**
@@ -52,19 +54,30 @@ class HybridStudyScheduler(
         existingSessions: List<TimeInterval>,
         nowEpochMillis: Long = System.currentTimeMillis()
     ): List<StudySlotSuggestion> {
+        if (request.endHourOfDay <= request.startHourOfDay || request.preferredSessionLengthMinutes <= 0) {
+            return emptyList()
+        }
         val occupiedBlocks = (existingEvents + existingSessions).sortedBy { it.startEpochMillis }
         val suggestions = mutableListOf<StudySlotSuggestion>()
+        val maxResults = request.maxSuggestions.coerceAtLeast(1)
 
         var currentDate = request.startDate
         while (!currentDate.isAfter(request.endDate)) {
-            val windowStart = LocalDateTime.of(currentDate, LocalTime.of(request.startHourOfDay, 0))
+            if (currentDate.dayOfWeek.value !in request.allowedDaysOfWeek) {
+                currentDate = currentDate.plusDays(1)
+                continue
+            }
+
+            val windowStart = LocalDateTime.of(currentDate, LocalTime.of(request.startHourOfDay.coerceIn(0, 23), 0))
                 .atZone(zoneId)
                 .toInstant()
                 .toEpochMilli()
-            val windowEnd = LocalDateTime.of(currentDate, LocalTime.of(request.endHourOfDay, 0))
-                .atZone(zoneId)
-                .toInstant()
-                .toEpochMilli()
+            val endHourClamped = request.endHourOfDay.coerceIn(1, 24)
+            val windowEnd = if (endHourClamped == 24) {
+                LocalDateTime.of(currentDate.plusDays(1), LocalTime.MIDNIGHT).atZone(zoneId).toInstant().toEpochMilli()
+            } else {
+                LocalDateTime.of(currentDate, LocalTime.of(endHourClamped, 0)).atZone(zoneId).toInstant().toEpochMilli()
+            }
 
             var candidateStart = maxOf(windowStart, nowEpochMillis + (15 * 60 * 1000L))
             val targetSlotDurationMillis = request.preferredSessionLengthMinutes * 60 * 1000L
@@ -88,21 +101,25 @@ class HybridStudyScheduler(
                             durationMinutes = request.preferredSessionLengthMinutes,
                             subjectId = request.subjectId,
                             topicId = request.topicId,
-                            reason = if (isFirstSlot) "Earliest optimal slot matching availability" else "Balanced study interval with buffer",
+                            reason = if (isFirstSlot) {
+                                "Slot optimal tercepat sesuai jam luang (${request.bufferMinutes}m jeda)"
+                            } else {
+                                "Slot bebas bentrok (${request.bufferMinutes}m jeda)"
+                            },
                             isRecommended = isFirstSlot
                         )
                     )
                     // Move past this suggested slot + buffer
                     candidateStart = candidateEnd + (request.bufferMinutes * 60 * 1000L)
                 } else {
-                    // Advance candidate start by 30 mins to search next candidate window
-                    candidateStart += 30 * 60 * 1000L
+                    // Advance candidate start by 15 mins to search next candidate window accurately
+                    candidateStart += 15 * 60 * 1000L
                 }
 
-                if (suggestions.size >= 5) break
+                if (suggestions.size >= maxResults) break
             }
 
-            if (suggestions.size >= 5) break
+            if (suggestions.size >= maxResults) break
             currentDate = currentDate.plusDays(1)
         }
 

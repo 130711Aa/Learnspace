@@ -3,8 +3,15 @@ package com.lernspace.app.ui.settings
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import com.lernspace.app.core.notifications.ReminderManager
+import com.lernspace.app.core.notifications.ReminderScheduler
+import com.lernspace.app.data.local.LernspaceDatabase
+import kotlinx.coroutines.Dispatchers
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -57,6 +64,7 @@ import java.util.Locale
 
 private enum class SettingsCategory(val title: String, val subtitle: String, val icon: ImageVector) {
     STYLUS_ERGONOMICS("Stylus & Ergonomi", "Mode tangan, snap bentuk, scribble erase", Icons.Filled.Draw),
+    PLANNER_REMINDERS("Planner & Pengingat", "Notifikasi, jam luang, awal minggu", Icons.Filled.NotificationsActive),
     APPEARANCE("Tampilan & Tema", "Mode gelap, terang, sistem", Icons.Filled.Palette),
     WORKSPACE_DEFAULTS("Format Catatan", "Template kertas bawaan", Icons.AutoMirrored.Filled.MenuBook),
     BACKUP_RESTORE("Cadangan & Pemulihan", "Backup .lernspace ZIP & Restore", Icons.Filled.Backup),
@@ -219,6 +227,11 @@ fun SettingsScreen(
                         SettingsCategory.STYLUS_ERGONOMICS -> {
                             item {
                                 StylusAndErgonomicsSection()
+                            }
+                        }
+                        SettingsCategory.PLANNER_REMINDERS -> {
+                            item {
+                                PlannerAndRemindersSection()
                             }
                         }
                         SettingsCategory.APPEARANCE -> {
@@ -1678,6 +1691,327 @@ private fun findActivity(context: Context): Activity? {
         ctx = ctx.baseContext
     }
     return null
+}
+
+@Composable
+private fun PlannerAndRemindersSection() {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    val scheduler = remember { ReminderScheduler(context) }
+    val hasNotifPerm = scheduler.hasNotificationPermission()
+    val canExactAlarm = scheduler.canScheduleExactAlarms()
+
+    val remindersEnabled = AppSettingsManager.remindersEnabled
+    val leadMins = AppSettingsManager.defaultReminderLeadMinutes
+    val quietEnabled = AppSettingsManager.quietHoursEnabled
+    val quietStart = AppSettingsManager.quietHoursStartHour
+    val quietEnd = AppSettingsManager.quietHoursEndHour
+    val availStart = AppSettingsManager.availabilityStartHour
+    val availEnd = AppSettingsManager.availabilityEndHour
+    val availDays = AppSettingsManager.availabilityDays
+    val bufferMins = AppSettingsManager.schedulerBufferMinutes
+    val weekStartsOnMonday = AppSettingsManager.weekStartsOnMonday
+
+    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        Text(
+            text = "Planner, Pengingat & Penjadwalan",
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.Bold,
+            color = LernspaceDark
+        )
+
+        // 1. System Permissions Status (Notifications & Exact Alarms)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    text = "Status Izin Sistem Pengingat",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Izin Notifikasi Android", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                        Text(
+                            text = if (hasNotifPerm) "Diizinkan — notifikasi pengingat dapat tampil" else "Ditolak — aktifkan agar alarm deadline bisa tampil",
+                            fontSize = 11.5.sp,
+                            color = if (hasNotifPerm) Color(0xFF059669) else Color(0xFFDC2626)
+                        )
+                    }
+                    if (!hasNotifPerm) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                                }
+                                context.startActivity(intent)
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Buka Izin", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ketepatan Waktu Alarm (Exact Alarm)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                        Text(
+                            text = if (canExactAlarm) {
+                                "Aktif — pengingat dikirim tepat waktu"
+                            } else {
+                                "Terbatas — sistem menggunakan jadwal fleksibel (fallback hemat daya Android) saat izin alarm presisi belum diberikan"
+                            },
+                            fontSize = 11.5.sp,
+                            color = if (canExactAlarm) Color(0xFF059669) else Color(0xFFD97706)
+                        )
+                    }
+                    if (!canExactAlarm && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                                    data = Uri.parse("package:${context.packageName}")
+                                }
+                                context.startActivity(intent)
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text("Izinkan", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Automatic Reminders & Lead Time
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Pengingat Deadline & Sesi Belajar", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                        Text(
+                            text = "Otomatis pasang notifikasi saat membuat atau mengubah tugas & jadwal belajar",
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = remindersEnabled,
+                        onCheckedChange = { enabled ->
+                            AppSettingsManager.updateRemindersEnabled(enabled)
+                            coroutineScope.launch(Dispatchers.IO) {
+                                ReminderManager.reconcileAllActiveReminders(context, LernspaceDatabase.getInstance(context))
+                            }
+                        }
+                    )
+                }
+
+                Text("Waktu Pengingat Default Sebelum Tenggat", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        15 to "15 Menit",
+                        30 to "30 Menit",
+                        60 to "1 Jam",
+                        180 to "3 Jam",
+                        1440 to "1 Hari"
+                    ).forEach { (mins, label) ->
+                        FilterChip(
+                            selected = leadMins == mins,
+                            onClick = { AppSettingsManager.updateDefaultReminderLeadMinutes(mins) },
+                            label = { Text(label, fontSize = 11.5.sp) },
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Jam Tenang (Quiet Hours)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                        Text(
+                            text = "Tunda notifikasi yang masuk di jam istirahat hingga jam selesai",
+                            fontSize = 11.5.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = quietEnabled,
+                        onCheckedChange = { AppSettingsManager.updateQuietHours(it, quietStart, quietEnd) }
+                    )
+                }
+
+                if (quietEnabled) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Mulai:", fontSize = 12.sp, color = LernspaceTextSecondary)
+                            OutlinedButton(
+                                onClick = { AppSettingsManager.updateQuietHours(true, (quietStart + 1) % 24, quietEnd) },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(String.format(Locale.US, "%02d:00", quietStart), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Selesai:", fontSize = 12.sp, color = LernspaceTextSecondary)
+                            OutlinedButton(
+                                onClick = { AppSettingsManager.updateQuietHours(true, quietStart, (quietEnd + 1) % 24) },
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(String.format(Locale.US, "%02d:00", quietEnd), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Availability Window for Hybrid Study Scheduler (SCHED-03)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("Jam Luang Auto-Study (Hybrid Scheduler)", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                Text(
+                    text = "Batasi jam dan hari di mana penjadwal belajar otomatis boleh menyarankan slot kosong.",
+                    fontSize = 12.sp,
+                    color = LernspaceTextSecondary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Jam Mulai:", fontSize = 12.sp, color = LernspaceTextSecondary)
+                        OutlinedButton(
+                            onClick = {
+                                val next = if (availStart >= availEnd - 1) 6 else availStart + 1
+                                AppSettingsManager.updateAvailabilityWindow(next, availEnd, availDays)
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(String.format(Locale.US, "%02d:00", availStart), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text("Jam Selesai:", fontSize = 12.sp, color = LernspaceTextSecondary)
+                        OutlinedButton(
+                            onClick = {
+                                val next = if (availEnd >= 23) (availStart + 2).coerceAtMost(23) else availEnd + 1
+                                AppSettingsManager.updateAvailabilityWindow(availStart, next, availDays)
+                            },
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(String.format(Locale.US, "%02d:00", availEnd), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                Text("Hari Tersedia", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        1 to "Sen",
+                        2 to "Sel",
+                        3 to "Rab",
+                        4 to "Kam",
+                        5 to "Jum",
+                        6 to "Sab",
+                        7 to "Min"
+                    ).forEach { (dow, lbl) ->
+                        val active = availDays.contains(dow)
+                        FilterChip(
+                            selected = active,
+                            onClick = {
+                                val nextDays = if (active && availDays.size > 1) availDays - dow else availDays + dow
+                                AppSettingsManager.updateAvailabilityWindow(availStart, availEnd, nextDays)
+                            },
+                            label = { Text(lbl, fontSize = 11.sp) },
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                    }
+                }
+
+                Text("Jeda (Buffer) Antar Sesi", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0, 10, 15, 30).forEach { mins ->
+                        FilterChip(
+                            selected = bufferMins == mins,
+                            onClick = { AppSettingsManager.updateSchedulerBufferMinutes(mins) },
+                            label = { Text("${mins}m", fontSize = 11.5.sp) },
+                            shape = RoundedCornerShape(8.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4. Calendar Start of Week
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Kalender Dimulai Hari Senin", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                    Text(
+                        text = if (weekStartsOnMonday) "Kolom kalender bulanan dimulai Senin – Minggu" else "Kolom kalender bulanan dimulai Minggu – Sabtu",
+                        fontSize = 12.sp,
+                        color = LernspaceTextSecondary
+                    )
+                }
+                Switch(
+                    checked = weekStartsOnMonday,
+                    onCheckedChange = { AppSettingsManager.updateWeekStartsOnMonday(it) }
+                )
+            }
+        }
+    }
 }
 
 

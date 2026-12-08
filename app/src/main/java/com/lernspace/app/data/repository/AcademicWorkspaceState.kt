@@ -281,9 +281,86 @@ object AcademicWorkspaceState {
     fun toggleTaskCompletion(taskId: String) {
         val idx = tasks.indexOfFirst { it.id == taskId }
         if (idx != -1) {
-            val updated = tasks[idx].copy(isCompleted = !tasks[idx].isCompleted)
+            val nextCompleted = !tasks[idx].isCompleted
+            val nextStatus = if (nextCompleted) "COMPLETED" else "TODO"
+            val updated = tasks[idx].copy(isCompleted = nextCompleted, status = nextStatus)
             tasks[idx] = updated
-            com.lernspace.app.data.local.AcademicDatabaseManager.updateTaskCompletion(taskId, updated.isCompleted)
+            com.lernspace.app.data.local.AcademicDatabaseManager.updateTaskStatus(taskId, nextStatus)
+        }
+    }
+
+    fun updateTaskStatus(taskId: String, newStatus: String) {
+        val idx = tasks.indexOfFirst { it.id == taskId }
+        if (idx != -1) {
+            val normalized = newStatus.uppercase()
+            val updated = tasks[idx].copy(
+                status = normalized,
+                isCompleted = normalized == "COMPLETED"
+            )
+            tasks[idx] = updated
+            com.lernspace.app.data.local.AcademicDatabaseManager.updateTaskStatus(taskId, normalized)
+        }
+    }
+
+    fun updateTask(updated: TaskUiModel) {
+        val idx = tasks.indexOfFirst { it.id == updated.id }
+        if (idx != -1) {
+            tasks[idx] = updated
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistTask(updated)
+        }
+    }
+
+    fun rescheduleTaskDate(taskId: String, newDate: java.time.LocalDate) {
+        val idx = tasks.indexOfFirst { it.id == taskId }
+        if (idx != -1) {
+            val current = tasks[idx]
+            val updated = current.copy(
+                dueDate = com.lernspace.app.core.scheduling.PlannerDateUtils.toIsoDateString(newDate),
+                dueDayNumber = newDate.dayOfMonth
+            )
+            tasks[idx] = updated
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistTask(updated)
+        }
+    }
+
+    fun reschedulePlannerItem(
+        itemId: String,
+        newStartTime: String,
+        newEndTime: String,
+        newDayOffset: Int? = null,
+        newDayOfWeek: Int? = null
+    ) {
+        val idx = scheduleItems.indexOfFirst { it.id == itemId }
+        if (idx != -1) {
+            val current = scheduleItems[idx]
+            val updated = current.copy(
+                startTime = newStartTime,
+                endTime = newEndTime,
+                dayOffset = newDayOffset ?: current.dayOffset,
+                dayOfWeek = newDayOfWeek ?: current.dayOfWeek
+            )
+            scheduleItems[idx] = updated
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistPlannerItem(updated)
+        }
+    }
+
+    fun rescheduleWeeklyClass(
+        classId: String,
+        newDayOfWeek: Int,
+        newStartTime: String,
+        newEndTime: String
+    ) {
+        val idx = weeklyClasses.indexOfFirst { it.id == classId }
+        if (idx != -1) {
+            val current = weeklyClasses[idx]
+            val updated = current.copy(
+                dayOfWeek = newDayOfWeek.coerceIn(1, 7),
+                startTime = newStartTime,
+                endTime = newEndTime
+            )
+            weeklyClasses[idx] = updated
+            val subj = subjects.find { it.id == updated.subjectId }
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistWeeklyClass(updated, subj)
         }
     }
 
@@ -530,13 +607,16 @@ data class TaskUiModel(
     val subjectName: String? = null,
     val topicId: String? = null,
     val topicName: String? = null,
-    val dueDate: String, // "Nov 12, 2026"
+    val dueDate: String, // ISO "YYYY-MM-DD" (legacy "Nov 12, 2026" also parsed)
     val dueDayNumber: Int, // 12
     val dueTime: String = "23:59",
     val priority: String = "HIGH", // HIGH, MEDIUM, LOW
     val estimatedMinutes: Int = 90,
     val isCompleted: Boolean = false,
-    val notes: String = ""
+    val notes: String = "",
+    val status: String = if (isCompleted) "COMPLETED" else "TODO", // TODO, IN_PROGRESS, COMPLETED, CANCELLED
+    val reminderEnabled: Boolean = true,
+    val reminderLeadMinutes: Int? = null
 )
 
 enum class FocusTimerPreset(val title: String, val subtitle: String, val focusMinutes: Int, val breakMinutes: Int) {
