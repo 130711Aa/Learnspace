@@ -60,6 +60,9 @@ class NoteStorageManager(private val context: Context) {
         get() = File(notesDir, "pdfs").apply { if (!exists()) mkdirs() }
 
     companion object {
+        private const val THUMB_WIDTH = 900
+        private const val THUMB_HEIGHT = 1273 // Exact A4 ratio matching 1800 x 2545
+
         fun getThumbnailFile(context: Context, noteId: String): File {
             val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
             val thumbsDir = File(notesDir, "thumbs").apply { if (!exists()) mkdirs() }
@@ -779,6 +782,25 @@ class NoteStorageManager(private val context: Context) {
         NoteThumbnailCache.invalidateNote(noteId)
     }
 
+    fun ensureHiResThumbnail(noteId: String): Boolean {
+        val strokesFile = getCoverStrokesFile(context, noteId)
+        val thumbFile = getThumbnailFile(context, noteId)
+        val targetFile = when {
+            strokesFile.exists() -> strokesFile
+            thumbFile.exists() -> thumbFile
+            else -> return false
+        }
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(targetFile.absolutePath, bounds)
+        if (bounds.outWidth >= THUMB_WIDTH) return false
+
+        val loaded = loadNoteWithMeta(noteId) ?: return false
+        val firstPage = loaded.pages.firstOrNull() ?: return false
+        if (firstPage.strokes.isEmpty() && firstPage.textBoxes.isEmpty()) return false
+        savePageThumbnail(noteId, firstPage, loaded.isDarkPaper)
+        return true
+    }
+
     private fun savePageThumbnail(noteId: String, pageData: NotePageData, isDarkPaper: Boolean) {
         val strokesFile = getCoverStrokesFile(context, noteId)
         if (pageData.strokes.isEmpty() && pageData.textBoxes.isEmpty()) {
@@ -786,46 +808,70 @@ class NoteStorageManager(private val context: Context) {
             return
         }
         try {
-            val w = 540
-            val h = 764
+            val w = THUMB_WIDTH
+            val h = THUMB_HEIGHT
             val strokesBmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
             val strokesCanvas = android.graphics.Canvas(strokesBmp)
 
             val scale = w.toFloat() / com.lernspace.app.ui.workspace.model.CanvasConstants.PAGE_WIDTH
-            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            val strokePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG).apply {
                 style = android.graphics.Paint.Style.STROKE
                 strokeCap = android.graphics.Paint.Cap.ROUND
                 strokeJoin = android.graphics.Paint.Join.ROUND
+            }
+            val dotPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.DITHER_FLAG).apply {
+                style = android.graphics.Paint.Style.FILL
             }
             val reusableInput = androidx.ink.strokes.StrokeInput()
             val path = android.graphics.Path()
             for (stroke in pageData.strokes) {
                 val count = stroke.inputs.size
-                if (count < 2) continue
+                if (count <= 0) continue
                 val isHigh = stroke.brush.family == StockBrushes.highlighter()
                 val baseColor = stroke.brush.colorIntArgb
-                paint.color = if (isDarkPaper && !isHigh && (baseColor == 0xFF000000.toInt() || baseColor == 0xFF0F172A.toInt() || baseColor == 0xFF191C1E.toInt())) {
+                val resolvedColor = if (isDarkPaper && !isHigh && (baseColor == 0xFF000000.toInt() || baseColor == 0xFF0F172A.toInt() || baseColor == 0xFF191C1E.toInt())) {
                     0xFFF8FAFC.toInt()
                 } else {
                     baseColor
                 }
-                paint.alpha = if (isHigh) 95 else 255
-                paint.strokeWidth = (stroke.brush.size * scale).coerceIn(1.5f, if (isHigh) 24f else 8f)
+                val alpha = if (isHigh) 95 else 255
+                val strokeW = (stroke.brush.size * scale).coerceIn(2.2f, if (isHigh) 40f else 18f)
+
+                if (count == 1) {
+                    stroke.inputs.populate(0, reusableInput)
+                    dotPaint.color = resolvedColor
+                    dotPaint.alpha = alpha
+                    strokesCanvas.drawCircle(reusableInput.x * scale, reusableInput.y * scale, strokeW * 0.5f, dotPaint)
+                    continue
+                }
+
+                strokePaint.color = resolvedColor
+                strokePaint.alpha = alpha
+                strokePaint.strokeWidth = strokeW
                 path.reset()
                 stroke.inputs.populate(0, reusableInput)
-                path.moveTo(reusableInput.x * scale, reusableInput.y * scale)
+                var prevX = reusableInput.x * scale
+                var prevY = reusableInput.y * scale
+                path.moveTo(prevX, prevY)
                 var idx = 1
                 while (idx < count) {
                     stroke.inputs.populate(idx, reusableInput)
-                    path.lineTo(reusableInput.x * scale, reusableInput.y * scale)
+                    val curX = reusableInput.x * scale
+                    val curY = reusableInput.y * scale
+                    val midX = (prevX + curX) * 0.5f
+                    val midY = (prevY + curY) * 0.5f
+                    path.quadTo(prevX, prevY, midX, midY)
+                    prevX = curX
+                    prevY = curY
                     idx++
                 }
-                strokesCanvas.drawPath(path, paint)
+                path.lineTo(prevX, prevY)
+                strokesCanvas.drawPath(path, strokePaint)
             }
 
             // 1. Save transparent strokes overlay (for Cover Page 0 thumbnail)
             FileOutputStream(strokesFile).use { out ->
-                strokesBmp.compress(Bitmap.CompressFormat.PNG, 85, out)
+                strokesBmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
 
             // 2. Save opaque page thumbnail (for non-cover notes)
@@ -837,7 +883,7 @@ class NoteStorageManager(private val context: Context) {
 
             val thumbFile = getThumbnailFile(context, noteId)
             FileOutputStream(thumbFile).use { out ->
-                bmp.compress(Bitmap.CompressFormat.PNG, 85, out)
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
             }
             bmp.recycle()
             NoteThumbnailCache.invalidateNote(noteId)

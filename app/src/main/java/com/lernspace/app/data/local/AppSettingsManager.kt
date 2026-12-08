@@ -72,6 +72,10 @@ object AppSettingsManager {
     private const val KEY_ACTIVE_TOOL = "active_note_tool"
     private const val KEY_PEN_COLOR = "pen_color"
     private const val KEY_PEN_THICKNESS = "pen_thickness"
+    private const val KEY_FOUNTAIN_PEN_COLOR = "fountain_pen_color"
+    private const val KEY_FOUNTAIN_PEN_THICKNESS = "fountain_pen_thickness"
+    private const val KEY_BALLPOINT_PEN_COLOR = "ballpoint_pen_color"
+    private const val KEY_BALLPOINT_PEN_THICKNESS = "ballpoint_pen_thickness"
     private const val KEY_PEN_BRUSH_TYPE = "pen_brush_type"
     private const val KEY_HIGHLIGHTER_COLOR = "highlighter_color"
     private const val KEY_HIGHLIGHTER_THICKNESS = "highlighter_thickness"
@@ -106,9 +110,23 @@ object AppSettingsManager {
 
     // Reactive states for Note Tool presets
     var activeTool by mutableStateOf(NoteTool.PEN)
-    var penColor by mutableStateOf(DEFAULT_PEN_COLOR)
-    var penThickness by mutableFloatStateOf(4f)
+    var fountainPenColor by mutableStateOf(DEFAULT_PEN_COLOR)
+    var fountainPenThickness by mutableFloatStateOf(4f)
+    var ballpointPenColor by mutableStateOf(DEFAULT_PEN_COLOR)
+    var ballpointPenThickness by mutableFloatStateOf(4f)
     var penBrushType by mutableStateOf(PenBrushType.PRESSURE_PEN)
+
+    val penColor: Color
+        get() = when (penBrushType) {
+            PenBrushType.PRESSURE_PEN -> fountainPenColor
+            PenBrushType.MARKER -> ballpointPenColor
+        }
+
+    val penThickness: Float
+        get() = when (penBrushType) {
+            PenBrushType.PRESSURE_PEN -> fountainPenThickness
+            PenBrushType.MARKER -> ballpointPenThickness
+        }
     var highlighterColor by mutableStateOf(DEFAULT_HIGHLIGHTER_COLOR)
     var highlighterThickness by mutableFloatStateOf(24f)
     var selectedShapeType by mutableStateOf(GeometricShapeType.RECTANGLE)
@@ -184,14 +202,26 @@ object AppSettingsManager {
             NoteTool.PEN
         }
 
-        penColor = try {
-            val argb = sp.getInt(KEY_PEN_COLOR, DEFAULT_PEN_COLOR.toArgb())
-            Color(argb)
+        val legacyPenColor = try {
+            Color(sp.getInt(KEY_PEN_COLOR, DEFAULT_PEN_COLOR.toArgb()))
         } catch (e: Exception) {
             DEFAULT_PEN_COLOR
         }
+        val legacyPenThickness = sp.getFloat(KEY_PEN_THICKNESS, 4f)
 
-        penThickness = sp.getFloat(KEY_PEN_THICKNESS, 4f)
+        fountainPenColor = try {
+            Color(sp.getInt(KEY_FOUNTAIN_PEN_COLOR, legacyPenColor.toArgb()))
+        } catch (e: Exception) {
+            legacyPenColor
+        }
+        fountainPenThickness = sp.getFloat(KEY_FOUNTAIN_PEN_THICKNESS, legacyPenThickness)
+
+        ballpointPenColor = try {
+            Color(sp.getInt(KEY_BALLPOINT_PEN_COLOR, legacyPenColor.toArgb()))
+        } catch (e: Exception) {
+            legacyPenColor
+        }
+        ballpointPenThickness = sp.getFloat(KEY_BALLPOINT_PEN_THICKNESS, legacyPenThickness)
 
         penBrushType = try {
             PenBrushType.valueOf(sp.getString(KEY_PEN_BRUSH_TYPE, PenBrushType.PRESSURE_PEN.name) ?: PenBrushType.PRESSURE_PEN.name)
@@ -258,13 +288,29 @@ object AppSettingsManager {
     }
 
     fun updatePenColor(value: Color) {
-        penColor = value
-        prefs?.edit()?.putInt(KEY_PEN_COLOR, value.toArgb())?.apply()
+        when (penBrushType) {
+            PenBrushType.PRESSURE_PEN -> {
+                fountainPenColor = value
+                prefs?.edit()?.putInt(KEY_FOUNTAIN_PEN_COLOR, value.toArgb())?.apply()
+            }
+            PenBrushType.MARKER -> {
+                ballpointPenColor = value
+                prefs?.edit()?.putInt(KEY_BALLPOINT_PEN_COLOR, value.toArgb())?.apply()
+            }
+        }
     }
 
     fun updatePenThickness(value: Float) {
-        penThickness = value
-        prefs?.edit()?.putFloat(KEY_PEN_THICKNESS, value)?.apply()
+        when (penBrushType) {
+            PenBrushType.PRESSURE_PEN -> {
+                fountainPenThickness = value
+                prefs?.edit()?.putFloat(KEY_FOUNTAIN_PEN_THICKNESS, value)?.apply()
+            }
+            PenBrushType.MARKER -> {
+                ballpointPenThickness = value
+                prefs?.edit()?.putFloat(KEY_BALLPOINT_PEN_THICKNESS, value)?.apply()
+            }
+        }
     }
 
     fun updatePenBrushType(value: PenBrushType) {

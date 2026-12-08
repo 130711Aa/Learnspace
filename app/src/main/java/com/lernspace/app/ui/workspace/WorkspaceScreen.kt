@@ -687,7 +687,7 @@ private fun WorkspaceNoteCard(
                     NoteThumbnailCache.getOrLoad(
                         cacheKey = "cover_${note.id}_${file.lastModified()}",
                         file = file,
-                        maxDim = 540
+                        maxDim = 1080
                     )
                 } else {
                     null
@@ -708,10 +708,11 @@ private fun WorkspaceNoteCard(
             withContext(Dispatchers.IO) {
                 val file = NoteStorageManager.getThumbnailFile(context, note.id)
                 if (file.exists()) {
+                    NoteStorageManager(context).ensureHiResThumbnail(note.id)
                     NoteThumbnailCache.getOrLoad(
                         cacheKey = "thumb_${note.id}_${file.lastModified()}",
                         file = file,
-                        maxDim = 540
+                        maxDim = 1400
                     )
                 } else {
                     null
@@ -733,10 +734,11 @@ private fun WorkspaceNoteCard(
             withContext(Dispatchers.IO) {
                 val file = NoteStorageManager.getCoverStrokesFile(context, note.id)
                 if (file.exists()) {
+                    NoteStorageManager(context).ensureHiResThumbnail(note.id)
                     NoteThumbnailCache.getOrLoad(
                         cacheKey = "strokes_${note.id}_${file.lastModified()}",
                         file = file,
-                        maxDim = 540
+                        maxDim = 1400
                     )
                 } else {
                     null

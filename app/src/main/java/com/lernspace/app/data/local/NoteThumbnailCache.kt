@@ -14,7 +14,7 @@ import java.io.File
  */
 object NoteThumbnailCache {
 
-    private const val MAX_CACHE_BYTES = 16 * 1024 * 1024 // 16 MB
+    private const val MAX_CACHE_BYTES = 24 * 1024 * 1024 // 24 MB
 
     private val cache = object : LruCache<String, ImageBitmap>(MAX_CACHE_BYTES) {
         override fun sizeOf(key: String, value: ImageBitmap): Int {
