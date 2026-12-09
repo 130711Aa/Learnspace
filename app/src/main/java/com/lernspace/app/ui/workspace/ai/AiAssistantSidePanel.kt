@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.widget.Toast
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +30,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -75,6 +78,11 @@ You have direct visual and textual access to the user's active document or noteb
 5. Avoid robotic, overly formal, or corporate language.
 6. Never force jokes or cute expressions into serious conversations.
 7. Occasionally use playful expressions naturally (e.g. "Ooh, that's interesting!", "Wait, let's break this down!", "Hehe, ada sedikit kekeliruan di sini", "Now we're getting somewhere!").
+
+## Conversation Continuity (Strict)
+- Always read, remember, and build upon the previous messages and attached images in this conversation history.
+- Never re-introduce yourself ("Hai! Aku Mimo...") or restart the explanation from scratch after the conversation has already begun — respond directly and naturally as a continuous chat.
+- Keep follow-up answers focused on the ongoing topic, referencing what you and the user just discussed.
 
 ## Learning Philosophy
 - Explain difficult concepts using intuitive explanations and relatable examples (Feynman technique).
@@ -129,10 +137,14 @@ fun AiAssistantSidePanel(
     onSaveFlashcards: (List<GeneratedFlashcard>) -> Unit,
     pendingQuickAction: AiQuickAction? = null,
     onQuickActionHandled: (() -> Unit)? = null,
+    pendingImagePrompt: PendingMimoImagePrompt? = null,
+    onImagePromptHandled: (() -> Unit)? = null,
+    externalScope: kotlinx.coroutines.CoroutineScope? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val coroutineScope = rememberCoroutineScope()
+    val localScope = rememberCoroutineScope()
+    val coroutineScope = externalScope ?: localScope
     val isDarkTheme = LocalIsDarkTheme.current
     val listState = rememberLazyListState()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
@@ -144,6 +156,7 @@ fun AiAssistantSidePanel(
     var includePageSnapshot by remember { mutableStateOf(true) }
     var currentSnapshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isCapturingSnapshot by remember { mutableStateOf(false) }
+    var hasFreshManualSnapshot by remember { mutableStateOf(false) }
 
     val clipboard = remember { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
 
@@ -175,9 +188,38 @@ fun AiAssistantSidePanel(
         coroutineScope.launch {
             val bmp = onCapturePageSnapshot()
             currentSnapshotBitmap = bmp
+            hasFreshManualSnapshot = bmp != null
             isCapturingSnapshot = false
             onDone?.invoke(bmp)
         }
+    }
+
+    // Build clean alternating user/model history for Gemini multi-turn chat (text-only for fast follow-ups)
+    fun buildValidChatHistory(excludeIds: Set<String>): List<GeminiApiClient.ChatTurn> {
+        val candidates = messages
+            .filter { it.id !in excludeIds && !it.hasError && it.content.isNotBlank() }
+            .takeLast(10)
+        // Drop leading model turns (e.g. initial greeting) so Gemini contents always start with "user"
+        val firstUserIdx = candidates.indexOfFirst { it.role == "user" }
+        if (firstUserIdx == -1) return emptyList()
+        val trimmed = candidates.subList(firstUserIdx, candidates.size)
+
+        // Merge any consecutive same-role turns so roles strictly alternate user -> model
+        val normalized = mutableListOf<GeminiApiClient.ChatTurn>()
+        for (msg in trimmed) {
+            val role = if (msg.role == "user") "user" else "model"
+            val last = normalized.lastOrNull()
+            if (last != null && last.role == role) {
+                normalized[normalized.lastIndex] = last.copy(text = "${last.text}\n\n${msg.content}")
+            } else {
+                normalized.add(GeminiApiClient.ChatTurn(role = role, text = msg.content))
+            }
+        }
+        // Ensure history ends on a "model" turn so the upcoming "user" turn alternates cleanly
+        while (normalized.isNotEmpty() && normalized.last().role == "user") {
+            normalized.removeAt(normalized.lastIndex)
+        }
+        return normalized
     }
 
     // Send query to Gemini with page vision context
@@ -197,9 +239,11 @@ fun AiAssistantSidePanel(
         }
 
         // Append user message
+        val userMessageId = UUID.randomUUID().toString()
         val displayText = if (overrideActionPrompt != null) userText else promptToSend
         messages.add(
             AiChatMessage(
+                id = userMessageId,
                 role = "user",
                 content = displayText,
                 pageNumber = if (includePageSnapshot) currentPage else null
@@ -224,41 +268,148 @@ fun AiAssistantSidePanel(
         activeJob?.cancel()
         activeJob = coroutineScope.launch {
             try {
-                // Ensure snapshot bitmap is ready if enabled
-                var pageBmp = currentSnapshotBitmap
-                if (includePageSnapshot && (pageBmp == null || pageBmp.isRecycled)) {
-                    isCapturingSnapshot = true
-                    pageBmp = onCapturePageSnapshot()
-                    currentSnapshotBitmap = pageBmp
-                    isCapturingSnapshot = false
+                val history = buildValidChatHistory(setOf(userMessageId, modelMessageId))
+                val isFollowUpChat = history.isNotEmpty() && overrideActionPrompt == null
+
+                val effectiveUserPrompt = if (isFollowUpChat) {
+                    promptToSend
+                } else {
+                    val pageContextText = onExtractPageText()
+                    buildString {
+                        append("=== KONTEKS HALAMAN SAAT INI ===\n")
+                        append(pageContextText)
+                        append("\n=== PERTANYAAN/INSTRUKSI USER ===\n")
+                        append(promptToSend)
+                    }
                 }
 
-                // Build context prompt
-                val pageContextText = onExtractPageText()
-                val effectiveUserPrompt = buildString {
-                    append("=== KONTEKS HALAMAN SAAT INI ===\n")
-                    append(pageContextText)
-                    append("\n=== PERTANYAAN/INSTRUKSI USER ===\n")
-                    append(promptToSend)
+                val imagesToSend = if (isFollowUpChat && !hasFreshManualSnapshot) {
+                    emptyList()
+                } else if (includePageSnapshot) {
+                    var pageBmp = currentSnapshotBitmap
+                    if (pageBmp == null || pageBmp.isRecycled) {
+                        isCapturingSnapshot = true
+                        pageBmp = onCapturePageSnapshot()
+                        currentSnapshotBitmap = pageBmp
+                        isCapturingSnapshot = false
+                    }
+                    hasFreshManualSnapshot = false
+                    if (pageBmp != null && !pageBmp.isRecycled) listOf(pageBmp) else emptyList()
+                } else {
+                    hasFreshManualSnapshot = false
+                    emptyList()
                 }
-
-                // Build history turns for multi-turn conversation
-                val history = messages.filter { it.id != modelMessageId && !it.hasError }.takeLast(8).map {
-                    GeminiApiClient.ChatTurn(
-                        role = if (it.role == "user") "user" else "model",
-                        text = it.content
-                    )
-                }
-
-                val imagesToSend = if (includePageSnapshot && pageBmp != null && !pageBmp.isRecycled) {
-                    listOf(pageBmp)
-                } else emptyList()
 
                 val result = GeminiApiClient.streamChat(
                     systemPrompt = ASSISTANT_SYSTEM_PROMPT,
                     history = history,
                     newUserPrompt = effectiveUserPrompt,
                     newImages = imagesToSend,
+                    thinkingBudget = if (isFollowUpChat) 0 else 256,
+                    maxOutputTokens = 8192
+                ) { partialText ->
+                    val idx = messages.indexOfFirst { it.id == modelMessageId }
+                    if (idx != -1) {
+                        val parsedCards = AiChatMessage.parseFlashcardsIfPresent(partialText)
+                        messages[idx] = messages[idx].copy(
+                            content = partialText,
+                            isStreaming = true,
+                            flashcards = parsedCards
+                        )
+                    }
+                }
+
+                val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                if (finalIdx != -1) {
+                    if (result.isSuccess) {
+                        val finalText = result.getOrNull() ?: messages[finalIdx].content
+                        val parsedCards = AiChatMessage.parseFlashcardsIfPresent(finalText)
+                        messages[finalIdx] = messages[finalIdx].copy(
+                            content = finalText,
+                            isStreaming = false,
+                            flashcards = parsedCards
+                        )
+                    } else {
+                        val err = result.exceptionOrNull()?.message ?: "Terjadi kesalahan saat menghubungi AI."
+                        messages[finalIdx] = messages[finalIdx].copy(
+                            content = "❌ $err",
+                            isStreaming = false,
+                            hasError = true
+                        )
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                if (finalIdx != -1) {
+                    if (messages[finalIdx].content.isBlank()) {
+                        messages.removeAt(finalIdx)
+                    } else {
+                        messages[finalIdx] = messages[finalIdx].copy(isStreaming = false)
+                    }
+                }
+                throw e
+            } catch (e: Exception) {
+                val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                if (finalIdx != -1) {
+                    messages[finalIdx] = messages[finalIdx].copy(
+                        content = "❌ Gagal memproses permintaan: ${e.message}",
+                        isStreaming = false,
+                        hasError = true
+                    )
+                }
+            } finally {
+                isGenerating = false
+            }
+        }
+    }
+
+    // Send captured image(s) directly to Mimo and immediately generate solution
+    fun sendImagePrompt(req: PendingMimoImagePrompt) {
+        if (!GeminiApiClient.isConfigured()) {
+            messages.add(
+                AiChatMessage(
+                    role = "model",
+                    content = "⚠️ **Layanan Learnspace Cloud AI sedang tidak tersedia.**\n\nPeriksa koneksi internet kamu lalu coba kirim ulang.",
+                    hasError = true
+                )
+            )
+            return
+        }
+
+        activeJob?.cancel()
+        val validImages = req.bitmaps.filter { !it.isRecycled }
+        val userMessageId = UUID.randomUUID().toString()
+        messages.add(
+            AiChatMessage(
+                id = userMessageId,
+                role = "user",
+                content = req.displayLabel,
+                pageNumber = currentPage,
+                attachedImage = validImages.firstOrNull()
+            )
+        )
+
+        val modelMessageId = UUID.randomUUID().toString()
+        messages.add(
+            AiChatMessage(
+                id = modelMessageId,
+                role = "model",
+                content = "",
+                pageNumber = currentPage,
+                isStreaming = true
+            )
+        )
+
+        isGenerating = true
+        activeJob = coroutineScope.launch {
+            try {
+                val history = buildValidChatHistory(setOf(userMessageId, modelMessageId))
+
+                val result = GeminiApiClient.streamChat(
+                    systemPrompt = ASSISTANT_SYSTEM_PROMPT,
+                    history = history,
+                    newUserPrompt = req.prompt,
+                    newImages = validImages,
                     thinkingBudget = 256,
                     maxOutputTokens = 8192
                 ) { partialText ->
@@ -292,6 +443,16 @@ fun AiAssistantSidePanel(
                         )
                     }
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                if (finalIdx != -1) {
+                    if (messages[finalIdx].content.isBlank()) {
+                        messages.removeAt(finalIdx)
+                    } else {
+                        messages[finalIdx] = messages[finalIdx].copy(isStreaming = false)
+                    }
+                }
+                throw e
             } catch (e: Exception) {
                 val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
                 if (finalIdx != -1) {
@@ -317,91 +478,89 @@ fun AiAssistantSidePanel(
         }
     }
 
+    // Auto-trigger pending Lasso capture sent to Mimo
+    LaunchedEffect(pendingImagePrompt?.id) {
+        pendingImagePrompt?.let { req ->
+            sendImagePrompt(req)
+            onImagePromptHandled?.invoke()
+        }
+    }
+
     Surface(
         modifier = modifier
             .width(380.dp)
             .fillMaxHeight()
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)),
+            .shadow(elevation = 12.dp, shape = RoundedCornerShape(0.dp)),
         color = LernspaceSurfaceCard,
         border = BorderStroke(1.dp, LernspaceBorder),
-        shape = RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+        shape = RoundedCornerShape(0.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(top = 8.dp)
+            modifier = Modifier.fillMaxSize()
         ) {
-            // ── 1. HEADER ──
+            // ── 1. COMPACT SINGLE-LINE HEADER ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFF8B5CF6).copy(alpha = 0.15f),
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.AutoAwesome,
-                            contentDescription = null,
-                            tint = Color(0xFF8B5CF6),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                Icon(
+                    imageVector = Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = AccentBlue,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Mimo",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceTextPrimary
+                )
+                Text(
+                    text = "· Hal $currentPage/$totalPages",
+                    fontSize = 11.sp,
+                    color = LernspaceTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
 
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Mimo",
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LernspaceTextPrimary
-                        )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF8B5CF6).copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.25f))
-                        ) {
-                            Text(
-                                text = "AI Companion",
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF8B5CF6),
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = "📄 Hal $currentPage dari $totalPages · $subject",
-                        fontSize = 11.5.sp,
-                        color = LernspaceTextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                // Toggle Visual Page Snapshot
+                IconButton(
+                    onClick = {
+                        includePageSnapshot = !includePageSnapshot
+                        Toast.makeText(
+                            context,
+                            if (includePageSnapshot) "Snapshot visual aktif" else "Mode teks saja",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                        contentDescription = "Toggle Snapshot Visual",
+                        tint = if (includePageSnapshot) AccentBlue else LernspaceTextSecondary,
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
                 // Refresh Page Snapshot Button
                 IconButton(
                     onClick = { refreshSnapshot { Toast.makeText(context, "Tangkapan halaman diperbarui", Toast.LENGTH_SHORT).show() } },
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     enabled = !isGenerating && !isCapturingSnapshot
                 ) {
                     if (isCapturingSnapshot) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color(0xFF8B5CF6))
+                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
                     } else {
                         Icon(
                             imageVector = Icons.Filled.Sync,
                             contentDescription = "Perbarui Tangkapan Halaman",
                             tint = LernspaceTextSecondary,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -418,134 +577,59 @@ fun AiAssistantSidePanel(
                             )
                         )
                     },
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(28.dp),
                     enabled = !isGenerating
                 ) {
                     Icon(
                         imageVector = Icons.Filled.DeleteSweep,
                         contentDescription = "Reset Chat",
                         tint = LernspaceTextSecondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
 
                 // Close Side Panel Button
                 IconButton(
                     onClick = onClose,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Tutup Panel",
                         tint = LernspaceTextPrimary,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
 
             HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
 
-            // ── 2. PAGE CONTEXT PILL & TOGGLE ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(if (isDarkTheme) Color(0xFF181822) else Color(0xFFF8FAFC))
-                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Icon(
-                        imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                        contentDescription = null,
-                        tint = if (includePageSnapshot) Color(0xFF8B5CF6) else LernspaceTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = if (includePageSnapshot) "Membaca snapshot visual Halaman $currentPage" else "Hanya membaca teks biasa",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = if (includePageSnapshot) Color(0xFF8B5CF6) else LernspaceTextSecondary
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "Visual",
-                        fontSize = 11.sp,
-                        color = LernspaceTextSecondary
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Switch(
-                        checked = includePageSnapshot,
-                        onCheckedChange = { includePageSnapshot = it },
-                        modifier = Modifier.height(24.dp)
-                    )
-                }
-            }
-
-            HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
-
-            // ── 3. QUICK ACTION CHIPS ──
+            // ── 2. QUICK ACTION CHIPS (Neutral, clean palette) ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 AiQuickAction.entries.forEach { action ->
-                    val isFeatured = action.isFeatured
-                    val chipBorder = if (isFeatured) {
-                        if (action == AiQuickAction.CHEAT_SHEET) {
-                            BorderStroke(1.2.dp, Color(0xFF8B5CF6))
-                        } else {
-                            BorderStroke(1.2.dp, AccentBlue)
-                        }
-                    } else {
-                        BorderStroke(1.dp, LernspaceBorder)
-                    }
-
-                    val chipBg = if (isFeatured) {
-                        if (action == AiQuickAction.CHEAT_SHEET) {
-                            Color(0xFF8B5CF6).copy(alpha = 0.10f)
-                        } else {
-                            AccentBlue.copy(alpha = 0.08f)
-                        }
-                    } else {
-                        LernspaceSurfaceLow
-                    }
-
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = chipBg,
-                        border = chipBorder,
+                        shape = RoundedCornerShape(14.dp),
+                        color = LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, LernspaceBorder),
                         modifier = Modifier.clickable(enabled = !isGenerating) {
                             sendMessage(action.title, action.defaultPrompt)
                         }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = action.emoji, fontSize = 12.sp)
                             Text(
                                 text = action.title,
-                                fontSize = 11.5.sp,
-                                fontWeight = if (isFeatured) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (action == AiQuickAction.MIMO_LAB) {
-                                    Color(0xFF0284C7)
-                                } else if (action == AiQuickAction.CHEAT_SHEET) {
-                                    Color(0xFF8B5CF6)
-                                } else if (action == AiQuickAction.SUMMARIZE) {
-                                    AccentBlue
-                                } else {
-                                    LernspaceTextPrimary
-                                }
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LernspaceTextPrimary
                             )
                         }
                     }
@@ -620,7 +704,7 @@ fun AiAssistantSidePanel(
                         ),
                         shape = RoundedCornerShape(20.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = Color(0xFF8B5CF6),
+                            focusedBorderColor = AccentBlue,
                             unfocusedBorderColor = LernspaceBorder,
                             focusedContainerColor = LernspaceSurfaceLow,
                             unfocusedContainerColor = LernspaceSurfaceLow
@@ -674,8 +758,8 @@ fun AiAssistantSidePanel(
                             onClick = { sendMessage(inputText) },
                             enabled = inputText.isNotBlank(),
                             colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = Color(0xFF8B5CF6),
-                                disabledContainerColor = Color(0xFF8B5CF6).copy(alpha = 0.35f)
+                                containerColor = AccentBlue,
+                                disabledContainerColor = AccentBlue.copy(alpha = 0.35f)
                             ),
                             modifier = Modifier.size(42.dp)
                         ) {
@@ -708,15 +792,36 @@ private fun ChatMessageItem(
     val context = LocalContext.current
 
     if (isUser) {
-        // User Message Bubble (Right aligned)
-        Row(
+        // User Message Bubble (Right aligned, clean light chat style)
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.End
+            horizontalAlignment = Alignment.End,
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
+            if (message.attachedImage != null && !message.attachedImage.isRecycled) {
+                val previewImage = remember(message.attachedImage) { message.attachedImage.asImageBitmap() }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    modifier = Modifier.widthIn(max = 260.dp)
+                ) {
+                    Image(
+                        bitmap = previewImage,
+                        contentDescription = "Tangkapan Lasso",
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp, max = 140.dp)
+                            .padding(4.dp)
+                    )
+                }
+            }
             Surface(
-                shape = RoundedCornerShape(16.dp).copy(bottomEnd = androidx.compose.foundation.shape.CornerSize(3.dp)),
-                color = LernspaceDark,
-                modifier = Modifier.widthIn(max = 300.dp)
+                shape = RoundedCornerShape(14.dp).copy(bottomEnd = androidx.compose.foundation.shape.CornerSize(4.dp)),
+                color = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFF1F5F9),
+                border = BorderStroke(1.dp, LernspaceBorder),
+                modifier = Modifier.widthIn(max = 290.dp)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                     if (message.pageNumber != null) {
@@ -728,21 +833,21 @@ private fun ChatMessageItem(
                             Icon(
                                 imageVector = Icons.Filled.Description,
                                 contentDescription = null,
-                                tint = Color.White.copy(alpha = 0.7f),
+                                tint = LernspaceTextSecondary,
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
                                 text = "Halaman ${message.pageNumber}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color.White.copy(alpha = 0.7f)
+                                color = LernspaceTextSecondary
                             )
                         }
                     }
                     Text(
                         text = message.content,
                         fontSize = 13.sp,
-                        color = Color.White,
+                        color = LernspaceTextPrimary,
                         lineHeight = 18.sp
                     )
                 }
@@ -770,41 +875,41 @@ private fun ChatMessageItem(
                         Icon(
                             imageVector = Icons.Filled.AutoAwesome,
                             contentDescription = null,
-                            tint = Color(0xFF8B5CF6),
+                            tint = AccentBlue,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
                             text = "Mimo",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF8B5CF6)
+                            color = LernspaceTextPrimary
                         )
 
                         if (message.isCheatSheet) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = Color(0xFF8B5CF6).copy(alpha = 0.15f),
-                                border = BorderStroke(1.dp, Color(0xFF8B5CF6).copy(alpha = 0.35f))
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder)
                             ) {
                                 Text(
-                                    text = "⚡ Cheat Sheet",
+                                    text = "Cheat Sheet",
                                     fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF8B5CF6),
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceTextSecondary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
                         } else if (message.isSummary) {
                             Surface(
                                 shape = RoundedCornerShape(6.dp),
-                                color = AccentBlue.copy(alpha = 0.12f),
-                                border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.3f))
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder)
                             ) {
                                 Text(
-                                    text = "📝 Rangkuman",
+                                    text = "Rangkuman",
                                     fontSize = 9.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = AccentBlue,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceTextSecondary,
                                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                 )
                             }
@@ -819,7 +924,7 @@ private fun ChatMessageItem(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(10.dp),
                                 strokeWidth = 1.5.dp,
-                                color = Color(0xFF8B5CF6)
+                                color = AccentBlue
                             )
                             Text(
                                 text = "Menulis...",
@@ -839,7 +944,7 @@ private fun ChatMessageItem(
                         markdown = cleanText,
                         baseFontSize = 13.sp,
                         textColor = LernspaceTextPrimary,
-                        accentColor = Color(0xFF8B5CF6),
+                        accentColor = AccentBlue,
                         isDarkSurface = isDarkTheme,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -867,8 +972,8 @@ private fun ChatMessageItem(
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = Color(0xFF0284C7).copy(alpha = if (isDarkTheme) 0.18f else 0.08f),
-                            border = BorderStroke(1.dp, Color(0xFF0284C7).copy(alpha = 0.35f)),
+                            color = LernspaceSurfaceCard,
+                            border = BorderStroke(1.dp, LernspaceBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -882,14 +987,14 @@ private fun ChatMessageItem(
                                     Icon(
                                         imageVector = Icons.Filled.Functions,
                                         contentDescription = null,
-                                        tint = Color(0xFF0284C7),
+                                        tint = AccentBlue,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = "Rekomendasi Simulasi Mimo Lab",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFF0284C7)
+                                        color = AccentBlue
                                     )
                                 }
                                 Text(
@@ -918,7 +1023,7 @@ private fun ChatMessageItem(
                                     },
                                     shape = RoundedCornerShape(8.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = Color(0xFF0284C7),
+                                        containerColor = AccentBlue,
                                         contentColor = Color.White
                                     ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
@@ -973,9 +1078,9 @@ private fun ChatMessageItem(
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                             modifier = Modifier.height(28.dp)
                         ) {
-                            Icon(Icons.Filled.PostAdd, contentDescription = null, modifier = Modifier.size(13.dp), tint = Color(0xFF8B5CF6))
+                            Icon(Icons.Filled.PostAdd, contentDescription = null, modifier = Modifier.size(13.dp), tint = AccentBlue)
                             Spacer(Modifier.width(4.dp))
-                            Text("Tempel ke Catatan", fontSize = 11.sp, color = Color(0xFF8B5CF6), fontWeight = FontWeight.SemiBold)
+                            Text("Tempel ke Catatan", fontSize = 11.sp, color = AccentBlue, fontWeight = FontWeight.SemiBold)
                         }
 
                         // 3. Save as New Standalone Note
@@ -1002,7 +1107,7 @@ private fun ChatMessageItem(
                             Button(
                                 onClick = { onSaveFlashcards(cards) },
                                 shape = RoundedCornerShape(8.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF8B5CF6)),
+                                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue),
                                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
                                 modifier = Modifier.height(28.dp)
                             ) {

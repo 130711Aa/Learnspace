@@ -16,6 +16,11 @@ enum class NoteTool {
     IMAGE
 }
 
+enum class LassoMode(val label: String) {
+    FREEHAND("Freehand"),
+    RECTANGULAR("Rectangular")
+}
+
 enum class GeometricShapeType(val label: String) {
     LINE("Garis Lurus"),
     RECTANGLE("Kotak / Persegi"),
@@ -80,7 +85,8 @@ data class TextBoxElement(
     var isBold: Boolean = false,
     var isItalic: Boolean = false,
     var textAlign: TextBoxAlign = TextBoxAlign.LEFT,
-    var hasBackground: Boolean = false
+    var hasBackground: Boolean = false,
+    var stickyColorArgb: Int? = null
 )
 
 data class ImageElement(
@@ -121,6 +127,7 @@ data class NotePageData(
     val textBoxes: MutableList<TextBoxElement> = mutableListOf(),
     val imageElements: MutableList<ImageElement> = mutableListOf(),
     val interactiveModules: MutableList<InteractiveModuleElement> = mutableListOf(),
+    val strokeAudioTimestamps: MutableMap<Int, Long> = mutableMapOf(),
     var isBookmarked: Boolean = false,
     var label: String = ""
 )

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.lernspace.app.BuildConfig
 import com.lernspace.app.R
+import com.lernspace.app.core.i18n.l10n
 import com.lernspace.app.core.updater.AppReleaseInfo
 import com.lernspace.app.core.updater.UpdateManager
 import com.lernspace.app.data.local.AppSettingsManager
@@ -63,13 +64,55 @@ import java.util.Date
 import java.util.Locale
 
 
-private enum class SettingsCategory(val title: String, val subtitle: String, val icon: ImageVector) {
-    STYLUS_ERGONOMICS("Stylus & Ergonomi", "Mode tangan, snap bentuk, scribble erase", Icons.Filled.Draw),
-    PLANNER_REMINDERS("Planner & Pengingat", "Notifikasi, jam luang, awal minggu", Icons.Filled.NotificationsActive),
-    APPEARANCE("Tampilan & Tema", "Mode gelap, terang, sistem", Icons.Filled.Palette),
-    WORKSPACE_DEFAULTS("Format Catatan", "Template kertas bawaan", Icons.AutoMirrored.Filled.MenuBook),
-    BACKUP_RESTORE("Cadangan & Pemulihan", "Backup .lernspace ZIP & Restore", Icons.Filled.Backup),
-    ABOUT("Tentang & Sistem", "Info versi dan status memori", Icons.Filled.Info)
+private enum class SettingsCategory(
+    val titleEn: String,
+    val titleId: String,
+    val subtitleEn: String,
+    val subtitleId: String,
+    val icon: ImageVector
+) {
+    STYLUS_ERGONOMICS(
+        "Stylus & Ergonomics",
+        "Stylus & Ergonomi",
+        "Handedness, shape snap, scribble erase",
+        "Mode tangan, snap bentuk, scribble erase",
+        Icons.Filled.Draw
+    ),
+    PLANNER_REMINDERS(
+        "Planner & Reminders",
+        "Planner & Pengingat",
+        "Notifications, free hours, week start",
+        "Notifikasi, jam luang, awal minggu",
+        Icons.Filled.NotificationsActive
+    ),
+    APPEARANCE(
+        "Appearance & Language",
+        "Tampilan & Bahasa",
+        "Theme mode & English / Indonesian",
+        "Mode tema & Bahasa Inggris / Indonesia",
+        Icons.Filled.Palette
+    ),
+    WORKSPACE_DEFAULTS(
+        "Note Defaults",
+        "Format Catatan",
+        "Default paper template",
+        "Template kertas bawaan",
+        Icons.AutoMirrored.Filled.MenuBook
+    ),
+    BACKUP_RESTORE(
+        "Backup & Restore",
+        "Cadangan & Pemulihan",
+        ".lernspace ZIP backup & restore",
+        "Backup .lernspace ZIP & Restore",
+        Icons.Filled.Backup
+    ),
+    ABOUT(
+        "About & System",
+        "Tentang & Sistem",
+        "App version and storage status",
+        "Info versi dan status memori",
+        Icons.Filled.Info
+    )
 }
 
 @Composable
@@ -93,7 +136,7 @@ fun SettingsScreen(
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = "Pengaturan & Preferensi",
+                        text = l10n("Settings & Preferences", "Pengaturan & Preferensi"),
                         style = MaterialTheme.typography.headlineLarge,
                         color = LernspaceDark,
                         fontWeight = FontWeight.Bold
@@ -113,7 +156,10 @@ fun SettingsScreen(
                     }
                 }
                 Text(
-                    text = "Kustomisasi ergonomi menulis, responsivitas stylus, dan preferensi tampilan",
+                    text = l10n(
+                        "Customize writing ergonomics, language, and visual preferences",
+                        "Kustomisasi ergonomi menulis, bahasa, dan preferensi tampilan"
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = LernspaceTextSecondary
                 )
@@ -181,13 +227,13 @@ fun SettingsScreen(
 
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = cat.title,
+                                        text = l10n(cat.titleEn, cat.titleId),
                                         fontSize = 13.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (isSelected) activeFg else LernspaceDark
                                     )
                                     Text(
-                                        text = cat.subtitle,
+                                        text = l10n(cat.subtitleEn, cat.subtitleId),
                                         fontSize = 11.sp,
                                         color = if (isSelected) activeFg.copy(alpha = 0.75f) else LernspaceTextSecondary,
                                         maxLines = 1

@@ -1,5 +1,6 @@
 package com.lernspace.app.ui.workspace.ai
 
+import android.graphics.Bitmap
 import com.lernspace.app.core.ai.GeneratedFlashcard
 import org.json.JSONArray
 import org.json.JSONObject
@@ -87,6 +88,13 @@ Rangkum seluruh materi pada halaman ini menjadi Executive Summary yang terstrukt
     )
 }
 
+data class PendingMimoImagePrompt(
+    val id: String = UUID.randomUUID().toString(),
+    val displayLabel: String,
+    val prompt: String,
+    val bitmaps: List<Bitmap>
+)
+
 data class AiChatMessage(
     val id: String = UUID.randomUUID().toString(),
     val role: String, // "user" or "model"
@@ -95,6 +103,7 @@ data class AiChatMessage(
     val isStreaming: Boolean = false,
     val hasError: Boolean = false,
     val flashcards: List<GeneratedFlashcard>? = null,
+    val attachedImage: Bitmap? = null,
     val timestamp: Long = System.currentTimeMillis()
 ) {
     val displayContent: String

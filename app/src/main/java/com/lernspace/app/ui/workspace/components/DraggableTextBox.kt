@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
@@ -67,6 +68,7 @@ fun DraggableTextBox(
     onCommitMove: (Float, Float) -> Unit,
     onCommitResize: (Float, Float) -> Unit,
     onTextChange: (String) -> Unit,
+    onStickyColorChange: (Int) -> Unit = {},
     onSelect: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
@@ -82,9 +84,10 @@ fun DraggableTextBox(
     var worldWidth by remember(box.id) { mutableFloatStateOf(box.width) }
     var worldHeight by remember(box.id) { mutableFloatStateOf(box.height) }
     var textContent by remember(box.id) { mutableStateOf(box.text) }
-    var isEditingText by remember(box.id) { mutableStateOf(box.isSelected && box.text.isEmpty()) }
+    var isEditingText by remember(box.id) { mutableStateOf(box.isSelected && box.text.isEmpty() && box.stickyColorArgb == null) }
     var showRawMarkdown by remember(box.id) { mutableStateOf(false) }
     var lastTapTimeMs by remember(box.id) { mutableLongStateOf(0L) }
+    var isDraggingBody by remember(box.id) { mutableStateOf(false) }
 
     val currentIsSelected by rememberUpdatedState(box.isSelected)
     val currentOnSelect by rememberUpdatedState(onSelect)
@@ -93,8 +96,10 @@ fun DraggableTextBox(
     val currentOnDelete by rememberUpdatedState(onDelete)
 
     LaunchedEffect(box.x, box.y) {
-        worldX = box.x
-        worldY = box.y
+        if (!isDraggingBody) {
+            worldX = box.x
+            worldY = box.y
+        }
     }
     LaunchedEffect(box.width, box.height) {
         worldWidth = box.width
@@ -114,7 +119,7 @@ fun DraggableTextBox(
             }
             isEditingText = false
             showRawMarkdown = false
-        } else if (textContent.isEmpty()) {
+        } else if (textContent.isEmpty() && box.stickyColorArgb == null && !isDraggingBody) {
             isEditingText = true
         }
     }
@@ -142,8 +147,11 @@ fun DraggableTextBox(
     val baseTextPad = with(density) { 8f.toDp() }
     val textScrollState = rememberScrollState()
     val isScrollable = textScrollState.maxValue > 0
-    val resolvedTextColor = box.colorArgb?.let { Color(it) } ?: if (isDarkPaper) Color(0xFFF8FAFC) else LernspaceDark
-    val resolvedAccentColor = if (isDarkPaper) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val isStickyNote = box.stickyColorArgb != null
+    val stickyBgColor = box.stickyColorArgb?.let { Color(it) }
+    val effectiveDarkSurface = if (isStickyNote) false else isDarkPaper
+    val resolvedTextColor = box.colorArgb?.let { Color(it) } ?: if (effectiveDarkSurface) Color(0xFFF8FAFC) else LernspaceDark
+    val resolvedAccentColor = if (effectiveDarkSurface) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val resolvedWeight = if (box.isBold) FontWeight.Bold else FontWeight.Normal
     val resolvedStyle = if (box.isItalic) FontStyle.Italic else FontStyle.Normal
     val resolvedAlign = when (box.textAlign) {
@@ -151,12 +159,12 @@ fun DraggableTextBox(
         TextBoxAlign.CENTER -> TextAlign.Center
         TextBoxAlign.RIGHT -> TextAlign.End
     }
-    val markdownVisualTransformation = remember(baseFontSize, resolvedTextColor, resolvedAccentColor, isDarkPaper) {
+    val markdownVisualTransformation = remember(baseFontSize, resolvedTextColor, resolvedAccentColor, effectiveDarkSurface) {
         MarkdownLatexVisualTransformation(
             baseFontSize = baseFontSize,
             textColor = resolvedTextColor,
             accentColor = resolvedAccentColor,
-            isDarkSurface = isDarkPaper
+            isDarkSurface = effectiveDarkSurface
         )
     }
 
@@ -176,14 +184,18 @@ fun DraggableTextBox(
             .requiredSize(width = worldWidthDp, height = worldHeightDp)
     ) {
             val boxBgColor = when {
+                stickyBgColor != null -> stickyBgColor
                 box.isSelected -> if (isDarkPaper) Color(0xFF1E293B).copy(alpha = 0.95f) else Color.White.copy(alpha = 0.95f)
                 box.hasBackground -> if (isDarkPaper) Color(0xFF1E293B).copy(alpha = 0.88f) else Color(0xFFF8FAFC).copy(alpha = 0.94f)
                 else -> Color.Transparent
             }
             val boxBorderModifier = when {
                 box.isSelected -> Modifier
-                    .shadow(2.dp, RoundedCornerShape(6.dp))
+                    .shadow(if (isStickyNote) 6.dp else 2.dp, RoundedCornerShape(6.dp))
                     .border(1.5.dp, selectionColor, RoundedCornerShape(6.dp))
+                stickyBgColor != null -> Modifier
+                    .shadow(5.dp, RoundedCornerShape(8.dp))
+                    .border(1.dp, lerp(stickyBgColor, Color.Black, 0.14f), RoundedCornerShape(8.dp))
                 box.hasBackground -> Modifier
                     .shadow(1.dp, RoundedCornerShape(8.dp))
                     .border(1.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
@@ -197,14 +209,33 @@ fun DraggableTextBox(
                     .fillMaxSize()
                     .then(boxBorderModifier),
                 color = boxBgColor,
-                shape = RoundedCornerShape(if (box.hasBackground && !box.isSelected) 8.dp else 6.dp)
+                shape = RoundedCornerShape(if ((box.hasBackground || isStickyNote) && !box.isSelected) 8.dp else 6.dp)
             ) {
-                // Inner Text Display / Input Area with IDENTICAL padding in both states -> ZERO jump!
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .padding(baseTextPad)
+                Column(modifier = Modifier.fillMaxSize()) {
+                    if (stickyBgColor != null) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(24.dp)
+                                .background(lerp(stickyBgColor, Color.Black, 0.08f))
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(28.dp)
+                                    .height(3.dp)
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(lerp(stickyBgColor, Color.Black, 0.22f))
+                            )
+                        }
+                    }
+                    // Inner Text Display / Input Area with IDENTICAL padding in both states -> ZERO jump!
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .clipToBounds()
+                            .padding(baseTextPad)
                         .then(
                             if (!isEditingText && isScrollable) {
                                 Modifier.pointerInput(box.id) {
@@ -289,7 +320,7 @@ fun DraggableTextBox(
                                         lineHeight = baseLineHeight,
                                         textColor = resolvedTextColor,
                                         accentColor = resolvedAccentColor,
-                                        isDarkSurface = isDarkPaper,
+                                        isDarkSurface = effectiveDarkSurface,
                                         defaultBold = box.isBold,
                                         defaultItalic = box.isItalic,
                                         textAlign = resolvedAlign,
@@ -309,12 +340,13 @@ fun DraggableTextBox(
                             }
                         } else {
                             Text(
-                                text = "Teks kosong",
+                                text = if (isStickyNote) "Catatan tempel..." else "Teks kosong",
                                 color = Color(0xFF94A3B8),
                                 fontSize = baseFontSize,
                                 lineHeight = baseLineHeight
                             )
                         }
+                    }
                     }
                 }
             }
@@ -329,30 +361,37 @@ fun DraggableTextBox(
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val downTime = down.uptimeMillis
-                                var moved = false
+                                var dragged = false
                                 var overSlop = Offset.Zero
                                 val dragChange = awaitTouchSlopOrCancellation(down.id) { change, over ->
                                     change.consume()
                                     overSlop = over
-                                    moved = true
+                                    dragged = true
                                 }
-                                if (dragChange != null && moved) {
-                                    if (!currentIsSelected) {
-                                        currentOnSelect()
+                                if (dragChange != null && dragged) {
+                                    try {
+                                        isDraggingBody = true
+                                        if (!currentIsSelected) {
+                                            currentOnSelect()
+                                        }
+                                        worldX += overSlop.x
+                                        worldY += overSlop.y
+                                        drag(dragChange.id) { change ->
+                                            val delta = change.positionChange()
+                                            change.consume()
+                                            worldX += delta.x
+                                            worldY += delta.y
+                                        }
+                                    } finally {
+                                        isDraggingBody = false
+                                        currentOnCommitMove(worldX, worldY)
                                     }
-                                    // Inside graphicsLayer(scaleX = scale, scaleY = scale), pointer deltas are already in world units.
-                                    worldX += overSlop.x
-                                    worldY += overSlop.y
-                                    drag(dragChange.id) { change ->
-                                        change.consume()
-                                        worldX += change.positionChange().x
-                                        worldY += change.positionChange().y
-                                    }
-                                    currentOnCommitMove(worldX, worldY)
                                 } else {
                                     if (!currentIsSelected) {
                                         currentOnSelect()
                                         lastTapTimeMs = downTime
+                                    } else if (isStickyNote) {
+                                        isEditingText = true
                                     } else {
                                         if (downTime - lastTapTimeMs < 380L) {
                                             isEditingText = true
@@ -361,6 +400,38 @@ fun DraggableTextBox(
                                     }
                                 }
                             }
+                        }
+                )
+            }
+
+            if (isStickyNote && (isEditingText || isScrollable)) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .fillMaxWidth()
+                        .height(26.dp)
+                        .pointerInput(box.id) {
+                            detectDragGestures(
+                                onDragStart = {
+                                    isDraggingBody = true
+                                    if (!currentIsSelected) {
+                                        currentOnSelect()
+                                    }
+                                },
+                                onDragEnd = {
+                                    isDraggingBody = false
+                                    currentOnCommitMove(worldX, worldY)
+                                },
+                                onDragCancel = {
+                                    isDraggingBody = false
+                                    currentOnCommitMove(worldX, worldY)
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    worldX += dragAmount.x
+                                    worldY += dragAmount.y
+                                }
+                            )
                         }
                 )
             }
@@ -375,7 +446,13 @@ fun DraggableTextBox(
                     border = BorderStroke(1.dp, if (isDarkPaper) Color(0xFF27272A) else Color(0xFFE2E8F0)),
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .offset(y = (-44).dp)
+                        .wrapContentSize(unbounded = true)
+                        .graphicsLayer {
+                            val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                            scaleX = inv
+                            scaleY = inv
+                            translationY = -44.dp.toPx() * inv
+                        }
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -389,12 +466,20 @@ fun DraggableTextBox(
                             modifier = Modifier
                                 .pointerInput(box.id) {
                                     detectDragGestures(
-                                        onDragEnd = { currentOnCommitMove(worldX, worldY) },
-                                        onDragCancel = { currentOnCommitMove(worldX, worldY) },
+                                        onDragStart = { isDraggingBody = true },
+                                        onDragEnd = {
+                                            isDraggingBody = false
+                                            currentOnCommitMove(worldX, worldY)
+                                        },
+                                        onDragCancel = {
+                                            isDraggingBody = false
+                                            currentOnCommitMove(worldX, worldY)
+                                        },
                                         onDrag = { change, dragAmount ->
                                             change.consume()
-                                            worldX += dragAmount.x
-                                            worldY += dragAmount.y
+                                            val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                                            worldX += dragAmount.x * inv
+                                            worldY += dragAmount.y * inv
                                         }
                                     )
                                 }
@@ -410,6 +495,8 @@ fun DraggableTextBox(
                                 text = "Geser",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A)
                             )
                         }
@@ -447,6 +534,8 @@ fun DraggableTextBox(
                                 text = if (isEditingText) "Selesai" else "Edit",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 color = if (isEditingText) Color(0xFF10B981) else selectionColor
                             )
                         }
@@ -472,8 +561,41 @@ fun DraggableTextBox(
                                     text = if (showRawMarkdown) "Visual" else "MD",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    softWrap = false,
                                     color = if (showRawMarkdown) selectionColor
                                     else if (isDarkPaper) Color(0xFFA1A1AA) else Color(0xFF64748B)
+                                )
+                            }
+                        }
+
+                        if (isStickyNote) {
+                            Box(
+                                modifier = Modifier
+                                    .width(1.dp)
+                                    .height(15.dp)
+                                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+                            )
+                            val stickySwatches = listOf(
+                                0xFFFEF08A.toInt(),
+                                0xFFFBCFE8.toInt(),
+                                0xFFBAE6FD.toInt(),
+                                0xFFBBF7D0.toInt(),
+                                0xFFE9D5FF.toInt()
+                            )
+                            stickySwatches.forEach { argb ->
+                                val isSwatchActive = box.stickyColorArgb == argb
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(argb))
+                                        .border(
+                                            width = if (isSwatchActive) 2.dp else 1.dp,
+                                            color = if (isSwatchActive) selectionColor else Color(0xFF94A3B8),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onStickyColorChange(argb) }
                                 )
                             }
                         }

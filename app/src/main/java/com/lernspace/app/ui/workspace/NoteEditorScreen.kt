@@ -19,9 +19,12 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -95,6 +98,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.AnnotatedString
@@ -135,6 +139,7 @@ import com.lernspace.app.ui.workspace.components.LockedImageBadge
 import com.lernspace.app.ui.workspace.components.DraggableTextBox
 import com.lernspace.app.ui.workspace.components.FloatingGraphWindow
 import com.lernspace.app.ui.workspace.components.InteractiveGraphModule
+import com.lernspace.app.ui.handbook.FloatingHandbookWindow
 import com.lernspace.app.ui.math3d.Math3DLabScreen
 import com.lernspace.app.ui.workspace.components.MarkdownLatexContent
 import com.lernspace.app.ui.workspace.components.GoodnotesDocumentTabsBar
@@ -149,6 +154,7 @@ import com.lernspace.app.ui.workspace.document.DocumentEditorViewport
 import com.lernspace.app.ui.workspace.ai.AiAssistantSidePanel
 import com.lernspace.app.ui.workspace.ai.AiQuickAction
 import com.lernspace.app.ui.workspace.ai.PageCaptureHelper
+import com.lernspace.app.ui.workspace.ai.PendingMimoImagePrompt
 import com.lernspace.app.ui.workspace.elements.ElementStampManager
 import com.lernspace.app.ui.workspace.elements.ElementsLibraryDialog
 import com.lernspace.app.ui.workspace.elements.SaveElementDialog
@@ -182,6 +188,17 @@ import kotlin.math.roundToInt
 
 
 // ─────────────────────────────────────────────────────────────────────────────
+// Dynamic Floating Window Z-Index Ordering (Last touched = Topmost)
+// ─────────────────────────────────────────────────────────────────────────────
+private enum class NoteFloatingWindowId {
+    AUDIO_BAR,
+    GRAPH,
+    HANDBOOK,
+    AI_PANEL,
+    MIMO_SIM
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // MAIN SCREEN: NoteEditorScreen with Unified Toolbar & Optional Split-Screen
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
@@ -191,6 +208,7 @@ fun NoteEditorScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
 
     // Browser-style Open Document Tabs for fast note switching
@@ -255,6 +273,12 @@ fun NoteEditorScreen(
     }
     var showAudioBar by remember(activeState.note.id) {
         mutableStateOf(audioController.hasExistingRecording)
+    }
+    var isAudioSyncTapMode by remember(activeState.note.id) { mutableStateOf(false) }
+    LaunchedEffect(showAudioBar, audioController.recordingState.isRecording, audioController.hasExistingRecording) {
+        if (!showAudioBar || audioController.recordingState.isRecording || !audioController.hasExistingRecording) {
+            isAudioSyncTapMode = false
+        }
     }
 
     val activeColor = when (activeTool) {
@@ -325,18 +349,47 @@ fun NoteEditorScreen(
     var rulerState by remember { mutableStateOf(RulerState()) }
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
+    var showHandbookWindow by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
+    var pendingMimoImagePrompt by remember { mutableStateOf<PendingMimoImagePrompt?>(null) }
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
     var isPageSidebarOpen by remember { mutableStateOf(false) }
     var isActiveToolBarOnRight by remember { mutableStateOf(false) }
+    var isActiveToolBarOnBottom by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
-    var showSearchNoteDialog by remember { mutableStateOf(false) }
+
+    // Dynamic Z-Index Stack for Floating Windows (last touched or opened = highest zIndex)
+    var floatingZCounter by remember { mutableFloatStateOf(25f) }
+    val floatingWindowZ = remember {
+        mutableStateMapOf(
+            NoteFloatingWindowId.AUDIO_BAR to 15f,
+            NoteFloatingWindowId.GRAPH to 20f,
+            NoteFloatingWindowId.HANDBOOK to 21f,
+            NoteFloatingWindowId.AI_PANEL to 23f,
+            NoteFloatingWindowId.MIMO_SIM to 24f
+        )
+    }
+    fun bringFloatingWindowToFront(id: NoteFloatingWindowId) {
+        val current = floatingWindowZ[id] ?: 0f
+        if (current < floatingZCounter) {
+            floatingZCounter += 1f
+            floatingWindowZ[id] = floatingZCounter
+        }
+    }
+
+    LaunchedEffect(showAudioBar) { if (showAudioBar) bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR) }
+    LaunchedEffect(showInteractiveGraphDialog) { if (showInteractiveGraphDialog) bringFloatingWindowToFront(NoteFloatingWindowId.GRAPH) }
+    LaunchedEffect(showHandbookWindow) { if (showHandbookWindow) bringFloatingWindowToFront(NoteFloatingWindowId.HANDBOOK) }
+    LaunchedEffect(showAiAssistantPanel) { if (showAiAssistantPanel) bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL) }
+    LaunchedEffect(MimoLabActiveSession.activeFloatingSimulation) {
+        if (MimoLabActiveSession.activeFloatingSimulation != null) {
+            bringFloatingWindowToFront(NoteFloatingWindowId.MIMO_SIM)
+        }
+    }
 
     BackHandler {
-        if (showSearchNoteDialog) {
-            showSearchNoteDialog = false
-            activeState.clearSearchHighlights()
-        } else if (showAiAssistantPanel) {
+        if (showAiAssistantPanel) {
             showAiAssistantPanel = false
         } else if (secondaryNote != null) {
             handleCloseSplit()
@@ -594,6 +647,7 @@ fun NoteEditorScreen(
         }
         val showFloatingToolOverlay = activeState.canvasType != NoteCanvasType.DOC_DOCUMENT && !isReadOnlyMode
         val effectiveToolBarOnRight = showFloatingToolOverlay && isActiveToolBarOnRight
+        val effectiveToolBarOnBottom = showFloatingToolOverlay && isActiveToolBarOnBottom
 
         // ── 1. CANVASES: Full Screen or Dual Split View ──
         if (secondaryNote == null || rightState == null) {
@@ -663,6 +717,19 @@ fun NoteEditorScreen(
                         },
                         rulerState = rulerState,
                         onUpdateRulerState = { rulerState = it },
+                        audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
+                        isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
+                        isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
+                        audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                        onSeekAudioToTimestamp = { tsMs ->
+                            audioController.seekAndPlay(tsMs.toInt())
+                        },
+                        onSendLassoToMimo = { req ->
+                            activeNoteId = primaryState.note.id
+                            pendingMimoImagePrompt = req
+                            showAiAssistantPanel = true
+                            bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                        },
                         modifier = Modifier
                             .fillMaxSize()
                             .clipToBounds()
@@ -746,6 +813,19 @@ fun NoteEditorScreen(
                                     },
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
+                                    audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
+                                    isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
+                                    isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
+                                    audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                    onSeekAudioToTimestamp = { tsMs ->
+                                        audioController.seekAndPlay(tsMs.toInt())
+                                    },
+                                    onSendLassoToMimo = { req ->
+                                        activeNoteId = leftState.note.id
+                                        pendingMimoImagePrompt = req
+                                        showAiAssistantPanel = true
+                                        bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds()
@@ -844,6 +924,19 @@ fun NoteEditorScreen(
                                     },
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
+                                    audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
+                                    isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
+                                    isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
+                                    audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                    onSeekAudioToTimestamp = { tsMs ->
+                                        audioController.seekAndPlay(tsMs.toInt())
+                                    },
+                                    onSendLassoToMimo = { req ->
+                                        activeNoteId = rightState.note.id
+                                        pendingMimoImagePrompt = req
+                                        showAiAssistantPanel = true
+                                        bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .clipToBounds()
@@ -902,6 +995,25 @@ fun NoteEditorScreen(
                     )
                 }
             },
+            onAddStickyNote = {
+                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                activeState.deselectAll()
+                activeState.pushUndoSnapshot()
+                val screenCenterX = (-activeState.panX + 260f) / activeState.scale
+                val screenCenterY = (-activeState.panY + 220f) / activeState.scale
+                activeState.textBoxes.add(
+                    TextBoxElement(
+                        x = maxOf(40f, screenCenterX),
+                        y = maxOf(80f, screenCenterY),
+                        width = 300f,
+                        height = 250f,
+                        text = "",
+                        fontSize = 24f,
+                        stickyColorArgb = 0xFFFEF08A.toInt(),
+                        isSelected = true
+                    )
+                )
+            },
             selectedShapeType = selectedShapeType,
             onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
             penColor = penColor,
@@ -939,6 +1051,10 @@ fun NoteEditorScreen(
             onToggleAiAssistant = {
                 showAiAssistantPanel = !showAiAssistantPanel
             },
+            isHandbookOpen = showHandbookWindow,
+            onToggleHandbook = {
+                showHandbookWindow = !showHandbookWindow
+            },
             onTriggerCheatSheet = {
                 showAiAssistantPanel = true
                 pendingAiAction = AiQuickAction.CHEAT_SHEET
@@ -964,14 +1080,6 @@ fun NoteEditorScreen(
             canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
             onDeletePage = { activeState.deleteCurrentPage() },
             onToggleZoomBox = { zoomBoxToggleCount++ },
-            onOpenSearch = {
-                if (showSearchNoteDialog) {
-                    showSearchNoteDialog = false
-                    activeState.clearSearchHighlights()
-                } else {
-                    showSearchNoteDialog = true
-                }
-            },
             openTabs = openTabs,
             activeTabNoteId = activeTabNoteId,
             tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
@@ -1008,6 +1116,7 @@ fun NoteEditorScreen(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
+                .onSizeChanged { topBarHeightPx = it.height }
                 .zIndex(10f)
         )
 
@@ -1037,12 +1146,17 @@ fun NoteEditorScreen(
                 onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
                 eraserMode = AppSettingsManager.eraserMode,
                 onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
+                autoSelectPenAfterErase = AppSettingsManager.autoSelectPenAfterErase,
+                onToggleAutoSelectPenAfterErase = { AppSettingsManager.updateAutoSelectPenAfterErase(it) },
+                lassoMode = AppSettingsManager.lassoMode,
+                onSelectLassoMode = { AppSettingsManager.updateLassoMode(it) },
                 canUndo = activeState.undoStack.isNotEmpty(),
                 onUndo = { activeState.undo() },
                 canRedo = activeState.redoStack.isNotEmpty(),
                 onRedo = { activeState.redo() },
                 isPageSidebarOpen = isPageSidebarOpen,
                 onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
+                onBottomDockOccupiedChange = { isActiveToolBarOnBottom = it },
                 modifier = Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
@@ -1051,20 +1165,46 @@ fun NoteEditorScreen(
             )
         }
 
-        // Floating Audio Lecture Bar (Positioned gracefully below topbar)
+        // Floating Audio Lecture Bar (Bottom-center by default, auto-dodges bottom-docked Active Tool Bar & freely draggable)
+        var audioBarOffsetX by remember { mutableFloatStateOf(0f) }
+        var audioBarOffsetY by remember { mutableFloatStateOf(0f) }
+        val audioBarBottomPadding by animateDpAsState(
+            targetValue = if (effectiveToolBarOnBottom) 62.dp else 14.dp,
+            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            label = "audioBarBottomClearance"
+        )
         AnimatedVisibility(
             visible = showAudioBar,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
+            enter = slideInVertically(animationSpec = tween(200, easing = LinearOutSlowInEasing)) { it * 2 },
+            exit = slideOutVertically(animationSpec = tween(170, easing = FastOutLinearInEasing)) { it * 2 },
             modifier = Modifier
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 74.dp)
-                .zIndex(12f)
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = audioBarBottomPadding)
+                .offset { IntOffset(audioBarOffsetX.roundToInt(), audioBarOffsetY.roundToInt()) }
+                .zIndex(floatingWindowZ[NoteFloatingWindowId.AUDIO_BAR] ?: 15f)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR)
+                    }
+                }
+                .pointerInput(Unit) {
+                    detectDragGestures { change, dragAmount ->
+                        change.consume()
+                        audioBarOffsetX += dragAmount.x
+                        audioBarOffsetY += dragAmount.y
+                    }
+                }
         ) {
             AudioLectureBar(
                 audioController = audioController,
-                onClose = { showAudioBar = false }
+                isAudioSyncTapMode = isAudioSyncTapMode,
+                onToggleAudioSyncTapMode = { isAudioSyncTapMode = !isAudioSyncTapMode },
+                onClose = {
+                    isAudioSyncTapMode = false
+                    showAudioBar = false
+                }
             )
         }
 
@@ -1073,6 +1213,7 @@ fun NoteEditorScreen(
             FloatingGraphWindow(
                 equationRaw = interactiveGraphFunction ?: "",
                 isDarkTheme = activeState.isDarkPaper,
+                onFocus = { bringFloatingWindowToFront(NoteFloatingWindowId.GRAPH) },
                 onClose = {
                     showInteractiveGraphDialog = false
                     interactiveGraphFunction = null
@@ -1155,7 +1296,7 @@ fun NoteEditorScreen(
                     math3DInitialEquation = null
                     showMath3DDialog = true
                 },
-                modifier = Modifier.zIndex(20f)
+                modifier = Modifier.zIndex(floatingWindowZ[NoteFloatingWindowId.GRAPH] ?: 20f)
             )
         }
 
@@ -1274,6 +1415,7 @@ fun NoteEditorScreen(
             MimoFloatingSimWindow(
                 simulation = activeSim,
                 isDarkTheme = false,
+                onFocus = { bringFloatingWindowToFront(NoteFloatingWindowId.MIMO_SIM) },
                 onInsertSnapshotToNote = { bitmap ->
                     if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
                         val handler = activeState.onInsertImageToDocument
@@ -1316,7 +1458,17 @@ fun NoteEditorScreen(
                 onClose = {
                     MimoLabActiveSession.clearFloatingSimulation()
                 },
-                modifier = Modifier.zIndex(50f)
+                modifier = Modifier.zIndex(floatingWindowZ[NoteFloatingWindowId.MIMO_SIM] ?: 24f)
+            )
+        }
+
+        // Floating Academic Handbook Window (PiP)
+        if (showHandbookWindow) {
+            FloatingHandbookWindow(
+                isDarkTheme = activeState.isDarkPaper,
+                onFocus = { bringFloatingWindowToFront(NoteFloatingWindowId.HANDBOOK) },
+                onClose = { showHandbookWindow = false },
+                modifier = Modifier.zIndex(floatingWindowZ[NoteFloatingWindowId.HANDBOOK] ?: 21f)
             )
         }
 
@@ -1417,26 +1569,6 @@ fun NoteEditorScreen(
             )
         }
 
-        // ── 3c. FLOATING SEARCH BAR: Non-blocking, draggable, live handwriting & text search ──
-        AnimatedVisibility(
-            visible = showSearchNoteDialog,
-            enter = fadeIn() + expandVertically(),
-            exit = fadeOut() + shrinkVertically(),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .statusBarsPadding()
-                .padding(top = 92.dp, end = 16.dp)
-                .zIndex(25f)
-        ) {
-            FloatingNoteSearchBar(
-                activeState = activeState,
-                onClose = {
-                    showSearchNoteDialog = false
-                    activeState.clearSearchHighlights()
-                }
-            )
-        }
-
         // ── 3b. MODAL DIALOG: Open Existing or Create New Note Tab ──
         if (showNewTabDialog) {
             SplitNotePickerDialog(
@@ -1521,7 +1653,7 @@ fun NoteEditorScreen(
             exit = fadeOut(),
             modifier = Modifier
                 .fillMaxSize()
-                .zIndex(50f)
+                .zIndex(1000f)
         ) {
             Box(
                 modifier = Modifier
@@ -1557,18 +1689,25 @@ fun NoteEditorScreen(
             }
         }
 
-        // ── Tablet-First AI Study Assistant Side Panel (Full Height, Slides from Right) ──
+        // ── Tablet-First AI Study Assistant Side Panel (Below Top Toolbar, Slides from Right) ──
+        val topBarBottomDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 92.dp
         AnimatedVisibility(
             visible = showAiAssistantPanel,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
+                .align(Alignment.BottomEnd)
                 .fillMaxHeight()
-                .statusBarsPadding()
+                .padding(top = topBarBottomDp)
                 .navigationBarsPadding()
                 .imePadding()
-                .zIndex(30f)
+                .zIndex(floatingWindowZ[NoteFloatingWindowId.AI_PANEL] ?: 23f)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                    }
+                }
         ) {
             AiAssistantSidePanel(
                 messages = activeState.aiChatMessages,
@@ -1686,7 +1825,10 @@ fun NoteEditorScreen(
                     android.widget.Toast.makeText(context, "Dokumen \"$title\" tersimpan di Study Desk", android.widget.Toast.LENGTH_LONG).show()
                 },
                 pendingQuickAction = pendingAiAction,
-                onQuickActionHandled = { pendingAiAction = null }
+                onQuickActionHandled = { pendingAiAction = null },
+                pendingImagePrompt = pendingMimoImagePrompt,
+                onImagePromptHandled = { pendingMimoImagePrompt = null },
+                externalScope = coroutineScope
             )
         }
     }

@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lernspace.app.core.supabase.SupabaseBankSoalClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,8 +20,9 @@ import java.net.URL
 
 /**
  * Lightweight, zero-dependency AI REST client routed through Learnspace's
- * self-hosted GCP proxy (`https://34-168-192-235.sslip.io/v1/ai`) with hybrid
- * DeepSeek (text) + Gemini Vision (multimodal) routing — no user API key required.
+ * self-hosted GCP proxy (`https://34-168-192-235.sslip.io/v1/ai`) with unified
+ * Qwen Vision + GPT-OSS 120B (primary) and Gemini Vision + DeepSeek (backup)
+ * routing across all app AI features — no user API key required.
  */
 object GeminiApiClient {
 
@@ -30,8 +32,8 @@ object GeminiApiClient {
     private const val PROXY_ENDPOINT = "https://34-168-192-235.sslip.io/v1/ai"
 
     val availableModels = listOf(
-        "gemini-3.5-flash-lite" to "Learnspace Cloud AI (DeepSeek + Vision 3.5 Lite)",
-        "gemini-3.5-flash" to "Learnspace Cloud AI (DeepSeek + Vision 3.5)"
+        "gemini-3.5-flash-lite" to "Learnspace Cloud AI (Qwen Vision + GPT-OSS 120B · Lite)",
+        "gemini-3.5-flash" to "Learnspace Cloud AI (Qwen Vision + GPT-OSS 120B)"
     )
 
     var selectedModelId by mutableStateOf("gemini-3.5-flash-lite")
@@ -78,7 +80,7 @@ object GeminiApiClient {
         topicTitle: String,
         maxCards: Int
     ): Result<List<GeneratedFlashcard>> = withContext(Dispatchers.IO) {
-        val trimmed = sourceText.trim().take(12_000)
+        val trimmed = sourceText.trim().take(4_500)
         if (trimmed.length < 15) {
             return@withContext Result.failure(IllegalArgumentException("Teks materi terlalu pendek untuk dirangkum."))
         }
@@ -123,7 +125,7 @@ object GeminiApiClient {
         maxQuestions: Int,
         existingTaxonomy: List<String> = emptyList()
     ): Result<GeneratedQuizResult> = withContext(Dispatchers.IO) {
-        val trimmed = sourceText.trim().take(12_000)
+        val trimmed = sourceText.trim().take(3_600)
         if (trimmed.length < 15) {
             return@withContext Result.failure(IllegalArgumentException("Teks materi terlalu pendek untuk dijadikan kuis."))
         }
@@ -132,7 +134,7 @@ object GeminiApiClient {
             """
             
             DAFTAR TAKSONOMI RESMI DI DATABASE SAAT INI (Gunakan Sebagai Rujukan Utama):
-            ${existingTaxonomy.take(50).joinToString("\n") { "- $it" }}
+            ${existingTaxonomy.take(25).joinToString("\n") { "- $it" }}
             
             ATURAN KONSISTENSI TAKSONOMI (MUTLAK):
             - Jika konsep atau materi ini cocok dengan salah satu Subtopic yang ada di atas, KAMU WAJIB MENGGUNAKAN PERSIS nama 'canonicalSubject', 'canonicalTopic', dan 'canonicalSubtopic' dari daftar tersebut.
@@ -150,14 +152,19 @@ object GeminiApiClient {
                - canonicalSubtopic: Sub-bab spesifik dari materi ini (contoh: "Aturan Rantai Fungsi Trigonometri", "Hukum II Newton & Gaya Gesek", "Binary Tree Depth", dll).
                - difficulty: "EASY", "MEDIUM", atau "HARD" sesuai tingkat kedalaman soal.
             $taxonomyContext
-            2. Buat TEPAT $maxQuestions soal pilihan ganda (4 opsi: index 0..3) yang menguji pemahaman konsep HANYA berdasarkan materi yang diberikan.
-               Gunakan LaTeX standar (${'$'}...${'$'}) jika ada rumus matematika atau simbol sains.
+            2. Buat TEPAT $maxQuestions soal pilihan ganda (4 opsi: index 0..3) yang STANDALONE (berdiri sendiri layaknya soal ujian/Bank Soal resmi):
+               - Jadikan catatan/materi user HANYA sebagai **referensi topik, ruang lingkup, dan tingkat kedalaman**, BUKAN sebagai wacana bacaan atau satu-satunya sumber fakta.
+               - DILARANG KERAS (MUTLAK) menulis frasa seperti "Berdasarkan catatan...", "Menurut catatan...", "Dari materi di atas...", "Pada teks tersebut...", atau merujuk ke catatan/dokumen user.
+               - Kembangkan pertanyaan yang satu aliran dan relevan dengan topik/sub-bab tersebut (misalnya penerapan konsep, variasi angka/kasus/senyawa baru, analisis sebab-akibat, penalaran konseptual, atau prediksi hasil reaksi/perhitungan — tidak harus mengulang contoh yang sama persis di catatan).
+               - Buat 4 opsi jawaban yang masuk akal, tidak ambigu, serta sertakan explanation yang ringkas dan jelas.
+               - Distribusikan `correctIndex` secara acak dan merata di antara 0, 1, 2, dan 3 (JANGAN selalu menaruh jawaban benar di index 0/A), serta hindari opsi posisional seperti "Semua jawaban benar" atau "A dan B benar".
+               - Gunakan LaTeX standar (${'$'}...${'$'}) jika ada rumus matematika atau simbol sains.
             3. Balas dalam JSON valid sesuai format skema yang diminta.
         """.trimIndent()
 
         val userPrompt = """
             Topik: $topicTitle
-            Materi:
+            Catatan Referensi (gunakan sebagai acuan topik & tingkat kesulitan, buat soal mandiri yang bervariasi dalam satu aliran topik):
             $trimmed
         """.trimIndent()
 
@@ -205,7 +212,7 @@ object GeminiApiClient {
             systemPrompt = systemPrompt,
             parts = JSONArray().put(JSONObject().put("text", userPrompt)),
             expectJson = true,
-            temperature = 0.25,
+            temperature = 0.5,
             customSchema = quizSchema
         )
 
@@ -619,8 +626,25 @@ object GeminiApiClient {
         temperature: Double,
         customSchema: JSONObject? = null
     ): Result<String> = withContext(Dispatchers.IO) {
+        val first = callGenerateContentOnce(systemPrompt, parts, expectJson, temperature, customSchema)
+        val firstErr = first.exceptionOrNull() as? GeminiHttpException
+        if (first.isFailure && (firstErr?.statusCode == 429 || firstErr?.statusCode == 503)) {
+            delay(2500L)
+            callGenerateContentOnce(systemPrompt, parts, expectJson, temperature, customSchema)
+        } else {
+            first
+        }
+    }
+
+    private fun callGenerateContentOnce(
+        systemPrompt: String,
+        parts: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        customSchema: JSONObject? = null
+    ): Result<String> {
         var conn: HttpURLConnection? = null
-        try {
+        return try {
             conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
@@ -713,7 +737,7 @@ object GeminiApiClient {
                     401, 403 -> "Akses Learnspace Cloud AI ditolak (HTTP $code)"
                     else -> apiMsg ?: "HTTP $code"
                 }
-                return@withContext Result.failure(GeminiHttpException(code, friendly))
+                return Result.failure(GeminiHttpException(code, friendly))
             }
 
             val root = JSONObject(body)
@@ -830,13 +854,25 @@ object GeminiApiClient {
                     }
                 }
                 if (question.isNotBlank() && options.size >= 2) {
-                    val correctIdx = item.optInt("correctIndex", 0).coerceIn(0, options.lastIndex)
+                    val rawOptions = options.take(4)
+                    val rawCorrectIdx = item.optInt("correctIndex", 0).coerceIn(0, rawOptions.lastIndex)
+                    val hasPositionalRef = rawOptions.any { opt ->
+                        val l = opt.lowercase()
+                        l.contains("semua jawaban") || l.contains("semua benar") || l.contains("di atas") ||
+                            l.contains("a dan b") || l.contains("b dan c")
+                    }
+                    val (finalOptions, finalCorrectIdx) = if (!hasPositionalRef && rawOptions.size >= 2) {
+                        val indexed = rawOptions.mapIndexed { idx, opt -> opt to (idx == rawCorrectIdx) }.shuffled()
+                        indexed.map { it.first } to indexed.indexOfFirst { it.second }.coerceAtLeast(0)
+                    } else {
+                        rawOptions to rawCorrectIdx
+                    }
                     val explanation = item.optString("explanation", "").trim()
                     results.add(
                         GeneratedQuizQuestion(
                             question = question,
-                            options = options.take(4),
-                            correctIndex = correctIdx,
+                            options = finalOptions,
+                            correctIndex = finalCorrectIdx,
                             explanation = explanation
                         )
                     )
@@ -878,13 +914,25 @@ object GeminiApiClient {
                     }
                 }
                 if (question.isNotBlank() && options.size >= 2) {
-                    val correctIdx = item.optInt("correctIndex", 0).coerceIn(0, options.lastIndex)
+                    val rawOptions = options.take(4)
+                    val rawCorrectIdx = item.optInt("correctIndex", 0).coerceIn(0, rawOptions.lastIndex)
+                    val hasPositionalRef = rawOptions.any { opt ->
+                        val l = opt.lowercase()
+                        l.contains("semua jawaban") || l.contains("semua benar") || l.contains("di atas") ||
+                            l.contains("a dan b") || l.contains("b dan c")
+                    }
+                    val (finalOptions, finalCorrectIdx) = if (!hasPositionalRef && rawOptions.size >= 2) {
+                        val indexed = rawOptions.mapIndexed { idx, opt -> opt to (idx == rawCorrectIdx) }.shuffled()
+                        indexed.map { it.first } to indexed.indexOfFirst { it.second }.coerceAtLeast(0)
+                    } else {
+                        rawOptions to rawCorrectIdx
+                    }
                     val explanation = item.optString("explanation", "").trim()
                     results.add(
                         GeneratedQuizQuestion(
                             question = question,
-                            options = options.take(4),
-                            correctIndex = correctIdx,
+                            options = finalOptions,
+                            correctIndex = finalCorrectIdx,
                             explanation = explanation
                         )
                     )

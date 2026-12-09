@@ -107,6 +107,51 @@ object ShapeRecognizer {
     }
 
     /**
+     * Rotates a 2D point around [pivot] by [angleRad] radians.
+     */
+    fun rotatePoint(point: Offset, angleRad: Float, pivot: Offset): Offset {
+        val cosA = cos(angleRad)
+        val sinA = sin(angleRad)
+        val dx = point.x - pivot.x
+        val dy = point.y - pivot.y
+        return Offset(
+            x = pivot.x + dx * cosA - dy * sinA,
+            y = pivot.y + dx * sinA + dy * cosA
+        )
+    }
+
+    /**
+     * Rotates an existing [Stroke] around [pivot] by [angleRad] radians, preserving pressure and timing.
+     */
+    fun rotateStroke(stroke: Stroke, angleRad: Float, pivot: Offset): Stroke {
+        val cosA = cos(angleRad)
+        val sinA = sin(angleRad)
+        val oldInputs = stroke.inputs
+        val newBatch = MutableStrokeInputBatch()
+        val temp = StrokeInput()
+        val updated = StrokeInput()
+        for (i in 0 until oldInputs.size) {
+            oldInputs.populate(i, temp)
+            val dx = temp.x - pivot.x
+            val dy = temp.y - pivot.y
+            val newX = pivot.x + dx * cosA - dy * sinA
+            val newY = pivot.y + dx * sinA + dy * cosA
+            updated.update(
+                x = newX,
+                y = newY,
+                elapsedTimeMillis = temp.elapsedTimeMillis,
+                toolType = temp.toolType,
+                strokeUnitLengthCm = temp.strokeUnitLengthCm,
+                pressure = temp.pressure,
+                tiltRadians = temp.tiltRadians,
+                orientationRadians = temp.orientationRadians
+            )
+            newBatch.add(updated)
+        }
+        return Stroke(stroke.brush, newBatch)
+    }
+
+    /**
      * Auto-straightens a highlighter stroke into a crisp line if its points stay within 8%
      * perpendicular deviation of the start-to-end segment (with gentle 4-degree H/V snapping).
      */

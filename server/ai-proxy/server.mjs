@@ -6,8 +6,8 @@ const HOST = process.env.HOST || "127.0.0.1";
 
 const GROQ_BASE_URL = (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
-const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "meta-llama/llama-4-scout-17b-16e-instruct").trim();
-const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "llama-3.3-70b-versatile").trim();
+const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b").trim();
+const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "openai/gpt-oss-120b").trim();
 const PREFER_GROQ_TEXT = (process.env.PREFER_GROQ_TEXT || "true").trim().toLowerCase() !== "false";
 const GROQ_MAX_TOKENS = Number(process.env.GROQ_MAX_TOKENS || 3072);
 const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "low").trim();

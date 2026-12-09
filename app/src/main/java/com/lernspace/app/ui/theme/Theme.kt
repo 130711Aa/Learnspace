@@ -7,6 +7,8 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
+import com.lernspace.app.core.i18n.LocalAppLanguage
+import com.lernspace.app.data.local.AppSettingsManager
 
 private val LightColorScheme = lightColorScheme(
     primary = BaseDark,
@@ -45,7 +47,8 @@ fun LernspaceTheme(
 ) {
     val colorScheme = if (darkTheme) DarkColorScheme else LightColorScheme
     CompositionLocalProvider(
-        LocalIsDarkTheme provides darkTheme
+        LocalIsDarkTheme provides darkTheme,
+        LocalAppLanguage provides AppSettingsManager.appLanguage
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

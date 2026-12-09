@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lernspace.app.core.i18n.LocalAppLanguage
+import com.lernspace.app.core.i18n.l10n
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.Handedness
 import com.lernspace.app.data.repository.AcademicWorkspaceState
@@ -143,10 +145,13 @@ private fun TabletNavRail(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // TOP SECTION: Logo + Primary Flow + Studio & Practice Hub
+            // TOP SECTION: Logo + Primary Flow + Studio & Practice Hub (scrollable so bottom Insights/Settings never clip)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .verticalScroll(rememberScrollState())
             ) {
                 // Header Logo
                 Box(
@@ -171,7 +176,7 @@ private fun TabletNavRail(
                     color = LernspaceDark
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
                 // 1. Primary Workflow: Home, Planner, Workspace, Learning
                 Screen.primaryNavItems.forEach { screen ->
@@ -277,7 +282,7 @@ private fun NavRailButton(
                 interactionSource = interactionSource,
                 indication = null
             )
-            .padding(vertical = 6.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
@@ -314,9 +319,20 @@ private fun NavRailButton(
                 )
             }
         }
+        val localizedLabel = when (screen) {
+            Screen.Home -> l10n("Home", "Beranda")
+            Screen.Planner -> l10n("Planner", "Jadwal")
+            Screen.Workspace -> l10n("Workspace", "Catatan")
+            Screen.Learning -> l10n("Learning", "Belajar")
+            Screen.Handbook -> l10n("Handbook", "Buku Saku")
+            Screen.Practice -> l10n("Practice", "Latihan")
+            Screen.Insights -> l10n("Insights", "Analitik")
+            Screen.Settings -> l10n("Settings", "Pengaturan")
+            else -> screen.title
+        }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = screen.title,
+            text = localizedLabel,
             fontSize = 10.sp,
             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
             color = labelColor
@@ -342,20 +358,23 @@ private fun TabletMainContent(
             }
         )
     }
-    val formattedShortDate = remember {
-        val sdf = java.text.SimpleDateFormat("EEE, d MMM yyyy", java.util.Locale.ENGLISH)
+    val activeLanguage = LocalAppLanguage.current
+    val formattedShortDate = remember(activeLanguage) {
+        val locale = java.util.Locale.forLanguageTag(activeLanguage.code)
+        val sdf = java.text.SimpleDateFormat("EEE, d MMM yyyy", locale)
         sdf.format(java.util.Date())
     }
     val topBarHeader: Pair<String, String>? = when (baseRoute) {
-        Screen.Home.route -> "Dashboard" to formattedShortDate
-        Screen.Planner.route -> "Planner & Schedule" to "${AcademicWorkspaceState.tasks.count { !it.isCompleted }} Active Tasks"
-        Screen.Workspace.route -> "Workspace" to "${AcademicWorkspaceState.notes.size} Notes"
-        Screen.Learning.route -> "Learning & Syllabus" to "${AcademicWorkspaceState.subjects.size} Subjects"
-        Screen.Math3DLab.route -> "GeoNix 3D" to "3D Math Studio"
-        Screen.MimoLab.route -> "Mimo Lab" to "Interactive Sim"
-        Screen.Practice.route -> "Practice" to "Flashcards & Quiz"
-        Screen.Insights.route -> "Insights" to "Study Analytics"
-        Screen.Settings.route -> "Settings" to "Preferences"
+        Screen.Home.route -> l10n("Dashboard", "Beranda") to formattedShortDate
+        Screen.Planner.route -> l10n("Planner & Schedule", "Jadwal & Tugas") to "${AcademicWorkspaceState.tasks.count { !it.isCompleted }} " + l10n("Active Tasks", "Tugas Aktif")
+        Screen.Workspace.route -> l10n("Workspace", "Ruang Catatan") to "${AcademicWorkspaceState.notes.size} " + l10n("Notes", "Catatan")
+        Screen.Learning.route -> l10n("Learning & Syllabus", "Materi & Silabus") to "${AcademicWorkspaceState.subjects.size} " + l10n("Subjects", "Mapel")
+        Screen.Math3DLab.route -> "GeoNix 3D" to l10n("3D Math Studio", "Studio Matematika 3D")
+        Screen.MimoLab.route -> "Mimo Lab" to l10n("Interactive Sim", "Simulasi Interaktif")
+        Screen.Handbook.route -> l10n("Handbook", "Buku Saku") to l10n("Periodic Table & Formulas", "Tabel Periodik & Rumus")
+        Screen.Practice.route -> l10n("Practice", "Latihan") to l10n("Flashcards & Quiz", "Flashcard & Kuis")
+        Screen.Insights.route -> l10n("Insights", "Analitik") to l10n("Study Analytics", "Statistik Belajar")
+        Screen.Settings.route -> l10n("Settings", "Pengaturan") to l10n("Preferences", "Preferensi")
         else -> null
     }
 

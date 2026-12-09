@@ -14,6 +14,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
@@ -98,6 +100,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextRange
@@ -227,6 +230,7 @@ fun FloatingGraphWindow(
     onClose: () -> Unit,
     onInsertGraphToNote: (Bitmap) -> Unit,
     onOpen3DLab: (() -> Unit)? = null,
+    onFocus: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     FloatingGraphWindow(
@@ -235,6 +239,7 @@ fun FloatingGraphWindow(
         onClose = onClose,
         onInsertGraphToNote = { bmp, _ -> onInsertGraphToNote(bmp) },
         onOpen3DLab = onOpen3DLab,
+        onFocus = onFocus,
         modifier = modifier
     )
 }
@@ -257,6 +262,7 @@ fun FloatingGraphWindow(
     onInsertGraphToNote: (Bitmap, List<String>) -> Unit,
     onInsertInteractiveModule: ((equation: String, parameters: Map<String, Float>) -> Unit)? = null,
     onOpen3DLab: (() -> Unit)? = null,
+    onFocus: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     // Intercept hardware/gesture Back: close only the floating graph window, never the note!
@@ -1163,7 +1169,13 @@ fun FloatingGraphWindow(
                     .height(48.dp)
                     .shadow(12.dp, RoundedCornerShape(24.dp))
                     .clip(RoundedCornerShape(24.dp))
-                    .border(1.2.dp, accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(24.dp)),
+                    .border(1.2.dp, accentPrimary.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            onFocus()
+                        }
+                    },
                 color = cardBg
             ) {
                 Row(
@@ -1342,7 +1354,13 @@ fun FloatingGraphWindow(
                 .height(currentH.dp)
                 .shadow(16.dp, RoundedCornerShape(16.dp))
                 .clip(RoundedCornerShape(16.dp))
-                .border(1.2.dp, borderColor, RoundedCornerShape(16.dp)),
+                .border(1.2.dp, borderColor, RoundedCornerShape(16.dp))
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        onFocus()
+                    }
+                },
             color = bgColor
         ) {
             Box(modifier = Modifier.fillMaxSize()) {

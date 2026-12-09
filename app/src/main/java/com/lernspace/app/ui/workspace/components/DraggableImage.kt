@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -46,6 +47,7 @@ fun DraggableImage(
     onCommitResize: (Float, Float) -> Unit,
     onSelect: () -> Unit,
     onToggleLock: () -> Unit = {},
+    onCrop: () -> Unit = {},
     onDelete: () -> Unit,
     isSelectionEnabled: Boolean = true,
     modifier: Modifier = Modifier
@@ -70,6 +72,7 @@ fun DraggableImage(
     val currentOnCommitResize by rememberUpdatedState(onCommitResize)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnToggleLock by rememberUpdatedState(onToggleLock)
+    val currentOnCrop by rememberUpdatedState(onCrop)
     val currentOnDelete by rememberUpdatedState(onDelete)
 
     val selectionColor = Color(0xFF2563EB)
@@ -246,6 +249,38 @@ fun DraggableImage(
                             .height(16.dp)
                             .background(pillDivider)
                     )
+
+                    // Crop (Freehand / Rectangle) when unlocked
+                    if (!image.isLocked) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { currentOnCrop() }
+                                .padding(horizontal = 4.dp, vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Crop,
+                                contentDescription = "Crop Gambar",
+                                tint = pillText,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = "Crop",
+                                fontSize = 11.5.sp,
+                                color = pillText,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(pillDivider)
+                        )
+                    }
 
                     // Red Trash Delete Icon (Goodnotes style)
                     Box(

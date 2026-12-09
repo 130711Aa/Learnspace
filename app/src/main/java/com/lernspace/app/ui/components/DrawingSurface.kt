@@ -716,7 +716,8 @@ fun DrawingSurface(
     movingStrokes: List<Stroke> = emptyList(),
     movingOffsetProvider: () -> Offset = { Offset.Zero },
     movingScaleProvider: () -> Float = { 1f },
-    movingPivotProvider: () -> Offset = { Offset.Zero }
+    movingPivotProvider: () -> Offset = { Offset.Zero },
+    movingRotationDegProvider: () -> Float = { 0f }
 ) {
     val currentOnErase by rememberUpdatedState(onErase)
     val currentOnEraseStart by rememberUpdatedState(onEraseStart)
@@ -727,6 +728,7 @@ fun DrawingSurface(
     val currentMovingOffsetProvider by rememberUpdatedState(movingOffsetProvider)
     val currentMovingScaleProvider by rememberUpdatedState(movingScaleProvider)
     val currentMovingPivotProvider by rememberUpdatedState(movingPivotProvider)
+    val currentMovingRotationDegProvider by rememberUpdatedState(movingRotationDegProvider)
 
     val boundsIndex = remember { StrokeBoundsIndex() }
     val directMatrix = remember { Matrix() }
@@ -846,8 +848,12 @@ fun DrawingSurface(
                         val mOff = currentMovingOffsetProvider()
                         val mScale = currentMovingScaleProvider()
                         val mPivot = currentMovingPivotProvider()
+                        val mRotDeg = currentMovingRotationDegProvider()
                         val invScale = 1f / movingStrokesCache.recordedScale
                         nativeCanvas.withSave {
+                            if (mRotDeg != 0f) {
+                                nativeCanvas.rotate(mRotDeg, mPivot.x, mPivot.y)
+                            }
                             if (mScale != 1f) {
                                 nativeCanvas.scale(mScale, mScale, mPivot.x, mPivot.y)
                             }

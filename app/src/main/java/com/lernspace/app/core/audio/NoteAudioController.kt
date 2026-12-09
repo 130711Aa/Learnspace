@@ -46,6 +46,13 @@ class NoteAudioController(
     var hasExistingRecording by mutableStateOf(false)
         private set
 
+    val currentRecordingElapsedMs: Long
+        get() = if (recordingState.isRecording && !recordingState.isPaused) {
+            recordingState.elapsedMs
+        } else {
+            -1L
+        }
+
     private var recorder: MediaRecorder? = null
     private var player: MediaPlayer? = null
     private var recordingStartTime = 0L
@@ -228,6 +235,16 @@ class NoteAudioController(
             player?.seekTo(positionMs)
             playbackState = playbackState.copy(currentPositionMs = positionMs)
         } catch (_: Exception) {}
+    }
+
+    fun seekAndPlay(positionMs: Int): Boolean {
+        if (recordingState.isRecording || !audioFile.exists()) return false
+        if (!playbackState.isPlaying) {
+            startPlayback()
+        }
+        val clamped = positionMs.coerceIn(0, playbackState.totalDurationMs.coerceAtLeast(positionMs))
+        seekTo(clamped)
+        return true
     }
 
     fun stopPlayback() {

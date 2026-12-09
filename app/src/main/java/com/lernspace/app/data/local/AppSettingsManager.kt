@@ -10,6 +10,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
+import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.ui.workspace.model.PenBrushType
@@ -53,6 +54,16 @@ enum class WorkspaceSortOrder(val label: String) {
     TITLE_ASC("Judul A-Z")
 }
 
+enum class AppLanguage(
+    val code: String,
+    val nativeTitle: String,
+    val subtitleEn: String,
+    val subtitleId: String
+) {
+    ENGLISH("en", "English", "English interface", "Antarmuka bahasa Inggris"),
+    INDONESIAN("id", "Bahasa Indonesia", "Indonesian interface", "Antarmuka bahasa Indonesia")
+}
+
 /**
  * Single source of truth for user preferences on the tablet.
  * Persists instantaneously to Android SharedPreferences and provides reactive Compose states.
@@ -62,10 +73,13 @@ object AppSettingsManager {
     private const val KEY_HANDEDNESS = "handedness"
     private const val KEY_SHAPE_SENSITIVITY = "shape_sensitivity"
     private const val KEY_THEME_MODE = "theme_mode"
+    private const val KEY_APP_LANGUAGE = "app_language"
     private const val KEY_DEFAULT_PAPER = "default_paper"
     private const val KEY_TOUCH_INPUT_MODE = "touch_input_mode"
     private const val KEY_ERASER_RADIUS = "eraser_radius"
     private const val KEY_ERASER_MODE = "eraser_mode"
+    private const val KEY_AUTO_SELECT_PEN_AFTER_ERASE = "auto_select_pen_after_erase"
+    private const val KEY_LASSO_MODE = "lasso_mode"
     private const val KEY_SCRIBBLE_TO_ERASE = "scribble_to_erase"
 
     // Note Tool Presets persistence
@@ -102,10 +116,13 @@ object AppSettingsManager {
     var handedness by mutableStateOf(Handedness.RIGHT_HANDED)
     var shapeSensitivity by mutableStateOf(ShapeSnapSensitivity.NORMAL)
     var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
+    var appLanguage by mutableStateOf(AppLanguage.ENGLISH)
     var defaultPaperStyle by mutableStateOf(PaperStyle.RULED)
     var touchInputMode by mutableStateOf(TouchInputMode.STYLUS_ONLY)
     var eraserRadius by mutableFloatStateOf(30f)
     var eraserMode by mutableStateOf(EraserMode.PIXEL)
+    var autoSelectPenAfterErase by mutableStateOf(false)
+    var lassoMode by mutableStateOf(LassoMode.FREEHAND)
     var isScribbleToEraseEnabled by mutableStateOf(true)
 
     // Reactive states for Note Tool presets
@@ -172,6 +189,12 @@ object AppSettingsManager {
             AppThemeMode.SYSTEM
         }
 
+        appLanguage = try {
+            AppLanguage.valueOf(sp.getString(KEY_APP_LANGUAGE, AppLanguage.ENGLISH.name) ?: AppLanguage.ENGLISH.name)
+        } catch (e: Exception) {
+            AppLanguage.ENGLISH
+        }
+
         defaultPaperStyle = try {
             PaperStyle.valueOf(sp.getString(KEY_DEFAULT_PAPER, PaperStyle.RULED.name) ?: PaperStyle.RULED.name)
         } catch (e: Exception) {
@@ -190,6 +213,13 @@ object AppSettingsManager {
             EraserMode.valueOf(sp.getString(KEY_ERASER_MODE, EraserMode.PIXEL.name) ?: EraserMode.PIXEL.name)
         } catch (e: Exception) {
             EraserMode.PIXEL
+        }
+
+        autoSelectPenAfterErase = sp.getBoolean(KEY_AUTO_SELECT_PEN_AFTER_ERASE, false)
+        lassoMode = try {
+            LassoMode.valueOf(sp.getString(KEY_LASSO_MODE, LassoMode.FREEHAND.name) ?: LassoMode.FREEHAND.name)
+        } catch (e: Exception) {
+            LassoMode.FREEHAND
         }
 
         isScribbleToEraseEnabled = sp.getBoolean(KEY_SCRIBBLE_TO_ERASE, true)
@@ -348,6 +378,11 @@ object AppSettingsManager {
         prefs?.edit()?.putString(KEY_THEME_MODE, value.name)?.apply()
     }
 
+    fun updateAppLanguage(value: AppLanguage) {
+        appLanguage = value
+        prefs?.edit()?.putString(KEY_APP_LANGUAGE, value.name)?.apply()
+    }
+
     fun updateDefaultPaperStyle(value: PaperStyle) {
         defaultPaperStyle = value
         prefs?.edit()?.putString(KEY_DEFAULT_PAPER, value.name)?.apply()
@@ -366,6 +401,16 @@ object AppSettingsManager {
     fun updateEraserMode(value: EraserMode) {
         eraserMode = value
         prefs?.edit()?.putString(KEY_ERASER_MODE, value.name)?.apply()
+    }
+
+    fun updateAutoSelectPenAfterErase(enabled: Boolean) {
+        autoSelectPenAfterErase = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_SELECT_PEN_AFTER_ERASE, enabled)?.apply()
+    }
+
+    fun updateLassoMode(mode: LassoMode) {
+        lassoMode = mode
+        prefs?.edit()?.putString(KEY_LASSO_MODE, mode.name)?.apply()
     }
 
     fun updateScribbleToErase(enabled: Boolean) {

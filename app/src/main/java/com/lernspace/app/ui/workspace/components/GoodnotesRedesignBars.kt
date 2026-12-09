@@ -312,13 +312,15 @@ fun GoodnotesNavigationBar(
     isDocMode: Boolean,
     isPageSidebarOpen: Boolean,
     onTogglePageSidebar: () -> Unit,
-    onOpenSearch: () -> Unit,
     isAiAssistantOpen: Boolean,
     onToggleAiAssistant: () -> Unit,
+    isHandbookOpen: Boolean = false,
+    onToggleHandbook: () -> Unit = {},
     isReadOnlyMode: Boolean,
     onToggleReadOnlyMode: () -> Unit,
     activeTool: NoteTool,
     onSelectTool: (NoteTool) -> Unit,
+    onAddStickyNote: () -> Unit = {},
     penColor: Color,
     highlighterColor: Color,
     onPickImage: () -> Unit,
@@ -381,12 +383,6 @@ fun GoodnotesNavigationBar(
                     contentDescription = "Sidebar Halaman",
                     isActive = isPageSidebarOpen,
                     onClick = onTogglePageSidebar
-                )
-                NavBarIconButton(
-                    painter = painterResource(R.drawable.ic_fn_search),
-                    contentDescription = "Cari / Lompat Halaman",
-                    isActive = false,
-                    onClick = onOpenSearch
                 )
             }
 
@@ -454,6 +450,19 @@ fun GoodnotesNavigationBar(
                             contentDescription = "Text Box",
                             tint = tint,
                             modifier = Modifier.size(19.dp)
+                        )
+                    }
+
+                    // 5b. Sticky Note
+                    NavBarToolButton(
+                        isSelected = false,
+                        onClick = onAddStickyNote
+                    ) { tint ->
+                        Icon(
+                            imageVector = Icons.Filled.StickyNote2,
+                            contentDescription = "Sticky Note",
+                            tint = tint,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
 
@@ -658,6 +667,14 @@ fun GoodnotesNavigationBar(
                     }
                 }
 
+                // Handbook (Periodic Table & Formulas)
+                NavBarIconButton(
+                    icon = Icons.Filled.AutoStories,
+                    contentDescription = "Handbook",
+                    isActive = isHandbookOpen,
+                    onClick = onToggleHandbook
+                )
+
                 // Mimo AI
                 NavBarIconButton(
                     icon = Icons.Filled.AutoAwesome,
@@ -757,20 +774,18 @@ fun GoodnotesNavigationBar(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Go to Page", fontSize = 13.sp, color = LernspaceDark) },
+                                text = { Text("Handbook & Periodic Table", fontSize = 13.sp, color = LernspaceDark) },
                                 leadingIcon = {
-                                    Icon(Icons.Filled.ArrowForward, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Filled.AutoStories, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
                                 },
                                 trailingIcon = {
-                                    Text(
-                                        text = "$currentPage of $totalPages",
-                                        fontSize = 11.5.sp,
-                                        color = Color(0xFF64748B)
-                                    )
+                                    if (isHandbookOpen) {
+                                        Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                    }
                                 },
                                 onClick = {
                                     showMoreMenu = false
-                                    onOpenSearch()
+                                    onToggleHandbook()
                                 }
                             )
 

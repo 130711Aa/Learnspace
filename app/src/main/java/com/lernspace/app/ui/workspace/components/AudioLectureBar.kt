@@ -45,6 +45,8 @@ import kotlin.math.ln
 @Composable
 fun AudioLectureBar(
     audioController: NoteAudioController,
+    isAudioSyncTapMode: Boolean = false,
+    onToggleAudioSyncTapMode: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -79,16 +81,22 @@ fun AudioLectureBar(
 
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = LernspaceSurfaceCard.copy(alpha = 0.96f),
+        color = LernspaceSurfaceCard,
         border = BorderStroke(1.dp, LernspaceBorder),
         shadowElevation = 4.dp,
         modifier = modifier.wrapContentSize()
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Icon(
+                imageVector = Icons.Filled.DragIndicator,
+                contentDescription = "Geser Audio Bar",
+                tint = LernspaceTextSecondary.copy(alpha = 0.7f),
+                modifier = Modifier.size(16.dp)
+            )
             when {
                 // ── RECORDING IN PROGRESS ──
                 recState.isRecording -> {
@@ -212,6 +220,35 @@ fun AudioLectureBar(
                                 text = NoteAudioController.formatDuration(playState.totalDurationMs.toLong()),
                                 fontSize = 10.sp,
                                 color = LernspaceTextSecondary
+                            )
+                        }
+                    }
+
+                    // Ink Sync (Tap stroke to jump audio playback to exact timestamp)
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isAudioSyncTapMode) AccentBlue else LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, if (isAudioSyncTapMode) AccentBlue else LernspaceBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onToggleAudioSyncTapMode)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.TouchApp,
+                                contentDescription = "Ink Sync",
+                                tint = if (isAudioSyncTapMode) Color.White else AccentBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "Ink Sync",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isAudioSyncTapMode) Color.White else LernspaceDark
                             )
                         }
                     }

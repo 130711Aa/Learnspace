@@ -2,6 +2,7 @@ package com.lernspace.app.navigation
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Analytics
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Dashboard
 import androidx.compose.material.icons.filled.EditNote
@@ -27,6 +28,7 @@ sealed class Screen(
     data object Workspace : Screen("workspace", "Workspace", Icons.Filled.EditNote, R.drawable.ic_fn_note)
     data object MimoLab : Screen("mimo_lab", "Mimo Lab", Icons.Filled.Functions, R.drawable.ic_fn_lab)
     data object Math3DLab : Screen("math3d_lab", "GeoNix", Icons.Filled.ViewInAr, R.drawable.ic_fn_geonix)
+    data object Handbook : Screen("handbook", "Handbook", Icons.Filled.AutoStories)
     data object Practice : Screen("practice", "Practice", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
     data object Flashcards : Screen("flashcards", "Cards", Icons.Filled.Style, R.drawable.ic_fn_bookmark)
     data object Quiz : Screen("quiz", "Quiz", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
@@ -36,10 +38,10 @@ sealed class Screen(
 
     companion object {
         val primaryNavItems get() = listOf(Home, Planner, Workspace, Learning)
-        val studioNavItems get() = listOf(Math3DLab, MimoLab, Practice)
+        val studioNavItems get() = listOf(Math3DLab, MimoLab, Practice, Handbook)
         val bottomNavItems get() = listOf(Insights, Settings)
 
-        val items get() = listOf(Home, Planner, Workspace, Learning, Math3DLab, MimoLab, Practice, Insights, Settings)
+        val items get() = listOf(Home, Planner, Workspace, Learning, Math3DLab, MimoLab, Practice, Handbook, Insights, Settings)
     }
 }
 

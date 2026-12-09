@@ -380,6 +380,7 @@ class NoteStorageManager(private val context: Context) {
                         put("isItalic", tb.isItalic)
                         put("textAlign", tb.textAlign.name)
                         put("hasBackground", tb.hasBackground)
+                        if (tb.stickyColorArgb != null) put("stickyColorArgb", tb.stickyColorArgb)
                     }
                     textBoxesArray.put(tbObj)
                 }
@@ -434,7 +435,7 @@ class NoteStorageManager(private val context: Context) {
                 // 3. AndroidX Ink Strokes (Compressed binary protobuf via androidx.ink:ink-storage)
                 val strokesArray = JSONArray()
                 val baos = ByteArrayOutputStream(512)
-                page.strokes.forEach { stroke ->
+                page.strokes.forEachIndexed { idx, stroke ->
                     if (stroke.inputs.size > 0) {
                         val strokeObj = JSONObject()
                         strokeObj.put("size", stroke.brush.size.toDouble())
@@ -447,6 +448,9 @@ class NoteStorageManager(private val context: Context) {
                                 else -> "pen"
                             }
                         )
+                        page.strokeAudioTimestamps[idx]?.let { ts ->
+                            strokeObj.put("audioTimestampMs", ts)
+                        }
                         baos.reset()
                         StrokeInputBatchSerialization.encode(stroke.inputs, baos)
                         strokeObj.put(
@@ -570,7 +574,8 @@ class NoteStorageManager(private val context: Context) {
                                 textAlign = runCatching {
                                     TextBoxAlign.valueOf(tbObj.optString("textAlign", "LEFT"))
                                 }.getOrDefault(TextBoxAlign.LEFT),
-                                hasBackground = tbObj.optBoolean("hasBackground", false)
+                                hasBackground = tbObj.optBoolean("hasBackground", false),
+                                stickyColorArgb = if (tbObj.has("stickyColorArgb")) tbObj.optInt("stickyColorArgb") else null
                             )
                         )
                     }
@@ -657,6 +662,7 @@ class NoteStorageManager(private val context: Context) {
                             epsilon = 0.1f
                         )
 
+                        val audioTimestampMs = if (strokeObj.has("audioTimestampMs")) strokeObj.optLong("audioTimestampMs", -1L) else -1L
                         val batchB64 = strokeObj.optString("batchB64", "")
                         if (batchB64.isNotEmpty()) {
                             try {
@@ -664,6 +670,9 @@ class NoteStorageManager(private val context: Context) {
                                 val batch = StrokeInputBatchSerialization.decode(ByteArrayInputStream(bytes))
                                 if (batch.size > 0) {
                                     pageData.strokes.add(Stroke(brush, batch))
+                                    if (audioTimestampMs >= 0L) {
+                                        pageData.strokeAudioTimestamps[pageData.strokes.lastIndex] = audioTimestampMs
+                                    }
                                 }
                             } catch (e: Exception) {
                                 e.printStackTrace()
@@ -684,6 +693,9 @@ class NoteStorageManager(private val context: Context) {
                                 try {
                                     val stroke = ShapeRecognizer.createStrokeFromPoints(points, brush)
                                     pageData.strokes.add(stroke)
+                                    if (audioTimestampMs >= 0L) {
+                                        pageData.strokeAudioTimestamps[pageData.strokes.lastIndex] = audioTimestampMs
+                                    }
                                 } catch (e: Exception) {
                                     e.printStackTrace()
                                 }

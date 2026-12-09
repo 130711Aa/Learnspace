@@ -67,6 +67,7 @@ import com.lernspace.app.data.local.ShapeSnapSensitivity
 import com.lernspace.app.ui.theme.AccentBlue
 import com.lernspace.app.ui.theme.LernspaceDark
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
+import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.NoteUiModel
@@ -100,12 +101,17 @@ fun GoodnotesFloatingToolOverlay(
     onSelectEraserRadius: (Float) -> Unit,
     eraserMode: EraserMode,
     onSelectEraserMode: (EraserMode) -> Unit,
+    autoSelectPenAfterErase: Boolean = false,
+    onToggleAutoSelectPenAfterErase: (Boolean) -> Unit = {},
+    lassoMode: LassoMode = LassoMode.FREEHAND,
+    onSelectLassoMode: (LassoMode) -> Unit = {},
     canUndo: Boolean,
     onUndo: () -> Unit,
     canRedo: Boolean,
     onRedo: () -> Unit,
     isPageSidebarOpen: Boolean = false,
     onRightDockOccupiedChange: (Boolean) -> Unit = {},
+    onBottomDockOccupiedChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
@@ -199,10 +205,15 @@ fun GoodnotesFloatingToolOverlay(
     val showToolPill = activeTool == NoteTool.PEN ||
         activeTool == NoteTool.HIGHLIGHTER ||
         activeTool == NoteTool.ERASER ||
-        activeTool == NoteTool.SHAPE
+        activeTool == NoteTool.SHAPE ||
+        activeTool == NoteTool.LASSO
     val isRightDockOccupied = showToolPill && effectiveDock == ActiveToolDockPosition.RIGHT
+    val isBottomDockOccupied = showToolPill && effectiveDock == ActiveToolDockPosition.BOTTOM
     LaunchedEffect(isRightDockOccupied) {
         onRightDockOccupiedChange(isRightDockOccupied)
+    }
+    LaunchedEffect(isBottomDockOccupied) {
+        onBottomDockOccupiedChange(isBottomDockOccupied)
     }
     LaunchedEffect(activeTool) {
         showDetailConfig = false
@@ -467,6 +478,8 @@ fun GoodnotesFloatingToolOverlay(
                         onSelectEraserRadius = onSelectEraserRadius,
                         eraserMode = eraserMode,
                         onSelectEraserMode = onSelectEraserMode,
+                        lassoMode = lassoMode,
+                        onSelectLassoMode = onSelectLassoMode,
                         showDetailConfig = showDetailConfig,
                         onToggleDetailConfig = {
                             showColorPicker = false
@@ -636,6 +649,34 @@ fun GoodnotesFloatingToolOverlay(
                                 onValueChange = onSelectEraserRadius,
                                 valueRange = 12f..80f
                             )
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleAutoSelectPenAfterErase(!autoSelectPenAfterErase) }
+                                    .padding(vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(
+                                        text = "Auto-Select Pen",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LernspaceDark
+                                    )
+                                    Text(
+                                        text = "Kembali ke pena setelah menghapus",
+                                        fontSize = 10.5.sp,
+                                        color = Color(0xFF64748B),
+                                        lineHeight = 13.sp
+                                    )
+                                }
+                                Switch(
+                                    checked = autoSelectPenAfterErase,
+                                    onCheckedChange = onToggleAutoSelectPenAfterErase
+                                )
+                            }
                         }
 
                         NoteTool.HIGHLIGHTER -> {
@@ -862,6 +903,8 @@ private fun ActiveToolMenuContent(
     onSelectEraserRadius: (Float) -> Unit,
     eraserMode: EraserMode,
     onSelectEraserMode: (EraserMode) -> Unit,
+    lassoMode: LassoMode,
+    onSelectLassoMode: (LassoMode) -> Unit,
     showDetailConfig: Boolean,
     onToggleDetailConfig: () -> Unit,
     onToggleColorPicker: () -> Unit
@@ -963,6 +1006,59 @@ private fun ActiveToolMenuContent(
                                 shape = CircleShape
                             )
                     )
+                }
+            }
+        }
+
+        NoteTool.LASSO -> {
+            listOf(
+                Triple(LassoMode.FREEHAND, Icons.Filled.Gesture, "Freehand"),
+                Triple(LassoMode.RECTANGULAR, Icons.Filled.CropFree, "Rectangular")
+            ).forEach { (mode, icon, label) ->
+                val selected = lassoMode == mode
+                if (isVertical) {
+                    Box(
+                        modifier = Modifier
+                            .size(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (selected) AccentBlue.copy(alpha = 0.16f) else Color.Transparent)
+                            .clickable { onSelectLassoMode(mode) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = label,
+                            tint = if (selected) AccentBlue else Color(0xFF475569),
+                            modifier = Modifier.size(17.dp)
+                        )
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) AccentBlue.copy(alpha = 0.16f) else Color.Transparent,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectLassoMode(mode) }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (selected) AccentBlue else Color(0xFF475569),
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) AccentBlue else Color(0xFF334155)
+                            )
+                        }
+                    }
                 }
             }
         }

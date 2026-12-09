@@ -44,8 +44,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.lernspace.app.BuildConfig
 import com.lernspace.app.R
+import com.lernspace.app.core.i18n.l10n
 import com.lernspace.app.core.updater.AppReleaseInfo
 import com.lernspace.app.core.updater.UpdateManager
+import com.lernspace.app.data.local.AppLanguage
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
 import com.lernspace.app.data.local.BackupPreviewInfo
@@ -497,22 +499,27 @@ private fun HandednessCard(
 @Composable
 internal fun AppearanceSection() {
     val currentTheme = AppSettingsManager.themeMode
+    val currentLanguage = AppSettingsManager.appLanguage
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                text = "Tampilan & Tema Aplikasi",
+                text = l10n("Appearance & Language", "Tampilan & Bahasa Aplikasi"),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = LernspaceDark
             )
             Text(
-                text = "Pilih tema warna antarmuka Learnspace sesuai preferensi kenyamanan mata Anda.",
+                text = l10n(
+                    "Choose the color theme and interface language for Learnspace.",
+                    "Pilih tema warna dan bahasa antarmuka Learnspace sesuai preferensi Anda."
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = LernspaceTextSecondary
             )
         }
 
+        // Theme Mode Card
         Surface(
             shape = RoundedCornerShape(14.dp),
             color = LernspaceSurfaceLow,
@@ -520,15 +527,20 @@ internal fun AppearanceSection() {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Mode Tema Utama", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                Text(
+                    text = l10n("Main Theme Mode", "Mode Tema Utama"),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     ThemeOptionCard(
-                        title = "Mengikuti Sistem",
-                        subtitle = "Otomatis",
+                        title = l10n("Follow System", "Mengikuti Sistem"),
+                        subtitle = l10n("Automatic", "Otomatis"),
                         icon = Icons.Filled.BrightnessAuto,
                         isSelected = currentTheme == AppThemeMode.SYSTEM,
                         onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.SYSTEM) },
@@ -536,8 +548,8 @@ internal fun AppearanceSection() {
                     )
 
                     ThemeOptionCard(
-                        title = "Mode Terang",
-                        subtitle = "Cerah & Bersih",
+                        title = l10n("Light Mode", "Mode Terang"),
+                        subtitle = l10n("Crisp & Bright", "Cerah & Bersih"),
                         icon = Icons.Filled.LightMode,
                         isSelected = currentTheme == AppThemeMode.LIGHT,
                         onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.LIGHT) },
@@ -545,13 +557,73 @@ internal fun AppearanceSection() {
                     )
 
                     ThemeOptionCard(
-                        title = "Mode Gelap",
-                        subtitle = "Redup & Nyaman",
+                        title = l10n("Dark Mode", "Mode Gelap"),
+                        subtitle = l10n("Dim & Comfortable", "Redup & Nyaman"),
                         icon = Icons.Filled.DarkMode,
                         isSelected = currentTheme == AppThemeMode.DARK,
                         onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.DARK) },
                         modifier = Modifier.weight(1f)
                     )
+                }
+            }
+        }
+
+        // Language Card (English & Bahasa Indonesia)
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Filled.Language, null, tint = AccentBlue, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = l10n("App Language", "Bahasa Aplikasi"),
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(6.dp), color = AccentBlueContainer) {
+                        Text(
+                            text = currentLanguage.nativeTitle,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AccentBlue,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                Text(
+                    text = l10n(
+                        "Switch the interface language between English and Bahasa Indonesia instantly without restarting.",
+                        "Ubah bahasa antarmuka antara Inggris dan Bahasa Indonesia secara instan tanpa perlu restart."
+                    ),
+                    fontSize = 12.sp,
+                    color = LernspaceTextSecondary
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    AppLanguage.entries.forEach { lang ->
+                        ThemeOptionCard(
+                            title = lang.nativeTitle,
+                            subtitle = l10n(lang.subtitleEn, lang.subtitleId),
+                            icon = Icons.Filled.Translate,
+                            isSelected = currentLanguage == lang,
+                            onClick = { AppSettingsManager.updateAppLanguage(lang) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         }

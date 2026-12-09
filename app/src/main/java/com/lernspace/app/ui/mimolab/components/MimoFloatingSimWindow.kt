@@ -4,6 +4,8 @@ import android.graphics.Bitmap
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -19,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
@@ -37,6 +40,7 @@ fun MimoFloatingSimWindow(
     simulation: MimoSimulation,
     isDarkTheme: Boolean = true,
     onInsertSnapshotToNote: (Bitmap) -> Unit,
+    onFocus: () -> Unit = {},
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -65,7 +69,14 @@ fun MimoFloatingSimWindow(
                 onToggleFullscreen = { isFullscreen = false },
                 onInsertSnapshotToNote = onInsertSnapshotToNote,
                 onClose = onClose,
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            onFocus()
+                        }
+                    }
             )
         } else {
             val winW = windowWidthDp.coerceIn(340f, config.screenWidthDp.toFloat() - 20f)
@@ -78,7 +89,13 @@ fun MimoFloatingSimWindow(
                     .height(winH.dp)
                     .shadow(16.dp, RoundedCornerShape(16.dp))
                     .clip(RoundedCornerShape(16.dp))
-                    .border(1.2.dp, if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0), RoundedCornerShape(16.dp)),
+                    .border(1.2.dp, if (isDarkTheme) Color(0xFF334155) else Color(0xFFE2E8F0), RoundedCornerShape(16.dp))
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                            onFocus()
+                        }
+                    },
                 color = if (isDarkTheme) Color(0xFF1E293B) else Color.White
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {

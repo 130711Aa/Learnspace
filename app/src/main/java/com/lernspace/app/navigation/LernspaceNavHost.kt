@@ -11,6 +11,7 @@ import com.lernspace.app.ui.practice.PracticeHubState
 import com.lernspace.app.ui.practice.PracticeTab
 import com.lernspace.app.ui.home.HomeScreen
 import com.lernspace.app.ui.home.HomeViewModel
+import com.lernspace.app.ui.handbook.HandbookScreen
 import com.lernspace.app.ui.insights.InsightsScreen
 import com.lernspace.app.ui.learning.LearningScreen
 import com.lernspace.app.ui.mimolab.MimoLabScreen
@@ -129,6 +130,17 @@ fun LernspaceTabHost(
                         onNavigate(Screen.Workspace.route)
                     }
                 )
+            }
+        }
+
+        // Tab: Handbook (Reference & Interactive Periodic Table)
+        if (visitedTabs.contains(Screen.Handbook.route)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .keepAliveTab(currentRoute == Screen.Handbook.route)
+            ) {
+                HandbookScreen()
             }
         }
 

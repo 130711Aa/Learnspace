@@ -276,6 +276,7 @@ class NotePaneState(
     }
 
     val strokes = mutableStateListOf<Stroke>()
+    val strokeAudioTimestamps = java.util.IdentityHashMap<Stroke, Long>()
     val canvasStrokeRenderer = CanvasStrokeRenderer.create(true)
 
     val textBoxes = mutableStateListOf<TextBoxElement>()
@@ -360,6 +361,11 @@ class NotePaneState(
         if (note.pages.isNotEmpty() && initialIdx in 0 until note.pages.size) {
             val pageToLoad = note.pages[initialIdx]
             strokes.addAll(pageToLoad.strokes)
+            pageToLoad.strokeAudioTimestamps.forEach { (idx, ts) ->
+                if (idx in strokes.indices) {
+                    strokeAudioTimestamps[strokes[idx]] = ts
+                }
+            }
             textBoxes.addAll(pageToLoad.textBoxes)
             imageElements.addAll(pageToLoad.imageElements)
             interactiveModules.addAll(pageToLoad.interactiveModules)
@@ -448,6 +454,10 @@ class NotePaneState(
         val target = note.pages[currentPageIndex]
         target.strokes.clear()
         target.strokes.addAll(strokes)
+        target.strokeAudioTimestamps.clear()
+        strokes.forEachIndexed { idx, stroke ->
+            strokeAudioTimestamps[stroke]?.let { target.strokeAudioTimestamps[idx] = it }
+        }
         target.textBoxes.clear()
         target.textBoxes.addAll(textBoxes)
         target.imageElements.clear()
@@ -462,6 +472,7 @@ class NotePaneState(
 
     fun loadActivePageData(index: Int) {
         strokes.clear()
+        strokeAudioTimestamps.clear()
         undoStack.clear()
         redoStack.clear()
         pendingTransactionSnapshot = null
@@ -478,6 +489,11 @@ class NotePaneState(
         }
         val source = note.pages[index]
         strokes.addAll(source.strokes)
+        source.strokeAudioTimestamps.forEach { (idx, ts) ->
+            if (idx in strokes.indices) {
+                strokeAudioTimestamps[strokes[idx]] = ts
+            }
+        }
         textBoxes.addAll(source.textBoxes)
         imageElements.addAll(source.imageElements)
         interactiveModules.addAll(source.interactiveModules)
@@ -782,6 +798,7 @@ class NotePaneState(
         if (strokes.isEmpty() && textBoxes.isEmpty() && imageElements.isEmpty() && interactiveModules.isEmpty()) return
         pushUndoSnapshot()
         strokes.clear()
+        strokeAudioTimestamps.clear()
         textBoxes.clear()
         imageElements.clear()
         interactiveModules.clear()
@@ -948,10 +965,17 @@ class NotePaneState(
                     splitParts.add(Stroke(stroke.brush, currentBatch))
                 }
 
+                val originalTs = strokeAudioTimestamps[stroke]
                 when (splitParts.size) {
                     0 -> strokes.removeAt(idx)
-                    1 -> strokes[idx] = splitParts[0]
+                    1 -> {
+                        if (originalTs != null) strokeAudioTimestamps[splitParts[0]] = originalTs
+                        strokes[idx] = splitParts[0]
+                    }
                     else -> {
+                        if (originalTs != null) {
+                            splitParts.forEach { strokeAudioTimestamps[it] = originalTs }
+                        }
                         strokes.removeAt(idx)
                         strokes.addAll(idx, splitParts)
                     }
