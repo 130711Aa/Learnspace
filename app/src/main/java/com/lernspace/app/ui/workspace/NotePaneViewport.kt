@@ -165,7 +165,16 @@ import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import com.lernspace.app.ui.workspace.shape.ShapeRecognizer
 import com.lernspace.app.ui.workspace.gesture.ScribbleEraseRecognizer
 import com.lernspace.app.ui.workspace.gesture.StrokeSmoother
+import com.lernspace.app.data.local.AppLanguage
 import com.lernspace.app.data.local.AppSettingsManager
+import com.lernspace.app.core.i18n.l10n
+import com.lernspace.app.ui.workspace.redpen.RedPenAiAnalyzer
+import com.lernspace.app.ui.workspace.redpen.RedPenLineBadgesOverlay
+import com.lernspace.app.ui.workspace.redpen.RedPenLineClusterer
+import com.lernspace.app.ui.workspace.redpen.RedPenMarkupLayer
+import com.lernspace.app.ui.workspace.redpen.RedPenSession
+import com.lernspace.app.ui.workspace.redpen.RedPenSnapshotRenderer
+import com.lernspace.app.ui.workspace.redpen.RedPenTutorCard
 import com.lernspace.app.data.local.EraserMode
 import com.lernspace.app.data.local.Handedness
 import com.lernspace.app.data.local.TouchInputMode
@@ -301,6 +310,15 @@ internal fun NotePaneViewport(
     var lassoAiCustomPrompt by remember { mutableStateOf("") }
     var lassoAiMode by remember { mutableStateOf(LassoAiMode.AI_TUTOR) }
     var showSaveElementDialog by remember { mutableStateOf(false) }
+    var redPenJob by remember(state.note.id) { mutableStateOf<Job?>(null) }
+    var isRedPenMinimized by remember(state.note.id) { mutableStateOf(false) }
+    var lastRedPenBounds by remember(state.note.id) { mutableStateOf<Rect?>(null) }
+
+    DisposableEffect(state.note.id) {
+        onDispose {
+            redPenJob?.cancel()
+        }
+    }
 
     val triggerLassoAi: (LassoSelectionState, String, LassoAiMode) -> Unit = { sel, customQuestion, mode ->
         val routeToMimo = mode != LassoAiMode.FORMULA
@@ -671,6 +689,133 @@ internal fun NotePaneViewport(
                         bitmapsToRecycle.forEach { if (!it.isRecycled) it.recycle() }
                     }
                     isAskingLassoAi = false
+                }
+            }
+        }
+    }
+
+    val triggerRedPenCheck: (
+        Rect,
+        List<Stroke>?,
+        List<TextBoxElement>?,
+        List<ImageElement>?,
+        LassoSelectionState?
+    ) -> Unit = { bounds, explicitStrokes, explicitTextBoxes, explicitImages, fallbackSelection ->
+        lastRedPenBounds = bounds
+        val expandedBounds = bounds.inflate(40f)
+        val effectiveStrokes = explicitStrokes
+            ?: state.strokes.filter { LassoHelper.isStrokeInBounds(it, expandedBounds) }
+        val effectiveTextBoxes = explicitTextBoxes
+            ?: state.textBoxes.filter { tb ->
+                tb.text.isNotBlank() &&
+                    Rect(tb.x, tb.y, tb.x + tb.width, tb.y + tb.height).overlaps(expandedBounds)
+            }
+        val effectiveImages = explicitImages
+            ?: state.imageElements.filter { img ->
+                Rect(img.x, img.y, img.x + img.width, img.y + img.height).overlaps(expandedBounds)
+            }
+
+        val clusteredLines = RedPenLineClusterer.clusterSelection(
+            strokes = effectiveStrokes,
+            textBoxes = effectiveTextBoxes
+        )
+
+        if (clusteredLines.isEmpty()) {
+            if (fallbackSelection != null) {
+                triggerLassoAi(fallbackSelection, "", LassoAiMode.CHECK)
+            } else {
+                state.redPenError = if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
+                    "Tidak ada coretan atau teks yang terdeteksi di area yang diperiksa."
+                } else {
+                    "No handwriting or text detected in the checked region."
+                }
+            }
+        } else {
+            val prevSnap = state.redPenSession?.snapshotBitmapForMimo
+            state.lassoSelection = null
+            state.redPenError = null
+            state.isCheckingRedPen = true
+            isRedPenMinimized = false
+
+            val targetPageIdx = state.currentPageIndex
+            val initialSig = HandwrittenNoteRecognizer.computeInkSignature(state.strokes)
+            val extraText = effectiveTextBoxes
+                .mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }
+                .joinToString("\n")
+            val subjectHint = state.subject
+            val lang = AppSettingsManager.appLanguage
+
+            redPenJob?.cancel()
+            redPenJob = coroutineScope.launch {
+                var snapshotBmp: Bitmap? = null
+                try {
+                    snapshotBmp = withContext(Dispatchers.Default) {
+                        RedPenSnapshotRenderer.renderNumberedSnapshot(
+                            state = state,
+                            selectionBounds = bounds,
+                            clusteredLines = clusteredLines,
+                            strokes = effectiveStrokes,
+                            textBoxes = effectiveTextBoxes,
+                            images = effectiveImages
+                        )
+                    }
+                    if (snapshotBmp == null) {
+                        state.isCheckingRedPen = false
+                        state.redPenError = if (lang == AppLanguage.INDONESIAN) {
+                            "Gagal merender pratinjau langkah."
+                        } else {
+                            "Failed to render step snapshot."
+                        }
+                        return@launch
+                    }
+
+                    val apiResult = GeminiApiClient.analyzeStepsWithRedPen(
+                        numberedSnapshot = snapshotBmp,
+                        lineCount = clusteredLines.size,
+                        subjectHint = subjectHint,
+                        language = lang,
+                        extraTextContext = extraText
+                    )
+                    apiResult.fold(
+                        onSuccess = { rawJson ->
+                            val parsed = RedPenAiAnalyzer.parseResponse(rawJson, clusteredLines, lang)
+                            parsed.fold(
+                                onSuccess = { res ->
+                                    if (prevSnap != null && prevSnap !== snapshotBmp && !prevSnap.isRecycled) {
+                                        prevSnap.recycle()
+                                    }
+                                    state.redPenSession = RedPenSession(
+                                        pageIndex = targetPageIdx,
+                                        selectionBounds = bounds,
+                                        overallVerdict = res.overallVerdict,
+                                        summary = res.summary,
+                                        annotations = res.annotations,
+                                        activeLineNumber = res.defaultActiveLineNumber,
+                                        snapshotBitmapForMimo = snapshotBmp,
+                                        isRevealingDeeperHint = false,
+                                        hasUncheckedEdits = false,
+                                        initialInkSignature = initialSig
+                                    )
+                                    snapshotBmp = null // Ownership transferred to session
+                                },
+                                onFailure = { err ->
+                                    state.redPenError = err.message ?: "Gagal memproses hasil Red Pen."
+                                }
+                            )
+                        },
+                        onFailure = { err ->
+                            state.redPenError = err.message ?: "Gagal menghubungi Learnspace Cloud AI."
+                        }
+                    )
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    state.redPenError = e.message ?: "Terjadi kesalahan saat memeriksa langkah."
+                } finally {
+                    if (snapshotBmp != null && !snapshotBmp!!.isRecycled) {
+                        snapshotBmp!!.recycle()
+                    }
+                    state.isCheckingRedPen = false
                 }
             }
         }
@@ -1704,6 +1849,18 @@ internal fun NotePaneViewport(
                         }
                     }
                 }
+            }
+
+            // Socratic Red Pen Markup Overlay (non-blocking highlights & wavy red-pen underlines)
+            val activeRedPenForPage = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
+            if (activeRedPenForPage != null) {
+                RedPenMarkupLayer(
+                    session = activeRedPenForPage,
+                    scaleProvider = { state.scale },
+                    panXProvider = { state.panX },
+                    panYProvider = { state.panY },
+                    modifier = Modifier.zIndex(3.5f)
+                )
             }
 
             if (state.isLoadingFromDisk) {
@@ -2757,15 +2914,29 @@ internal fun NotePaneViewport(
                                             }
                                         }
 
-                                        // Ubah ke Rumus, Cek Jawaban, Soal Serupa
+                                        // Ubah ke Rumus, Cek Langkah (Socratic Red Pen), Soal Serupa
                                         LassoAiMode.entries.filter { it != LassoAiMode.AI_TUTOR }.forEach { mode ->
+                                            val isCheckMode = mode == LassoAiMode.CHECK
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
-                                                color = LernspaceSurfaceLow,
-                                                border = BorderStroke(1.dp, LernspaceBorder),
+                                                color = if (isCheckMode) Color(0xFFFEF2F2) else LernspaceSurfaceLow,
+                                                border = BorderStroke(
+                                                    1.dp,
+                                                    if (isCheckMode) Color(0xFFFCA5A5) else LernspaceBorder
+                                                ),
                                                 modifier = Modifier.clickable {
-                                                    lassoAiCustomPrompt = ""
-                                                    triggerLassoAi(curSel, "", mode)
+                                                    if (isCheckMode) {
+                                                        triggerRedPenCheck(
+                                                            curSel.bounds,
+                                                            curSel.selectedStrokes.toList(),
+                                                            curSel.selectedTextBoxes.toList(),
+                                                            curSel.selectedImages.toList(),
+                                                            curSel
+                                                        )
+                                                    } else {
+                                                        lassoAiCustomPrompt = ""
+                                                        triggerLassoAi(curSel, "", mode)
+                                                    }
                                                 }
                                             ) {
                                                 Row(
@@ -2775,12 +2946,14 @@ internal fun NotePaneViewport(
                                                 ) {
                                                     if (mode == LassoAiMode.FORMULA) {
                                                         Icon(Icons.Filled.Functions, contentDescription = null, tint = LernspaceDark, modifier = Modifier.size(12.dp))
+                                                    } else if (isCheckMode) {
+                                                        Icon(Icons.Filled.EditNote, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(13.dp))
                                                     }
                                                     Text(
-                                                        text = mode.label,
+                                                        text = if (isCheckMode) l10n("Check Steps", "Cek Langkah") else mode.label,
                                                         fontSize = 11.sp,
-                                                        fontWeight = FontWeight.Medium,
-                                                        color = LernspaceTextPrimary
+                                                        fontWeight = if (isCheckMode) FontWeight.SemiBold else FontWeight.Medium,
+                                                        color = if (isCheckMode) Color(0xFFB91C1C) else LernspaceTextPrimary
                                                     )
                                                 }
                                             }
@@ -3985,6 +4158,108 @@ internal fun NotePaneViewport(
                     .statusBarsPadding()
                     .padding(top = 86.dp, end = navBarEndPadding)
                     .zIndex(15f)
+                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+            )
+        }
+
+        // ── 3b. Socratic Red Pen Line Badges & Floating Tutor Card ──
+        val visibleRedPenSession = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
+        if (visibleRedPenSession != null) {
+            RedPenLineBadgesOverlay(
+                session = visibleRedPenSession,
+                viewportSize = viewportSize,
+                scaleProvider = { state.scale },
+                panXProvider = { state.panX },
+                panYProvider = { state.panY },
+                onSelectLine = { lineNum ->
+                    state.redPenSession = visibleRedPenSession.copy(
+                        activeLineNumber = lineNum,
+                        isRevealingDeeperHint = false
+                    )
+                    isRedPenMinimized = false
+                },
+                modifier = Modifier
+                    .zIndex(13f)
+                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+            )
+        }
+
+        if (visibleRedPenSession != null || state.isCheckingRedPen || state.redPenError != null) {
+            RedPenTutorCard(
+                session = visibleRedPenSession,
+                isChecking = state.isCheckingRedPen,
+                errorMessage = state.redPenError,
+                isMinimized = isRedPenMinimized,
+                viewportSize = viewportSize,
+                onToggleMinimize = { isRedPenMinimized = !isRedPenMinimized },
+                onSelectLine = { lineNum ->
+                    visibleRedPenSession?.let { sess ->
+                        state.redPenSession = sess.copy(
+                            activeLineNumber = lineNum,
+                            isRevealingDeeperHint = false
+                        )
+                    }
+                },
+                onToggleDeeperHint = {
+                    visibleRedPenSession?.let { sess ->
+                        state.redPenSession = sess.copy(
+                            isRevealingDeeperHint = !sess.isRevealingDeeperHint
+                        )
+                    }
+                },
+                onRecheck = {
+                    val targetBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds
+                    if (targetBounds != null) {
+                        triggerRedPenCheck(targetBounds, null, null, null, null)
+                    }
+                },
+                onDiscussInMimo = {
+                    val sess = visibleRedPenSession ?: return@RedPenTutorCard
+                    val safeBitmaps = sess.snapshotBitmapForMimo
+                        ?.takeIf { !it.isRecycled }
+                        ?.let { bmp -> listOf(bmp.copy(Bitmap.Config.ARGB_8888, false)) }
+                        ?: emptyList()
+                    val findingsSummary = sess.annotations.joinToString("\n") { ann ->
+                        "- L${ann.line.lineNumber} (${ann.feedback.severity}): ${ann.feedback.shortLabel}"
+                    }
+                    val prompt = buildString {
+                        if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
+                            append("Bantu bahas langkah pengerjaan pada gambar berlabel L1..LN ini secara lengkap hingga hasil akhir yang benar.\n")
+                            if (findingsSummary.isNotBlank()) {
+                                append("\nRingkasan temuan Red Pen:\n").append(findingsSummary)
+                            }
+                        } else {
+                            append("Help walk through the solution steps in this labeled L1..LN image step-by-step to the final answer.\n")
+                            if (findingsSummary.isNotBlank()) {
+                                append("\nRed Pen findings summary:\n").append(findingsSummary)
+                            }
+                        }
+                    }
+                    onSendLassoToMimo(
+                        PendingMimoImagePrompt(
+                            displayLabel = if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
+                                "Bahas hasil cek langkah bersama Mimo"
+                            } else {
+                                "Discuss checked steps with Mimo"
+                            },
+                            prompt = prompt,
+                            bitmaps = safeBitmaps
+                        )
+                    )
+                },
+                onDismiss = {
+                    redPenJob?.cancel()
+                    state.clearRedPenSession()
+                },
+                onCancelCheck = {
+                    redPenJob?.cancel()
+                    state.isCheckingRedPen = false
+                },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 86.dp, end = 16.dp)
+                    .zIndex(17f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )
         }

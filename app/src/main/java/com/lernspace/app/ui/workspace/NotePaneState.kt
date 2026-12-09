@@ -15,6 +15,7 @@ import com.lernspace.app.core.mimolab.MimoLabActiveSession
 import com.lernspace.app.ui.mimolab.components.MimoFloatingSimWindow
 import com.lernspace.app.ui.workspace.document.DocPageSetup
 import com.lernspace.app.ui.workspace.document.DocxDocumentCodec
+import com.lernspace.app.ui.workspace.redpen.RedPenSession
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -432,6 +433,21 @@ class NotePaneState(
         searchHighlightStrokeSig = ""
     }
 
+    // Socratic Red Pen ("Cek Langkah") State
+    var redPenSession by mutableStateOf<RedPenSession?>(null)
+    var isCheckingRedPen by mutableStateOf(false)
+    var redPenError by mutableStateOf<String?>(null)
+
+    fun clearRedPenSession() {
+        val oldSnap = redPenSession?.snapshotBitmapForMimo
+        redPenSession = null
+        isCheckingRedPen = false
+        redPenError = null
+        if (oldSnap != null && !oldSnap.isRecycled) {
+            oldSnap.recycle()
+        }
+    }
+
     // Lasso Selection State
     var lassoSelection by mutableStateOf<LassoSelectionState?>(null)
     val currentLassoLoop = mutableStateListOf<Offset>()
@@ -446,6 +462,13 @@ class NotePaneState(
             val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
             if (currentSig != searchHighlightStrokeSig) {
                 clearSearchHighlights()
+            }
+        }
+        val activeRedPen = redPenSession
+        if (activeRedPen != null && activeRedPen.pageIndex == currentPageIndex && !activeRedPen.hasUncheckedEdits) {
+            val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
+            if (currentSig != activeRedPen.initialInkSignature) {
+                redPenSession = activeRedPen.copy(hasUncheckedEdits = true)
             }
         }
         while (note.pages.size <= currentPageIndex) {
@@ -483,6 +506,7 @@ class NotePaneState(
         currentLassoLoop.clear()
         shapeDrawStart = null
         shapeDrawCurrent = null
+        redPenError = null
 
         while (note.pages.size <= index) {
             note.pages.add(NotePageData(pageIndex = note.pages.size))
@@ -803,6 +827,7 @@ class NotePaneState(
         imageElements.clear()
         interactiveModules.clear()
         lassoSelection = null
+        clearRedPenSession()
         saveActivePageData(immediate = true)
     }
 

@@ -8,6 +8,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lernspace.app.core.supabase.SupabaseBankSoalClient
+import com.lernspace.app.data.local.AppLanguage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -336,6 +337,167 @@ object GeminiApiClient {
             expectJson = true,
             temperature = 0.1,
             customSchema = schema
+        )
+    }
+
+    /**
+     * Evaluates a Line-Numbered Snapshot (`[L1]`, `[L2]`, ...) for Socratic Red Pen step checking.
+     * Forces explicit transcription (`readText`) and step-by-step arithmetic `verification` before `severity`.
+     */
+    suspend fun analyzeStepsWithRedPen(
+        numberedSnapshot: Bitmap,
+        lineCount: Int,
+        subjectHint: String,
+        language: AppLanguage,
+        extraTextContext: String = ""
+    ): Result<String> = withContext(Dispatchers.IO) {
+        val redPenSchema = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject()
+                    .put("overallVerdict", JSONObject().put("type", "STRING"))
+                    .put("summary", JSONObject().put("type", "STRING"))
+                    .put(
+                        "lines",
+                        JSONObject().apply {
+                            put("type", "ARRAY")
+                            put(
+                                "items",
+                                JSONObject().apply {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("lineNumber", JSONObject().put("type", "INTEGER"))
+                                            .put("readText", JSONObject().put("type", "STRING"))
+                                            .put("verification", JSONObject().put("type", "STRING"))
+                                            .put("severity", JSONObject().put("type", "STRING"))
+                                            .put("shortLabel", JSONObject().put("type", "STRING"))
+                                            .put("socraticHint", JSONObject().put("type", "STRING"))
+                                            .put("deeperHint", JSONObject().put("type", "STRING"))
+                                            .put("conceptTag", JSONObject().put("type", "STRING"))
+                                    )
+                                    put(
+                                        "required",
+                                        JSONArray()
+                                            .put("lineNumber")
+                                            .put("readText")
+                                            .put("verification")
+                                            .put("severity")
+                                            .put("shortLabel")
+                                            .put("socraticHint")
+                                    )
+                                }
+                            )
+                        }
+                    )
+            )
+            put("required", JSONArray().put("overallVerdict").put("summary").put("lines"))
+        }
+
+        val isIndonesian = language == AppLanguage.INDONESIAN
+        val systemPrompt = if (isIndonesian) {
+            """
+                Kamu adalah "Socratic Red Pen", asisten pemeriksa langkah pengerjaan matematika, fisika, kimia, dan logika yang objektif dan sangat akurat dalam Bahasa Indonesia.
+                ATURAN INPUT:
+                - Setiap baris solusi diberi label `[L1]`, `[L2]`, ..., `[L$lineCount]` di sisi kiri baris tersebut.
+                - Garis horizontal panjang dengan tanda `-` atau `+` di antara dua persamaan yang sejajar (tanpa label `L#`) adalah operasi **eliminasi vertikal** (kurangkan atau jumlahkan baris atas dengan baris bawahnya).
+                - Teks tanpa label adalah konteks soal atau garis operasi.
+                ATURAN PENILAIAN (MUTLAK — ANTI-HALUSINASI):
+                1. Untuk SETIAP baris `1..$lineCount`, isi dulu `readText` (HANYA satu ekspresi ringkas yang tertulis di baris `L#` itu saja, jangan salin baris lain atau garis pemisah) lalu isi `verification` (1 kalimat bukti hitungan aljabar/aritmatika/kalkulus: apakah persamaan ini ekuivalen atau hasil operasi yang sah dari baris sebelumnya).
+                2. BARIS DIANGGAP BENAR SAMPAI TERBUKTI SALAH: JANGAN PERNAH mengarang kesalahan atau memberi `WARNING` pada langkah yang sah!
+                3. Persamaan soal awal (*given*), penulisan ulang persamaan soal untuk substitusi, atau penyederhanaan sah (seperti mengurangi kedua ruas dengan angka yang sama) WAJIB diberi `severity`: `"CORRECT"`.
+                4. Hanya beri `"ERROR"` jika `verification` membuktikan adanya kesalahan hitung, tanda, atau logika yang nyata pada baris itu.
+                5. JANGAN memberi `"WARNING"` pada baris awal atau langkah antara yang benar. Gunakan `"WARNING"` HANYA untuk dua kasus sah berikut:
+                   (a) **Error merambat** pada baris SETELAH `ERROR` `Lk` yang salah semata-mata karena meneruskan angka keliru dari `Lk`.
+                   (b) **Ketidaklengkapan penulisan** pada langkah/hasil akhir yang sebenarnya benar secara hitungan: misalnya **lupa konstanta integrasi `+ C` pada hasil akhir integral tak tentu** (`shortLabel`: `"Lupa konstanta + C"`), lupa tanda `±` saat menyelesaikan `x² = k` tanpa batas positif, atau lupa satuan fisika pada hasil akhir jika soal mencantumkan satuan. Jika hanya ada warning kelengkapan ini (tanpa `ERROR`), isi `overallVerdict` dengan `"INCOMPLETE"` (BUKAN `"ALL_CORRECT"`).
+                6. Jika semua langkah `L1..L$lineCount` valid dan lengkap, `overallVerdict` WAJIB `"ALL_CORRECT"` dan seluruh `lines[]` berstatus `"CORRECT"`.
+                7. `overallVerdict` hanya boleh: `ALL_CORRECT`, `NEEDS_FIX`, `INCOMPLETE`, atau `UNCLEAR`.
+                8. Untuk `ERROR`/`WARNING`, tulis `shortLabel` (2-5 kata) dan `socraticHint` dalam Bahasa Indonesia yang menunjuk slip spesifik serta mengajukan 1 pertanyaan pemandu singkat TANPA membocorkan jawaban akhir. Isi `deeperHint` dengan petunjuk aturan/operasi yang lebih konkret (kosongkan jika `CORRECT`).
+                9. Gunakan LaTeX standar (${'$'}...${'$'}) untuk ekspresi matematika dan balas HANYA JSON valid dengan struktur PERSIS seperti ini (WAJIB sertakan 1 objek di `lines` untuk setiap baris `1` sampai `$lineCount`):
+                {
+                  "overallVerdict": "ALL_CORRECT",
+                  "summary": "Ringkasan 1 kalimat.",
+                  "lines": [
+                    {
+                      "lineNumber": 1,
+                      "readText": "${'$'}f(x) = x^2 + 6x - 8${'$'}",
+                      "verification": "Persamaan awal yang diberikan.",
+                      "severity": "CORRECT",
+                      "shortLabel": "Langkah benar",
+                      "socraticHint": "Fungsi awal tercatat dengan jelas.",
+                      "deeperHint": "",
+                      "conceptTag": "Fungsi Kuadrat"
+                    }
+                  ]
+                }
+            """.trimIndent()
+        } else {
+            """
+                You are "Socratic Red Pen", an objective and rigorous step-by-step verifier for math, physics, chemistry, and logic in English.
+                INPUT RULES:
+                - Each solution step is labeled `[L1]`, `[L2]`, ..., `[L$lineCount]` at the left of its row.
+                - An unlabeled horizontal bar with `-` or `+` between two aligned equations represents **vertical elimination** (subtract or add the lower equation from the upper equation).
+                - Unlabeled printed text is problem context or an operation line.
+                GRADING RULES (STRICT — ZERO FALSE POSITIVES):
+                1. For EVERY line `1..$lineCount`, FIRST fill `readText` (ONLY the single concise expression written on line `L#` itself, never copying other lines or divider bars) and `verification` (1 concise algebraic/arithmetic/calculus check proving whether it follows validly from prior lines or given equations).
+                2. INNOCENT UNTIL PROVEN GUILTY: NEVER invent fake mistakes and NEVER flag valid steps as `WARNING` or `ERROR`!
+                3. Given problem equations, restating a given equation for substitution, or valid algebraic operations (e.g. subtracting the same constant from both sides, scaling an equation by a nonzero factor, vertical elimination) MUST be marked `"CORRECT"`.
+                4. Mark `"ERROR"` ONLY when `verification` proves an actual arithmetic, sign, or logical error on that specific line.
+                5. NEVER mark valid given equations or valid intermediate steps as `"WARNING"`. Use `"WARNING"` ONLY for these two valid cases:
+                   (a) **Propagated errors** on lines AFTER an `"ERROR"` line `Lk` that are wrong solely because they carried forward the wrong number from `Lk`.
+                   (b) **Completeness omissions** on an otherwise correct step/final answer: specifically **missing constant of integration `+ C` on the final result of an indefinite integral** (`shortLabel`: `"Missing + C"`), missing `±` when solving `x² = k` without a positive-only constraint, or missing physical units on a final numeric answer when units are given in the problem. When such a completeness `WARNING` exists (with zero `ERROR`s), set `overallVerdict` to `"INCOMPLETE"` (NOT `"ALL_CORRECT"`).
+                6. If all steps `L1..L$lineCount` are mathematically valid and complete, `overallVerdict` MUST be `"ALL_CORRECT"` and all `lines[]` MUST have `severity: "CORRECT"`.
+                7. `overallVerdict` must be one of: `ALL_CORRECT`, `NEEDS_FIX`, `INCOMPLETE`, or `UNCLEAR`.
+                8. For `ERROR`/`WARNING`, write `shortLabel` (2-5 words) and `socraticHint` strictly in English pointing to the slip with a short Socratic guiding question WITHOUT spoiling the final answer; put a concrete operation clue in `deeperHint` (empty string if `CORRECT`). For `CORRECT`, write `shortLabel` in English (e.g., "Valid step").
+                9. Use standard inline LaTeX (${'$'}...${'$'}) for math and reply ONLY with valid JSON using these EXACT keys (MUST include 1 object in `lines` for EVERY line `1` through `$lineCount`):
+                {
+                  "overallVerdict": "ALL_CORRECT",
+                  "summary": "One-sentence summary.",
+                  "lines": [
+                    {
+                      "lineNumber": 1,
+                      "readText": "${'$'}f(x) = x^2 + 6x - 8${'$'}",
+                      "verification": "Given initial function.",
+                      "severity": "CORRECT",
+                      "shortLabel": "Valid step",
+                      "socraticHint": "Initial function is stated clearly.",
+                      "deeperHint": "",
+                      "conceptTag": "Derivative"
+                    }
+                  ]
+                }
+            """.trimIndent()
+        }
+
+        val userPrompt = buildString {
+            if (isIndonesian) {
+                append("Periksa langkah pengerjaan pada gambar berlabel [L1] sampai [L$lineCount] ini. Verifikasi setiap baris dengan teliti sebelum menentukan severity.")
+                if (subjectHint.isNotBlank()) {
+                    append("\nMata pelajaran/kuliah: ").append(subjectHint.trim())
+                }
+                if (extraTextContext.isNotBlank()) {
+                    append("\nKonteks teks kotak catatan:\n").append(extraTextContext.trim())
+                }
+            } else {
+                append("Verify the solution steps in this image labeled [L1] through [L$lineCount]. Check every line's arithmetic and algebra before assigning severity.")
+                if (subjectHint.isNotBlank()) {
+                    append("\nSubject: ").append(subjectHint.trim())
+                }
+                if (extraTextContext.isNotBlank()) {
+                    append("\nAdditional text box context:\n").append(extraTextContext.trim())
+                }
+            }
+        }
+
+        val parts = buildPartsWithImages(userPrompt, listOf(numberedSnapshot), jpegQuality = 88)
+        callGenerateContent(
+            systemPrompt = systemPrompt,
+            parts = parts,
+            expectJson = true,
+            temperature = 0.1,
+            customSchema = redPenSchema
         )
     }
 
