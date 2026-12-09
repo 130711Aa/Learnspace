@@ -700,16 +700,23 @@ class NotePaneState(
         val sheetH = activePageHeight() * scale
         val sheetW = activePageWidth() * scale
 
-        val targetPanY = when {
-            sheetH <= viewportHeight - 120f -> (viewportHeight - sheetH) * 0.5f
-            panY > 105f -> 105f
-            panY + sheetH < viewportHeight - 36f -> viewportHeight - 36f - sheetH
-            else -> panY
-        }
-        val targetPanX = if (sheetW <= viewportWidth - 24f) {
-            (viewportWidth - sheetW) * 0.5f
+        // Generous GoodNotes-style margins so users can freely pan top/bottom/edges out from under toolbars
+        val topMargin = (viewportHeight * 0.42f).coerceAtLeast(260f)
+        val bottomMargin = (viewportHeight * 0.35f).coerceAtLeast(220f)
+        val minPanY = viewportHeight - bottomMargin - sheetH
+        val targetPanY = if (minPanY <= topMargin) {
+            panY.coerceIn(minPanY, topMargin)
         } else {
-            panX
+            (viewportHeight - sheetH) * 0.5f
+        }
+
+        val minVisibleX = minOf(sheetW * 0.45f, 180f)
+        val minPanX = minVisibleX - sheetW
+        val maxPanX = viewportWidth - minVisibleX
+        val targetPanX = if (minPanX <= maxPanX) {
+            panX.coerceIn(minPanX, maxPanX)
+        } else {
+            (viewportWidth - sheetW) * 0.5f
         }
 
         if (kotlin.math.abs(targetPanY - panY) > 1.5f || kotlin.math.abs(targetPanX - panX) > 1.5f) {

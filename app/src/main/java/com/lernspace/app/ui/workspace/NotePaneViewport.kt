@@ -2773,10 +2773,31 @@ internal fun NotePaneViewport(
                                     val sLeft = (sel.bounds.left + dragOff.x) * state.scale + state.panX
                                     val sTop = (sel.bounds.top + dragOff.y) * state.scale + state.panY
                                     val sRight = (sel.bounds.right + dragOff.x) * state.scale + state.panX
+                                    val sBottom = (sel.bounds.bottom + dragOff.y) * state.scale + state.panY
                                     val sWidth = maxOf(40f, sRight - sLeft)
+
+                                    val topSafePx = 136.dp.toPx()
+                                    val bottomSafePx = if (viewportSize.height > 0) {
+                                        (viewportSize.height - 88.dp.toPx()).coerceAtLeast(topSafePx)
+                                    } else {
+                                        topSafePx
+                                    }
+                                    val aboveY = sTop - 56.dp.toPx()
+                                    val belowY = sBottom + 14.dp.toPx()
+                                    val resolvedY = when {
+                                        aboveY >= topSafePx -> aboveY
+                                        belowY <= bottomSafePx -> belowY
+                                        else -> aboveY.coerceIn(topSafePx, bottomSafePx)
+                                    }
+                                    val minX = 16.dp.toPx()
+                                    val maxX = if (viewportSize.width > 0) {
+                                        (viewportSize.width - 360.dp.toPx()).coerceAtLeast(minX)
+                                    } else {
+                                        10_000f
+                                    }
                                     IntOffset(
-                                        x = (sLeft + sWidth / 2f - 190.dp.toPx()).roundToInt().coerceAtLeast(16),
-                                        y = (sTop - 52.dp.toPx()).roundToInt().coerceAtLeast(70)
+                                        x = (sLeft + sWidth / 2f - 190.dp.toPx()).coerceIn(minX, maxX).roundToInt(),
+                                        y = resolvedY.roundToInt()
                                     )
                                 } else {
                                     IntOffset.Zero
@@ -4191,6 +4212,10 @@ internal fun NotePaneViewport(
                 errorMessage = state.redPenError,
                 isMinimized = isRedPenMinimized,
                 viewportSize = viewportSize,
+                anchorBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds,
+                scaleProvider = { state.scale },
+                panXProvider = { state.panX },
+                panYProvider = { state.panY },
                 onToggleMinimize = { isRedPenMinimized = !isRedPenMinimized },
                 onSelectLine = { lineNum ->
                     visibleRedPenSession?.let { sess ->
@@ -4256,9 +4281,7 @@ internal fun NotePaneViewport(
                     state.isCheckingRedPen = false
                 },
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = 86.dp, end = 16.dp)
+                    .align(Alignment.TopStart)
                     .zIndex(17f)
                     .rejectPalmAfterStylus(shouldRejectFloatingTouch)
             )

@@ -1,5 +1,6 @@
 package com.lernspace.app.ui.workspace.redpen
 
+import androidx.compose.ui.geometry.Rect
 import com.lernspace.app.data.local.AppLanguage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -426,5 +427,40 @@ class RedPenEngineTest {
         assertEquals(RedPenOverallVerdict.INCOMPLETE, result.overallVerdict)
         assertEquals(2, result.defaultActiveLineNumber)
         assertEquals(RedPenSeverity.WARNING, result.annotations[1].feedback.severity)
+    }
+
+    @Test
+    fun computeSmartRedPenCardOffsetPlacesCardNearHandwritingWithoutOverlap() {
+        val vw = 1280f
+        val vh = 800f
+        val cardW = 340f
+        val cardH = 260f
+        val safeTop = 118f
+        val safeSide = 16f
+        val safeBottom = 28f
+        val gap = 20f
+
+        // 1. Left-side handwriting -> card placed to the RIGHT
+        val leftSel = Rect(80f, 180f, 450f, 420f)
+        val rightPlacement = computeSmartRedPenCardOffset(leftSel, cardW, cardH, vw, vh, safeTop, safeSide, safeBottom, gap)
+        assertEquals(470f, rightPlacement.x, 0.5f)
+        assertEquals(180f, rightPlacement.y, 0.5f)
+
+        // 2. Right-side handwriting -> card placed to the LEFT
+        val rightSel = Rect(800f, 200f, 1220f, 460f)
+        val leftPlacement = computeSmartRedPenCardOffset(rightSel, cardW, cardH, vw, vh, safeTop, safeSide, safeBottom, gap)
+        assertEquals(440f, leftPlacement.x, 0.5f)
+        assertEquals(200f, leftPlacement.y, 0.5f)
+
+        // 3. Wide handwriting across top -> card placed BELOW
+        val wideTopSel = Rect(120f, 120f, 1180f, 300f)
+        val belowPlacement = computeSmartRedPenCardOffset(wideTopSel, cardW, cardH, vw, vh, safeTop, safeSide, safeBottom, gap)
+        assertEquals(120f, belowPlacement.x, 0.5f)
+        assertEquals(320f, belowPlacement.y, 0.5f)
+
+        // 4. Handwriting near very top edge -> clamped safely below top toolbar
+        val nearTopEdgeSel = Rect(80f, 30f, 400f, 250f)
+        val clampedPlacement = computeSmartRedPenCardOffset(nearTopEdgeSel, cardW, cardH, vw, vh, safeTop, safeSide, safeBottom, gap)
+        assertEquals(safeTop, clampedPlacement.y, 0.5f)
     }
 }

@@ -26,6 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -34,6 +35,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -274,7 +276,70 @@ fun RedPenLineBadgesOverlay(
 }
 
 /**
- * Draggable, collapsible Socratic Red Pen tutor card floating over the canvas.
+ * Computes a smart non-overlapping screen offset for [RedPenTutorCard] near [selectionScreenRect]:
+ * tries Right -> Left -> Below -> Above before falling back to top-right inside safe margins.
+ */
+fun computeSmartRedPenCardOffset(
+    selectionScreenRect: Rect?,
+    cardWidthPx: Float,
+    cardHeightPx: Float,
+    viewportWidthPx: Float,
+    viewportHeightPx: Float,
+    safeTopPx: Float,
+    safeSidePx: Float,
+    safeBottomPx: Float,
+    gapPx: Float
+): Offset {
+    val maxLeft = (viewportWidthPx - safeSidePx - cardWidthPx).coerceAtLeast(safeSidePx)
+    val maxTop = (viewportHeightPx - safeBottomPx - cardHeightPx).coerceAtLeast(safeTopPx)
+
+    if (selectionScreenRect == null || viewportWidthPx <= 0f || viewportHeightPx <= 0f) {
+        return Offset(maxLeft, safeTopPx)
+    }
+
+    val sLeft = selectionScreenRect.left
+    val sTop = selectionScreenRect.top
+    val sRight = selectionScreenRect.right
+    val sBottom = selectionScreenRect.bottom
+
+    // 1. Right of handwriting
+    if (sRight + gapPx + cardWidthPx <= viewportWidthPx - safeSidePx) {
+        return Offset(
+            x = (sRight + gapPx).coerceIn(safeSidePx, maxLeft),
+            y = sTop.coerceIn(safeTopPx, maxTop)
+        )
+    }
+
+    // 2. Left of handwriting
+    if (sLeft - gapPx - cardWidthPx >= safeSidePx) {
+        return Offset(
+            x = (sLeft - gapPx - cardWidthPx).coerceIn(safeSidePx, maxLeft),
+            y = sTop.coerceIn(safeTopPx, maxTop)
+        )
+    }
+
+    // 3. Below handwriting
+    if (sBottom + gapPx + cardHeightPx <= viewportHeightPx - safeBottomPx) {
+        return Offset(
+            x = sLeft.coerceIn(safeSidePx, maxLeft),
+            y = (sBottom + gapPx).coerceIn(safeTopPx, maxTop)
+        )
+    }
+
+    // 4. Above handwriting
+    if (sTop - gapPx - cardHeightPx >= safeTopPx) {
+        return Offset(
+            x = sLeft.coerceIn(safeSidePx, maxLeft),
+            y = (sTop - gapPx - cardHeightPx).coerceIn(safeTopPx, maxTop)
+        )
+    }
+
+    // 5. Fallback: safe top-right
+    return Offset(maxLeft, safeTopPx)
+}
+
+/**
+ * Draggable, collapsible Socratic Red Pen tutor card anchored near the checked handwriting.
  */
 @Composable
 fun RedPenTutorCard(
@@ -283,6 +348,10 @@ fun RedPenTutorCard(
     errorMessage: String?,
     isMinimized: Boolean,
     viewportSize: IntSize,
+    anchorBounds: Rect? = null,
+    scaleProvider: () -> Float = { 1f },
+    panXProvider: () -> Float = { 0f },
+    panYProvider: () -> Float = { 0f },
     onToggleMinimize: () -> Unit,
     onSelectLine: (Int) -> Unit,
     onToggleDeeperHint: () -> Unit,
@@ -292,17 +361,88 @@ fun RedPenTutorCard(
     onCancelCheck: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
+    var cardSize by remember { mutableStateOf(IntSize.Zero) }
     var dragOffsetX by remember(session?.id, isChecking, errorMessage) { mutableFloatStateOf(0f) }
     var dragOffsetY by remember(session?.id, isChecking, errorMessage) { mutableFloatStateOf(0f) }
     val isDark = LocalIsDarkTheme.current
 
-    val maxDragX = (viewportSize.width * 0.65f).coerceAtLeast(180f)
-    val maxDragY = (viewportSize.height * 0.65f).coerceAtLeast(180f)
+    val safeTopPx = with(density) { 118.dp.toPx() }
+    val safeSidePx = with(density) { 16.dp.toPx() }
+    val safeBottomPx = with(density) { 28.dp.toPx() }
+    val gapPx = with(density) { 20.dp.toPx() }
+
+    val estimatedW = if (cardSize.width > 0) {
+        cardSize.width.toFloat()
+    } else {
+        with(density) {
+            when {
+                isChecking -> 230.dp.toPx()
+                isMinimized -> 195.dp.toPx()
+                else -> 340.dp.toPx()
+            }
+        }
+    }
+    val estimatedH = if (cardSize.height > 0) {
+        cardSize.height.toFloat()
+    } else {
+        with(density) {
+            when {
+                isChecking -> 44.dp.toPx()
+                isMinimized -> 40.dp.toPx()
+                else -> 280.dp.toPx()
+            }
+        }
+    }
+
+    val anchorScreenRect = remember(session?.id, anchorBounds, isChecking, errorMessage, viewportSize) {
+        anchorBounds?.let { b ->
+            val s = scaleProvider()
+            val px = panXProvider()
+            val py = panYProvider()
+            Rect(
+                left = px + b.left * s,
+                top = py + b.top * s,
+                right = px + b.right * s,
+                bottom = py + b.bottom * s
+            )
+        }
+    }
+
+    val baseOffset = remember(
+        session?.id,
+        anchorScreenRect,
+        estimatedW,
+        estimatedH,
+        viewportSize,
+        isChecking,
+        isMinimized,
+        errorMessage
+    ) {
+        computeSmartRedPenCardOffset(
+            selectionScreenRect = anchorScreenRect,
+            cardWidthPx = estimatedW,
+            cardHeightPx = estimatedH,
+            viewportWidthPx = viewportSize.width.toFloat(),
+            viewportHeightPx = viewportSize.height.toFloat(),
+            safeTopPx = safeTopPx,
+            safeSidePx = safeSidePx,
+            safeBottomPx = safeBottomPx,
+            gapPx = gapPx
+        )
+    }
+
+    val maxLeft = (viewportSize.width.toFloat() - safeSidePx - estimatedW).coerceAtLeast(safeSidePx)
+    val maxTop = (viewportSize.height.toFloat() - safeBottomPx - estimatedH).coerceAtLeast(safeTopPx)
+    val clampedX = (baseOffset.x + dragOffsetX).coerceIn(safeSidePx, maxLeft)
+    val clampedY = (baseOffset.y + dragOffsetY).coerceIn(safeTopPx, maxTop)
 
     Box(
-        modifier = modifier.offset {
-            IntOffset(dragOffsetX.roundToInt(), dragOffsetY.roundToInt())
-        }
+        modifier = modifier
+            .onSizeChanged { cardSize = it }
+            .offset {
+                IntOffset(clampedX.roundToInt(), clampedY.roundToInt())
+            }
     ) {
         when {
             isChecking -> {
@@ -423,8 +563,8 @@ fun RedPenTutorCard(
                             .pointerInput(session.id) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
-                                    dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-maxDragX, 40f)
-                                    dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-40f, maxDragY)
+                                    dragOffsetX = (baseOffset.x + dragOffsetX + dragAmount.x).coerceIn(safeSidePx, maxLeft) - baseOffset.x
+                                    dragOffsetY = (baseOffset.y + dragOffsetY + dragAmount.y).coerceIn(safeTopPx, maxTop) - baseOffset.y
                                 }
                             }
                             .clickable { onToggleMinimize() }
@@ -484,8 +624,8 @@ fun RedPenTutorCard(
                                     .pointerInput(session.id) {
                                         detectDragGestures { change, dragAmount ->
                                             change.consume()
-                                            dragOffsetX = (dragOffsetX + dragAmount.x).coerceIn(-maxDragX, 40f)
-                                            dragOffsetY = (dragOffsetY + dragAmount.y).coerceIn(-40f, maxDragY)
+                                            dragOffsetX = (baseOffset.x + dragOffsetX + dragAmount.x).coerceIn(safeSidePx, maxLeft) - baseOffset.x
+                                            dragOffsetY = (baseOffset.y + dragOffsetY + dragAmount.y).coerceIn(safeTopPx, maxTop) - baseOffset.y
                                         }
                                     },
                                 verticalAlignment = Alignment.CenterVertically,
