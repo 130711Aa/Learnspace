@@ -185,18 +185,12 @@ fun CompetencyRadarCockpitCard(
         }
     }
 
-    Surface(
+    Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
             // ── Header & Minimal Mode Switcher ───────────────────────────────
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -470,7 +464,6 @@ fun CompetencyRadarCockpitCard(
                 }
             }
         }
-    }
 }
 
 // ── Minimalist Radar Canvas Implementation ───────────────────────────────────

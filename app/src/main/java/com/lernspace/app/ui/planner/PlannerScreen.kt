@@ -175,51 +175,53 @@ fun PlannerScreen(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // ── Unified 4-View Navigation Bar ─────────────────────────────────────
-        Surface(
-            shape = RoundedCornerShape(10.dp),
-            color = LernspaceSurfaceLow,
-            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-            modifier = Modifier.wrapContentWidth()
-        ) {
+        // ── Unified 4-View Editorial Underline Navigation Bar ─────────────────
+        Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
-                    .horizontalScroll(rememberScrollState())
-                    .padding(3.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 tabs.forEachIndexed { index, (title, icon) ->
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (selectedTab == index) Color.White else Color.Transparent,
-                        shadowElevation = if (selectedTab == index) 1.dp else 0.dp,
-                        modifier = Modifier.clickable {
-                            selectedTab = index
-                            AcademicWorkspaceState.selectedPlannerTab = index
-                        }
+                    val isSelected = selectedTab == index
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .clickable {
+                                selectedTab = index
+                                AcademicWorkspaceState.selectedPlannerTab = index
+                            }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
                         ) {
                             Icon(
                                 imageVector = icon,
                                 contentDescription = null,
-                                tint = if (selectedTab == index) AccentBlue else LernspaceTextSecondary,
+                                tint = if (isSelected) AccentBlue else LernspaceTextSecondary,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
                                 text = title,
-                                fontSize = 12.sp,
-                                fontWeight = if (selectedTab == index) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selectedTab == index) LernspaceDark else LernspaceTextSecondary,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) LernspaceDark else LernspaceTextSecondary,
                                 maxLines = 1
                             )
                         }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (isSelected) AccentBlue else Color.Transparent)
+                        )
                     }
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
         }
 
         // ── Main Viewport Switcher (Fills 100% of remaining vertical space!) ───

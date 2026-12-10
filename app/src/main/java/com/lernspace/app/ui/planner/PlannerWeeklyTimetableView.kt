@@ -184,24 +184,16 @@ internal fun WeeklyTimetableBuilderView(
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // ── Left 9 Cols: Weekly Timetable Grid ────────────────────────────────
-        Surface(
+        Column(
             modifier = Modifier
                 .weight(9f)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(12.dp),
-            color = LernspaceSurfaceCard,
-            border = BorderStroke(1.dp, LernspaceBorder),
-            shadowElevation = 0.5.dp
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 // Header Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -296,15 +288,14 @@ internal fun WeeklyTimetableBuilderView(
                 }
 
             // Continuous Schedule Grid Container
-            Surface(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder)
+                    .weight(1f)
+                    .border(BorderStroke(1.dp, LernspaceBorder), RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LernspaceSurfaceCard)
             ) {
-                Column(modifier = Modifier.fillMaxSize()) {
                     // ── 1. Top Pinned Row: [ JAM ] + Day Headers (scrolls horizontally in sync) ──
                     Row(
                         modifier = Modifier
@@ -670,32 +661,28 @@ internal fun WeeklyTimetableBuilderView(
                             }
                         }
                     }
-                }
-            }
+
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = LernspaceBorder
+        )
 
         // ── Right 3 Cols: Kelas Hari Ini + Slot Kosong Terdeteksi ─────────────
         Column(
             modifier = Modifier
                 .weight(3f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Card 1: Kelas Hari Ini
-            Surface(
+            // Section 1: Kelas Hari Ini
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -765,20 +752,14 @@ internal fun WeeklyTimetableBuilderView(
                         }
                     }
                 }
-            }
 
-            // Card 2: Slot Kosong Terdeteksi
-            Surface(
+            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+            // Section 2: Slot Kosong Terdeteksi
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceLow,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text("Free Slots Detected", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
                         Text("Great for self-study sessions", fontSize = 10.5.sp, color = LernspaceTextSecondary)
@@ -817,7 +798,6 @@ internal fun WeeklyTimetableBuilderView(
                             }
                         }
                     }
-                }
             }
         }
     }

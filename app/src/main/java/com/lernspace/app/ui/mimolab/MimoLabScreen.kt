@@ -116,46 +116,13 @@ fun MimoLabScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LernspaceSurfaceCard)
-                    .padding(horizontal = 24.dp, vertical = 16.dp)
+                    .background(LernspaceSurface)
             ) {
+                // Search Bar + Subject Chips + Refresh
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Mimo Lab",
-                                fontSize = 26.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = LernspaceDark
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Laboratorium simulasi visual interaktif untuk memahami konsep rumit sains & matematika",
-                            fontSize = 13.sp,
-                            color = LernspaceTextSecondary
-                        )
-                    }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        IconButton(onClick = { loadData() }) {
-                            Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = LernspaceDark)
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Search Bar + Subject Chips
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -206,7 +173,12 @@ fun MimoLabScreen(
                             )
                         }
                     }
+
+                    IconButton(onClick = { loadData() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Refresh", tint = LernspaceDark)
+                    }
                 }
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
             }
         }
     ) { paddingValues ->
@@ -247,10 +219,10 @@ fun MimoLabScreen(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Adaptive(minSize = 340.dp),
-                    contentPadding = PaddingValues(24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    columns = GridCells.Adaptive(minSize = 420.dp),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     items(displayedSimulations, key = { it.id }) { sim ->
@@ -287,22 +259,27 @@ private fun MimoSimulationCard(
         Color(0xFF0284C7)
     }
 
-    Card(
-        shape = RoundedCornerShape(14.dp),
-        colors = CardDefaults.cardColors(containerColor = LernspaceSurfaceCard),
-        border = BorderStroke(1.dp, LernspaceBorder),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+    Column(
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .padding(vertical = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            // Header: Subject Badge
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .fillMaxHeight()
+                    .background(subjectColor, RoundedCornerShape(2.dp))
+            )
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
@@ -310,24 +287,22 @@ private fun MimoSimulationCard(
                 ) {
                     Text(
                         text = simulation.subject.displayName,
-                        fontSize = 11.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
                         color = subjectColor,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                     )
                 }
-            }
 
-            // Title & Concept
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = simulation.title,
-                    fontSize = 16.sp,
+                    fontSize = 15.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = LernspaceDark,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+
                 Text(
                     text = simulation.description,
                     fontSize = 12.sp,
@@ -336,16 +311,9 @@ private fun MimoSimulationCard(
                     overflow = TextOverflow.Ellipsis,
                     lineHeight = 16.sp
                 )
-            }
 
-            HorizontalDivider(color = LernspaceBorder)
+                Spacer(modifier = Modifier.height(2.dp))
 
-            // Actions Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onPlay,
@@ -364,6 +332,7 @@ private fun MimoSimulationCard(
                     OutlinedButton(
                         onClick = onPinToNote,
                         shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, LernspaceBorder),
                         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
                     ) {
                         Icon(Icons.Filled.OpenWith, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -373,5 +342,6 @@ private fun MimoSimulationCard(
                 }
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
     }
 }

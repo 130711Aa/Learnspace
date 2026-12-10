@@ -322,7 +322,7 @@ fun WorkspaceScreen(
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = LernspaceDark,
                     unfocusedBorderColor = LernspaceBorder,
-                    focusedContainerColor = Color.White,
+                    focusedContainerColor = LernspaceSurfaceCard,
                     unfocusedContainerColor = LernspaceSurfaceLow
                 ),
                 modifier = Modifier
@@ -413,15 +413,14 @@ fun WorkspaceScreen(
             }
         }
 
-        // ── Main Content Area: Notes Grid ─────────────────────────────────────
+        HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+        // ── Main Content Area: Notes Shelf ────────────────────────────────────
         if (filteredNotes.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(LernspaceSurfaceCard)
-                    .border(1.dp, LernspaceBorder, RoundedCornerShape(16.dp)),
+                    .weight(1f),
                 contentAlignment = Alignment.Center
             ) {
                 Column(

@@ -166,29 +166,23 @@ fun SettingsScreen(
             }
         }
 
-        // ── Landscape 2-Column Responsive Body ────────────────────────────────
+        HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+        // ── Landscape 2-Column Editorial Body ─────────────────────────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // ── Left Column: Category Navigator (~320dp) ──────────────────────
-            Surface(
+            // ── Left Column: Category Navigator (~300dp) ──────────────────────
+            LazyColumn(
                 modifier = Modifier
-                    .width(320.dp)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .width(300.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     items(SettingsCategory.entries.size) { idx ->
                         val cat = SettingsCategory.entries[idx]
                         val isSelected = cat == selectedCategory
@@ -252,24 +246,21 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
+
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
 
             // ── Right Column: Detail Content (~Expanded) ──────────────────────
-            Surface(
+            LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
                     when (selectedCategory) {
                         SettingsCategory.STYLUS_ERGONOMICS -> {
                             item {
@@ -303,7 +294,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-            }
         }
     }
 }

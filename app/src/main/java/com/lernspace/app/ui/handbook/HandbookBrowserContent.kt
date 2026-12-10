@@ -13,6 +13,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -111,15 +112,15 @@ fun HandbookBrowserContent(
     ) {
         // 1. Instant Search Bar
         Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = LernspaceSurfaceCard,
+            shape = RoundedCornerShape(8.dp),
+            color = LernspaceSurfaceLow,
             border = BorderStroke(1.dp, LernspaceBorder),
             modifier = Modifier.fillMaxWidth()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = if (isCompact) 9.dp else 11.dp),
+                    .padding(horizontal = 12.dp, vertical = if (isCompact) 8.dp else 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -169,56 +170,62 @@ fun HandbookBrowserContent(
             }
         }
 
-        // 2. Category Chip Strip
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            contentPadding = PaddingValues(horizontal = 2.dp)
-        ) {
-            items(HandbookCategory.entries) { category ->
-                val isSelected = !isSearching && selectedCategory == category
-                val accent = Color(category.accentColorHex)
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (isSelected) accent else LernspaceSurfaceCard,
-                    border = BorderStroke(1.dp, if (isSelected) accent else LernspaceBorder),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable {
-                            searchQuery = ""
-                            selectedCategory = category
-                        }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(
-                            horizontal = if (isCompact) 11.dp else 14.dp,
-                            vertical = if (isCompact) 6.dp else 8.dp
-                        ),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        // 2. Editorial Underline Category Tab Strip
+        Column(modifier = Modifier.fillMaxWidth()) {
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 20.dp),
+                contentPadding = PaddingValues(horizontal = 2.dp)
+            ) {
+                items(HandbookCategory.entries) { category ->
+                    val isSelected = !isSearching && selectedCategory == category
+                    val accent = Color(category.accentColorHex)
+                    val categoryLabel = when (category) {
+                        HandbookCategory.CHEMISTRY -> l10n("Chemistry", "Kimia")
+                        HandbookCategory.MATHEMATICS -> l10n("Mathematics", "Matematika")
+                        HandbookCategory.PHYSICS -> l10n("Physics", "Fisika")
+                        HandbookCategory.BIOLOGY -> l10n("Biology", "Biologi")
+                        HandbookCategory.SOCIAL_STUDIES -> l10n("Social Studies", "IPS")
+                        HandbookCategory.SYMBOLS -> l10n("Symbols", "Simbol")
+                    }
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .clickable {
+                                searchQuery = ""
+                                selectedCategory = category
+                            }
                     ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = 4.dp,
+                                vertical = if (isCompact) 6.dp else 8.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(accent)
+                            )
+                            Text(
+                                text = categoryLabel,
+                                fontSize = if (isCompact) 12.sp else 13.sp,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) LernspaceTextPrimary else LernspaceTextSecondary
+                            )
+                        }
                         Box(
                             modifier = Modifier
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(if (isSelected) Color.White else accent)
-                        )
-                        val categoryLabel = when (category) {
-                            HandbookCategory.CHEMISTRY -> l10n("Chemistry", "Kimia")
-                            HandbookCategory.MATHEMATICS -> l10n("Mathematics", "Matematika")
-                            HandbookCategory.PHYSICS -> l10n("Physics", "Fisika")
-                            HandbookCategory.BIOLOGY -> l10n("Biology", "Biologi")
-                            HandbookCategory.SOCIAL_STUDIES -> l10n("Social Studies", "IPS")
-                            HandbookCategory.SYMBOLS -> l10n("Symbols", "Simbol")
-                        }
-                        Text(
-                            text = categoryLabel,
-                            fontSize = if (isCompact) 12.sp else 13.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) Color.White else LernspaceTextPrimary
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (isSelected) accent else Color.Transparent)
                         )
                     }
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
         }
 
         // 3. Scrollable Content Area
@@ -256,34 +263,27 @@ fun HandbookBrowserContent(
 
             if (visibleSections.isEmpty() && !showPeriodicTable) {
                 item(key = "empty_state") {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LernspaceSurfaceCard,
-                        border = BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier.fillMaxWidth()
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = l10n("No matching references found", "Referensi tidak ditemukan"),
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LernspaceTextPrimary
-                            )
-                            Text(
-                                text = l10n(
-                                    "Try searching another keyword such as \"sin\", \"Fe\", \"debit\", or \"enzyme\".",
-                                    "Coba kata kunci lain seperti \"sin\", \"Fe\", \"debit\", atau \"enzyme\"."
-                                ),
-                                fontSize = 12.sp,
-                                color = LernspaceTextSecondary
-                            )
-                        }
+                        Text(
+                            text = l10n("No matching references found", "Referensi tidak ditemukan"),
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceTextPrimary
+                        )
+                        Text(
+                            text = l10n(
+                                "Try searching another keyword such as \"sin\", \"Fe\", \"debit\", or \"enzyme\".",
+                                "Coba kata kunci lain seperti \"sin\", \"Fe\", \"debit\", atau \"enzyme\"."
+                            ),
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary
+                        )
                     }
                 }
             }
@@ -301,87 +301,78 @@ private fun PeriodicTableSectionCard(
 ) {
     val accent = Color(HandbookCategory.CHEMISTRY.accentColorHex)
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = LernspaceSurfaceCard,
-        border = BorderStroke(1.dp, LernspaceBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onToggleExpand)
+                .padding(horizontal = 4.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onToggleExpand)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .width(4.dp)
-                        .height(28.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accent)
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .width(4.dp)
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(accent)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = l10n("Interactive Periodic Table", "Tabel Periodik Interaktif"),
+                        fontSize = if (isCompact) 14.sp else 15.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceTextPrimary
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = accent.copy(alpha = 0.14f)
                     ) {
                         Text(
-                            text = l10n("Interactive Periodic Table", "Tabel Periodik Interaktif"),
-                            fontSize = if (isCompact) 14.sp else 15.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LernspaceTextPrimary
+                            text = if (externalSearchQuery.isNotEmpty()) {
+                                "$matchCount " + l10n("match", "cocok")
+                            } else {
+                                l10n("118 Elements", "118 Unsur")
+                            },
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = accent,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                         )
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = accent.copy(alpha = 0.14f)
-                        ) {
-                            Text(
-                                text = if (externalSearchQuery.isNotEmpty()) {
-                                    "$matchCount " + l10n("match", "cocok")
-                                } else {
-                                    l10n("118 Elements", "118 Unsur")
-                                },
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
                     }
-                    Text(
-                        text = l10n(
-                            "Tap any element for atomic mass, configuration & summary",
-                            "Ketuk unsur untuk massa atom, konfigurasi elektron & ringkasan"
-                        ),
-                        fontSize = 11.5.sp,
-                        color = LernspaceTextSecondary
-                    )
                 }
-                Icon(
-                    imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (isExpanded) "Collapse Periodic Table" else "Expand Periodic Table",
-                    tint = LernspaceTextSecondary
+                Text(
+                    text = l10n(
+                        "Tap any element for atomic mass, configuration & summary",
+                        "Ketuk unsur untuk massa atom, konfigurasi elektron & ringkasan"
+                    ),
+                    fontSize = 11.5.sp,
+                    color = LernspaceTextSecondary
                 )
             }
-
-            AnimatedVisibility(
-                visible = isExpanded,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically()
-            ) {
-                Column {
-                    HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
-                    PeriodicTableView(
-                        isCompact = isCompact,
-                        externalSearchQuery = externalSearchQuery,
-                        modifier = Modifier.padding(12.dp)
-                    )
-                }
-            }
+            Icon(
+                imageVector = if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                contentDescription = if (isExpanded) "Collapse Periodic Table" else "Expand Periodic Table",
+                tint = LernspaceTextSecondary
+            )
         }
+
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = fadeIn() + expandVertically(),
+            exit = fadeOut() + shrinkVertically()
+        ) {
+            PeriodicTableView(
+                isCompact = isCompact,
+                externalSearchQuery = externalSearchQuery,
+                modifier = Modifier.padding(vertical = 8.dp)
+            )
+        }
+        HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
     }
 }
 
@@ -395,13 +386,7 @@ private fun HandbookSectionCard(
 ) {
     val accent = Color(section.category.accentColorHex)
 
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = LernspaceSurfaceCard,
-        border = BorderStroke(1.dp, LernspaceBorder),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+    Column(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -493,7 +478,7 @@ private fun HandbookSectionCard(
                     }
                 }
             }
-        }
+        HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
     }
 }
 

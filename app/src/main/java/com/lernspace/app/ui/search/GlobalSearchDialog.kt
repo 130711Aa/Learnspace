@@ -1,5 +1,9 @@
 package com.lernspace.app.ui.search
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -22,17 +26,26 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.lernspace.app.R
 import com.lernspace.app.core.mimolab.MimoLabActiveSession
 import com.lernspace.app.core.mimolab.MimoSimulation
@@ -60,16 +73,149 @@ import kotlinx.coroutines.launch
  * (lernspace_home_dashboard_landscape), optimized for touch/tablet.
  */
 @Composable
+fun GlobalSearchInlineBar(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    isDropdownOpen: Boolean,
+    onOpenDropdown: () -> Unit,
+    onCloseDropdown: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val focusManager = LocalFocusManager.current
+    var isFocused by remember { mutableStateOf(false) }
+
+    Surface(
+        modifier = modifier.height(38.dp),
+        shape = RoundedCornerShape(8.dp),
+        color = LernspaceSurfaceLow,
+        border = BorderStroke(
+            1.dp,
+            if (isFocused || isDropdownOpen) LernspaceDark else LernspaceBorder
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_fn_search),
+                contentDescription = "Search",
+                tint = if (isFocused || isDropdownOpen) LernspaceDark else LernspaceTextSecondary,
+                modifier = Modifier.size(16.dp)
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            BasicTextField(
+                value = searchQuery,
+                onValueChange = {
+                    onSearchQueryChange(it)
+                    if (!isDropdownOpen) onOpenDropdown()
+                },
+                modifier = Modifier
+                    .weight(1f)
+                    .onFocusChanged { state ->
+                        isFocused = state.isFocused
+                        if (state.isFocused) {
+                            onOpenDropdown()
+                        }
+                    },
+                textStyle = TextStyle(
+                    fontSize = 13.sp,
+                    color = LernspaceTextPrimary,
+                    fontWeight = FontWeight.Normal
+                ),
+                singleLine = true,
+                cursorBrush = SolidColor(LernspaceDark),
+                decorationBox = { innerTextField ->
+                    Box(contentAlignment = Alignment.CenterStart) {
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Search notes, syllabus, tasks, schedule, flashcards...",
+                                color = LernspaceTextSecondary,
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        innerTextField()
+                    }
+                }
+            )
+
+            if (searchQuery.isNotEmpty() || isDropdownOpen) {
+                IconButton(
+                    onClick = {
+                        if (searchQuery.isNotEmpty()) {
+                            onSearchQueryChange("")
+                        } else {
+                            onCloseDropdown()
+                            focusManager.clearFocus()
+                        }
+                    },
+                    modifier = Modifier.size(22.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Close Search",
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun GlobalSearchDropdownPanel(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    selectedCategory: SearchCategory,
+    onSelectCategory: (SearchCategory) -> Unit,
+    onDismiss: () -> Unit,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val density = LocalDensity.current
+    val screenHeightDp = LocalConfiguration.current.screenHeightDp.dp
+    val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+    val maxDropdownHeight = (screenHeightDp - imeBottomDp - 108.dp).coerceIn(160.dp, 420.dp)
+
+    Surface(
+        modifier = modifier.heightIn(min = 160.dp, max = maxDropdownHeight),
+        shape = RoundedCornerShape(10.dp),
+        color = LernspaceSurfaceCard,
+        border = BorderStroke(1.dp, LernspaceBorder),
+        shadowElevation = 8.dp
+    ) {
+        GlobalSearchResultsContent(
+            searchQuery = searchQuery,
+            onSearchQueryChange = onSearchQueryChange,
+            selectedCategory = selectedCategory,
+            onSelectCategory = onSelectCategory,
+            onDismiss = onDismiss,
+            onNavigate = onNavigate,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp)
+        )
+    }
+}
+
+@Composable
 fun GlobalSearchPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         modifier = modifier
-            .height(40.dp)
-            .clip(CircleShape)
+            .height(36.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable { onClick() },
-        shape = CircleShape,
+        shape = RoundedCornerShape(8.dp),
         color = LernspaceSurfaceLow,
         border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
     ) {
@@ -307,68 +453,6 @@ fun GlobalSearchDialog(
             matchedDecks.size + matchedFlashcards.size +
             matchedSimulations.size + matchedMath3D.size + matchedBankQuestions.size
 
-    val results = remember(
-        selectedCategory,
-        matchedNotes, matchedTopics, matchedTasks, matchedSubjects,
-        matchedSchedule, matchedWeeklyClasses, matchedDecks, matchedFlashcards,
-        matchedSimulations, matchedMath3D, matchedBankQuestions
-    ) {
-        val list = mutableListOf<SearchResultItem>()
-        when (selectedCategory) {
-            SearchCategory.ALL -> {
-                matchedNotes.forEach { list.add(SearchResultItem.NoteResult(it)) }
-                matchedTopics.forEach { topic ->
-                    val subj = allSubjects.find { it.id == topic.subjectId }
-                    list.add(SearchResultItem.TopicResult(topic, subj))
-                }
-                matchedTasks.forEach { list.add(SearchResultItem.TaskResult(it)) }
-                matchedSubjects.forEach { list.add(SearchResultItem.SubjectResult(it)) }
-                matchedSchedule.forEach { list.add(SearchResultItem.ScheduleResult(it)) }
-                matchedWeeklyClasses.forEach { list.add(SearchResultItem.WeeklyClassResult(it)) }
-                matchedDecks.forEach { deck ->
-                    val cardCount = allFlashcards.count { it.deckId == deck.id }
-                    list.add(SearchResultItem.FlashcardDeckResult(deck, cardCount))
-                }
-                matchedSimulations.forEach { list.add(SearchResultItem.SimulationResult(it)) }
-                matchedMath3D.forEach { list.add(SearchResultItem.Math3DResult(it)) }
-                matchedBankQuestions.forEach { list.add(SearchResultItem.BankQuestionResult(it)) }
-                matchedFlashcards.forEach { card ->
-                    val deck = allDecks.find { it.id == card.deckId }
-                    list.add(SearchResultItem.FlashcardResult(card, deck?.title))
-                }
-            }
-            SearchCategory.NOTES -> matchedNotes.forEach { list.add(SearchResultItem.NoteResult(it)) }
-            SearchCategory.TOPICS -> matchedTopics.forEach { topic ->
-                val subj = allSubjects.find { it.id == topic.subjectId }
-                list.add(SearchResultItem.TopicResult(topic, subj))
-            }
-            SearchCategory.TASKS -> matchedTasks.forEach { list.add(SearchResultItem.TaskResult(it)) }
-            SearchCategory.SUBJECTS -> matchedSubjects.forEach { list.add(SearchResultItem.SubjectResult(it)) }
-            SearchCategory.SCHEDULE -> {
-                matchedSchedule.forEach { list.add(SearchResultItem.ScheduleResult(it)) }
-                matchedWeeklyClasses.forEach { list.add(SearchResultItem.WeeklyClassResult(it)) }
-            }
-            SearchCategory.FLASHCARDS -> {
-                matchedDecks.forEach { deck ->
-                    val cardCount = allFlashcards.count { it.deckId == deck.id }
-                    list.add(SearchResultItem.FlashcardDeckResult(deck, cardCount))
-                }
-                matchedFlashcards.forEach { card ->
-                    val deck = allDecks.find { it.id == card.deckId }
-                    list.add(SearchResultItem.FlashcardResult(card, deck?.title))
-                }
-            }
-            SearchCategory.SIMULATIONS -> {
-                matchedSimulations.forEach { list.add(SearchResultItem.SimulationResult(it)) }
-                matchedMath3D.forEach { list.add(SearchResultItem.Math3DResult(it)) }
-            }
-            SearchCategory.PRACTICE -> {
-                matchedBankQuestions.forEach { list.add(SearchResultItem.BankQuestionResult(it)) }
-            }
-        }
-        list
-    }
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -465,6 +549,251 @@ fun GlobalSearchDialog(
 
                 Spacer(modifier = Modifier.height(14.dp))
 
+                GlobalSearchResultsContent(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { selectedCategory = it },
+                    onDismiss = onDismiss,
+                    onNavigate = onNavigate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GlobalSearchResultsContent(
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    selectedCategory: SearchCategory,
+    onSelectCategory: (SearchCategory) -> Unit,
+    onDismiss: () -> Unit,
+    onNavigate: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val allNotes = AcademicWorkspaceState.notes
+    val allTopics = AcademicWorkspaceState.topics
+    val allTasks = AcademicWorkspaceState.tasks
+    val allSubjects = AcademicWorkspaceState.subjects
+    val allSchedule = AcademicWorkspaceState.scheduleItems
+    val allWeeklyClasses = AcademicWorkspaceState.weeklyClasses
+    val allDecks = AcademicWorkspaceState.flashcardDecks
+    val allFlashcards = AcademicWorkspaceState.flashcards
+
+    val allSimulations = remember {
+        SupabaseMimoLabClient.getBuiltInStarterSimulations()
+    }
+
+    val math3dPresets = remember {
+        listOf(
+            Math3DPresetItem("Benda Putar & Integral Volume", "Visualisasi integral volume putar sumbu-x y = sqrt(x)", "Kalkulus 3D"),
+            Math3DPresetItem("Vektor Ruang 3D (R³)", "Operasi vektor u = (3, 2, 4), dot product & sudut ruang", "Aljabar Vektor"),
+            Math3DPresetItem("Permukaan Multivariabel z = f(x, y)", "Kontur 3D paraboloid & sadel hiperbolik dinamis", "Kalkulus Lanjut"),
+            Math3DPresetItem("Bangun Ruang Geometri 3D", "Polyhedron, kubus, silinder, kerucut & bola interaktif", "Geometri Ruang"),
+            Math3DPresetItem("Jumlah Riemann 2D & 3D", "Aproksimasi partisi integral kotak persegi", "Kalkulus")
+        )
+    }
+
+    var bankQuestions by remember { mutableStateOf<List<BankQuestion>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        val cached = SupabaseBankSoalClient.loadQuestionsFromCache()
+        if (cached.isNotEmpty()) {
+            bankQuestions = cached
+        } else {
+            coroutineScope.launch {
+                SupabaseBankSoalClient.fetchQuestions().onSuccess {
+                    bankQuestions = it
+                }
+            }
+        }
+    }
+
+    val trimmedQuery = searchQuery.trim().lowercase()
+
+    val matchedNotes = remember(trimmedQuery, allNotes.size, allNotes.toList()) {
+        if (trimmedQuery.isBlank()) allNotes.toList()
+        else allNotes.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.displaySnippet.lowercase().contains(trimmedQuery) ||
+                    it.subject.lowercase().contains(trimmedQuery) ||
+                    (it.topicName?.lowercase()?.contains(trimmedQuery) == true)
+        }
+    }
+
+    val matchedTopics = remember(trimmedQuery, allTopics.size, allTopics.toList()) {
+        if (trimmedQuery.isBlank()) allTopics.toList()
+        else allTopics.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.description.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedTasks = remember(trimmedQuery, allTasks.size, allTasks.toList()) {
+        if (trimmedQuery.isBlank()) allTasks.toList()
+        else allTasks.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.notes.lowercase().contains(trimmedQuery) ||
+                    (it.subjectName?.lowercase()?.contains(trimmedQuery) == true) ||
+                    (it.topicName?.lowercase()?.contains(trimmedQuery) == true) ||
+                    it.priority.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedSubjects = remember(trimmedQuery, allSubjects.size, allSubjects.toList()) {
+        if (trimmedQuery.isBlank()) allSubjects.toList()
+        else allSubjects.filter {
+            it.name.lowercase().contains(trimmedQuery) ||
+                    it.code.lowercase().contains(trimmedQuery) ||
+                    it.description.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedSchedule = remember(trimmedQuery, allSchedule.size, allSchedule.toList()) {
+        if (trimmedQuery.isBlank()) allSchedule.toList()
+        else allSchedule.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    (it.subjectName?.lowercase()?.contains(trimmedQuery) == true) ||
+                    (it.locationOrRoom?.lowercase()?.contains(trimmedQuery) == true) ||
+                    (it.topicName?.lowercase()?.contains(trimmedQuery) == true)
+        }
+    }
+
+    val matchedWeeklyClasses = remember(trimmedQuery, allWeeklyClasses.size, allWeeklyClasses.toList()) {
+        if (trimmedQuery.isBlank()) allWeeklyClasses.toList()
+        else allWeeklyClasses.filter {
+            it.subjectName.lowercase().contains(trimmedQuery) ||
+                    it.subjectCode.lowercase().contains(trimmedQuery) ||
+                    (it.room?.lowercase()?.contains(trimmedQuery) == true) ||
+                    (it.lecturer?.lowercase()?.contains(trimmedQuery) == true) ||
+                    it.type.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedDecks = remember(trimmedQuery, allDecks.size, allDecks.toList()) {
+        if (trimmedQuery.isBlank()) allDecks.toList()
+        else allDecks.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.description.lowercase().contains(trimmedQuery) ||
+                    it.subjectName.lowercase().contains(trimmedQuery) ||
+                    (it.topicName?.lowercase()?.contains(trimmedQuery) == true)
+        }
+    }
+
+    val matchedFlashcards = remember(trimmedQuery, allFlashcards.size, allFlashcards.toList()) {
+        if (trimmedQuery.isBlank()) allFlashcards.take(15)
+        else allFlashcards.filter {
+            it.front.lowercase().contains(trimmedQuery) ||
+                    it.back.lowercase().contains(trimmedQuery) ||
+                    it.hint.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedSimulations = remember(trimmedQuery, allSimulations) {
+        if (trimmedQuery.isBlank()) allSimulations
+        else allSimulations.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.description.lowercase().contains(trimmedQuery) ||
+                    it.conceptTopic.lowercase().contains(trimmedQuery) ||
+                    it.subject.displayName.lowercase().contains(trimmedQuery) ||
+                    it.subject.chipLabel.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedMath3D = remember(trimmedQuery, math3dPresets) {
+        if (trimmedQuery.isBlank()) math3dPresets
+        else math3dPresets.filter {
+            it.title.lowercase().contains(trimmedQuery) ||
+                    it.subtitle.lowercase().contains(trimmedQuery) ||
+                    it.formulaOrCategory.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val matchedBankQuestions = remember(trimmedQuery, bankQuestions) {
+        if (trimmedQuery.isBlank()) bankQuestions.take(20)
+        else bankQuestions.filter {
+            it.questionText.lowercase().contains(trimmedQuery) ||
+                    it.subjectName.lowercase().contains(trimmedQuery) ||
+                    it.topicTitle.lowercase().contains(trimmedQuery) ||
+                    (it.subtopicTitle?.lowercase()?.contains(trimmedQuery) == true) ||
+                    (it.explanation?.lowercase()?.contains(trimmedQuery) == true) ||
+                    it.difficulty.lowercase().contains(trimmedQuery)
+        }
+    }
+
+    val totalCount = matchedNotes.size + matchedTopics.size + matchedTasks.size +
+            matchedSubjects.size + matchedSchedule.size + matchedWeeklyClasses.size +
+            matchedDecks.size + matchedFlashcards.size +
+            matchedSimulations.size + matchedMath3D.size + matchedBankQuestions.size
+
+    val results = remember(
+        selectedCategory,
+        matchedNotes, matchedTopics, matchedTasks, matchedSubjects,
+        matchedSchedule, matchedWeeklyClasses, matchedDecks, matchedFlashcards,
+        matchedSimulations, matchedMath3D, matchedBankQuestions
+    ) {
+        val list = mutableListOf<SearchResultItem>()
+        when (selectedCategory) {
+            SearchCategory.ALL -> {
+                matchedNotes.forEach { list.add(SearchResultItem.NoteResult(it)) }
+                matchedTopics.forEach { topic ->
+                    val subj = allSubjects.find { it.id == topic.subjectId }
+                    list.add(SearchResultItem.TopicResult(topic, subj))
+                }
+                matchedTasks.forEach { list.add(SearchResultItem.TaskResult(it)) }
+                matchedSubjects.forEach { list.add(SearchResultItem.SubjectResult(it)) }
+                matchedSchedule.forEach { list.add(SearchResultItem.ScheduleResult(it)) }
+                matchedWeeklyClasses.forEach { list.add(SearchResultItem.WeeklyClassResult(it)) }
+                matchedDecks.forEach { deck ->
+                    val cardCount = allFlashcards.count { it.deckId == deck.id }
+                    list.add(SearchResultItem.FlashcardDeckResult(deck, cardCount))
+                }
+                matchedSimulations.forEach { list.add(SearchResultItem.SimulationResult(it)) }
+                matchedMath3D.forEach { list.add(SearchResultItem.Math3DResult(it)) }
+                matchedBankQuestions.forEach { list.add(SearchResultItem.BankQuestionResult(it)) }
+                matchedFlashcards.forEach { card ->
+                    val deck = allDecks.find { it.id == card.deckId }
+                    list.add(SearchResultItem.FlashcardResult(card, deck?.title))
+                }
+            }
+            SearchCategory.NOTES -> matchedNotes.forEach { list.add(SearchResultItem.NoteResult(it)) }
+            SearchCategory.TOPICS -> matchedTopics.forEach { topic ->
+                val subj = allSubjects.find { it.id == topic.subjectId }
+                list.add(SearchResultItem.TopicResult(topic, subj))
+            }
+            SearchCategory.TASKS -> matchedTasks.forEach { list.add(SearchResultItem.TaskResult(it)) }
+            SearchCategory.SUBJECTS -> matchedSubjects.forEach { list.add(SearchResultItem.SubjectResult(it)) }
+            SearchCategory.SCHEDULE -> {
+                matchedSchedule.forEach { list.add(SearchResultItem.ScheduleResult(it)) }
+                matchedWeeklyClasses.forEach { list.add(SearchResultItem.WeeklyClassResult(it)) }
+            }
+            SearchCategory.FLASHCARDS -> {
+                matchedDecks.forEach { deck ->
+                    val cardCount = allFlashcards.count { it.deckId == deck.id }
+                    list.add(SearchResultItem.FlashcardDeckResult(deck, cardCount))
+                }
+                matchedFlashcards.forEach { card ->
+                    val deck = allDecks.find { it.id == card.deckId }
+                    list.add(SearchResultItem.FlashcardResult(card, deck?.title))
+                }
+            }
+            SearchCategory.SIMULATIONS -> {
+                matchedSimulations.forEach { list.add(SearchResultItem.SimulationResult(it)) }
+                matchedMath3D.forEach { list.add(SearchResultItem.Math3DResult(it)) }
+            }
+            SearchCategory.PRACTICE -> {
+                matchedBankQuestions.forEach { list.add(SearchResultItem.BankQuestionResult(it)) }
+            }
+        }
+        list
+    }
+
+    Column(modifier = modifier) {
                 // ── Category Filter Pills ─────────────────────────────────────
                 LazyRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -490,7 +819,7 @@ fun GlobalSearchDialog(
                             color = if (isSelected) LernspaceDark else LernspaceSurfaceLow,
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .clickable { selectedCategory = category }
+                                .clickable { onSelectCategory(category) }
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -569,7 +898,7 @@ fun GlobalSearchDialog(
                                         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFE2E4E8)),
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(8.dp))
-                                            .clickable { searchQuery = suggestion }
+                                            .clickable { onSearchQueryChange(suggestion) }
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -830,8 +1159,6 @@ fun GlobalSearchDialog(
                         }
                     }
                 }
-            }
-        }
     }
 }
 

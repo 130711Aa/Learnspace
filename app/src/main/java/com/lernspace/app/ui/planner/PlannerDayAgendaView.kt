@@ -274,24 +274,16 @@ internal fun DayAgendaView(
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // ── Left 8 Cols: 7-Day Strip + Category Filters + Dense Timeline ──────
-        Surface(
+        Column(
             modifier = Modifier
                 .weight(8f)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(12.dp),
-            color = LernspaceSurfaceCard,
-            border = BorderStroke(1.dp, LernspaceBorder),
-            shadowElevation = 0.5.dp
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 // Compact 7-Day Strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -562,74 +554,65 @@ internal fun DayAgendaView(
                         }
                     }
                 }
-            }
         }
+
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = LernspaceBorder
+        )
 
         // ── Right 4 Cols: Target Belajar Hari Ini + Saran Auto-Schedule ───────
         Column(
             modifier = Modifier
                 .weight(4f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Card 1: Daily Study Target
-            Surface(
+            // Section 1: Daily Study Target
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Today's Study Target", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                        Text(
-                            text = "${String.format(java.util.Locale.US, "%.1f", studyHoursPlanned)} / $targetStudyHours hrs",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentBlue
-                        )
-                    }
-                    LinearProgressIndicator(
-                        progress = { (studyHoursPlanned / targetStudyHours).coerceIn(0f, 1f) },
-                        color = AccentBlue,
-                        trackColor = LernspaceSurfaceLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                    )
+                    Text("Today's Study Target", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
                     Text(
-                        text = "${dayPlannerItems.size} study sessions scheduled today.",
-                        fontSize = 11.sp,
-                        color = LernspaceTextSecondary
+                        text = "${String.format(java.util.Locale.US, "%.1f", studyHoursPlanned)} / $targetStudyHours hrs",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentBlue
                     )
                 }
+                LinearProgressIndicator(
+                    progress = { (studyHoursPlanned / targetStudyHours).coerceIn(0f, 1f) },
+                    color = AccentBlue,
+                    trackColor = LernspaceSurfaceLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+                Text(
+                    text = "${dayPlannerItems.size} study sessions scheduled today.",
+                    fontSize = 11.sp,
+                    color = LernspaceTextSecondary
+                )
             }
 
-            // Card 2: Smart Auto-Schedule Recommendations
-            Surface(
+            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+            // Section 2: Smart Auto-Schedule Recommendations
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceLow,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -723,7 +706,6 @@ internal fun DayAgendaView(
                             }
                         }
                     }
-                }
             }
         }
     }

@@ -1,11 +1,15 @@
 package com.lernspace.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,12 +38,18 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
+import kotlin.math.roundToInt
 import com.lernspace.app.core.i18n.LocalAppLanguage
 import com.lernspace.app.core.i18n.l10n
 import com.lernspace.app.data.local.AppSettingsManager
@@ -49,7 +59,9 @@ import com.lernspace.app.data.repository.FocusSessionPhase
 import com.lernspace.app.data.repository.FocusTimerPreset
 import com.lernspace.app.navigation.Screen
 import com.lernspace.app.ui.search.GlobalSearchDialog
-import com.lernspace.app.ui.search.GlobalSearchPill
+import com.lernspace.app.ui.search.GlobalSearchDropdownPanel
+import com.lernspace.app.ui.search.GlobalSearchInlineBar
+import com.lernspace.app.ui.search.SearchCategory
 import com.lernspace.app.ui.theme.*
 
 class TopBarActionsRegistrar(
@@ -370,28 +382,47 @@ private fun TabletMainContent(
         Screen.Workspace.route -> l10n("Workspace", "Ruang Catatan") to "${AcademicWorkspaceState.notes.size} " + l10n("Notes", "Catatan")
         Screen.Learning.route -> l10n("Learning & Syllabus", "Materi & Silabus") to "${AcademicWorkspaceState.subjects.size} " + l10n("Subjects", "Mapel")
         Screen.Math3DLab.route -> "GeoNix 3D" to l10n("3D Math Studio", "Studio Matematika 3D")
-        Screen.MimoLab.route -> "Mimo Lab" to l10n("Interactive Sim", "Simulasi Interaktif")
-        Screen.Handbook.route -> l10n("Handbook", "Buku Saku") to l10n("Periodic Table & Formulas", "Tabel Periodik & Rumus")
+        Screen.MimoLab.route -> "Mimo Lab" to ""
+        Screen.Handbook.route -> l10n("Handbook", "Buku Saku") to ""
         Screen.Practice.route -> l10n("Practice", "Latihan") to l10n("Flashcards & Quiz", "Flashcard & Kuis")
         Screen.Insights.route -> l10n("Insights", "Analitik") to l10n("Study Analytics", "Statistik Belajar")
         Screen.Settings.route -> l10n("Settings", "Pengaturan") to l10n("Preferences", "Preferensi")
         else -> null
     }
 
-    Column(
-        modifier = modifier.fillMaxHeight()
+    val focusManager = LocalFocusManager.current
+    val density = LocalDensity.current
+    var searchQuery by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(SearchCategory.ALL) }
+    var isSearchDropdownOpen by remember { mutableStateOf(false) }
+    var containerRootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var searchBarRootTopLeft by remember { mutableStateOf(Offset.Zero) }
+    var searchBarWidthPx by remember { mutableIntStateOf(0) }
+    var searchBarHeightPx by remember { mutableIntStateOf(0) }
+
+    Box(
+        modifier = modifier
+            .fillMaxHeight()
+            .onGloballyPositioned { coords ->
+                containerRootTopLeft = coords.positionInRoot()
+            }
     ) {
-        // Unified Compact Tablet TopBar: Left Title | Fixed-Center Search | Right [Screen Actions + Focus Session]
-        Box(
+    Column(
+        modifier = Modifier.fillMaxSize()
+    ) {
+        // Unified Compact Tablet TopBar: Left Title | Flexible-Center Search | Right [Screen Actions + Focus Session]
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .zIndex(50f)
                 .background(LernspaceSurface)
                 .statusBarsPadding()
-                .padding(horizontal = 24.dp, vertical = 8.dp)
+                .padding(horizontal = 24.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             if (topBarHeader != null) {
                 Row(
-                    modifier = Modifier.align(Alignment.CenterStart),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -402,32 +433,40 @@ private fun TabletMainContent(
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = LernspaceSurfaceLow,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
-                    ) {
+                    if (topBarHeader.second.isNotBlank()) {
                         Text(
-                            text = topBarHeader.second,
-                            style = MaterialTheme.typography.labelSmall,
+                            text = "·  ${topBarHeader.second}",
+                            style = MaterialTheme.typography.labelMedium,
                             color = if (baseRoute == Screen.Planner.route) AccentBlue else LernspaceTextSecondary,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
                         )
                     }
                 }
             }
 
-            GlobalSearchPill(
-                onClick = { AcademicWorkspaceState.isGlobalSearchOpen = true },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .width(320.dp)
-            )
+            Box(
+                modifier = Modifier.weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                GlobalSearchInlineBar(
+                    searchQuery = searchQuery,
+                    onSearchQueryChange = { searchQuery = it },
+                    isDropdownOpen = isSearchDropdownOpen,
+                    onOpenDropdown = { isSearchDropdownOpen = true },
+                    onCloseDropdown = { isSearchDropdownOpen = false },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 520.dp)
+                        .onGloballyPositioned { coords ->
+                            searchBarRootTopLeft = coords.positionInRoot()
+                            searchBarWidthPx = coords.size.width
+                            searchBarHeightPx = coords.size.height
+                        }
+                )
+            }
 
             Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
@@ -498,16 +537,68 @@ private fun TabletMainContent(
             }
         }
 
+        HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
         // Screen content
         CompositionLocalProvider(LocalTopBarActionsRegistrar provides registrar) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp)
+                    .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)
             ) {
                 content()
             }
         }
+    }
+
+    // Same-window outside-tap scrim & animated dropdown panel (never dismisses soft keyboard)
+    if (isSearchDropdownOpen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(40f)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    isSearchDropdownOpen = false
+                    focusManager.clearFocus()
+                }
+        )
+    }
+
+    val dropdownOffsetX = (searchBarRootTopLeft.x - containerRootTopLeft.x).roundToInt()
+    val dropdownOffsetY = (searchBarRootTopLeft.y - containerRootTopLeft.y + searchBarHeightPx + with(density) { 6.dp.toPx() }).roundToInt()
+    val dropdownWidthDp = if (searchBarWidthPx > 0) with(density) { searchBarWidthPx.toDp() } else 480.dp
+
+    AnimatedVisibility(
+        visible = isSearchDropdownOpen,
+        enter = fadeIn(tween(180, easing = FastOutSlowInEasing)) +
+            expandVertically(expandFrom = Alignment.Top, animationSpec = tween(180, easing = FastOutSlowInEasing)),
+        exit = fadeOut(tween(120)) +
+            shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(140)),
+        modifier = Modifier
+            .offset { IntOffset(dropdownOffsetX, dropdownOffsetY) }
+            .zIndex(60f)
+    ) {
+        GlobalSearchDropdownPanel(
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            selectedCategory = selectedCategory,
+            onSelectCategory = { selectedCategory = it },
+            onDismiss = {
+                isSearchDropdownOpen = false
+                focusManager.clearFocus()
+            },
+            onNavigate = { route ->
+                isSearchDropdownOpen = false
+                searchQuery = ""
+                focusManager.clearFocus()
+                onNavigate(route)
+            },
+            modifier = Modifier.width(dropdownWidthDp)
+        )
+    }
     }
 }
 

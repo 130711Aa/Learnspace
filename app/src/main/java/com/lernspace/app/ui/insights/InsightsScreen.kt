@@ -69,20 +69,25 @@ fun InsightsScreen(
             )
         }
 
-        // ── 2. Top KPI Metric Cards (Row of 4) ──────────────────────────────
+        // ── 2. Top Inline KPI Metric Strip ──────────────────────────────────
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 KpiCard(
                     title = "Beban Studi Mingguan",
                     value = String.format(java.util.Locale.US, "%.1f", totalWeeklyHours) + " Jam",
-                    subtitle = "${weeklyClasses.size} Kelas + ${String.format(java.util.Locale.US, "%.1f", AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)} Jam Focus Session",
+                    subtitle = "${weeklyClasses.size} Kelas + ${String.format(java.util.Locale.US, "%.1f", AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)} Jam Focus",
                     icon = Icons.Filled.School,
                     accentColor = AccentBlue,
                     modifier = Modifier.weight(1f)
                 )
+                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
                 KpiCard(
                     title = "Penguasaan Silabus",
                     value = "${(masteryRate * 100).toInt()}%",
@@ -91,24 +96,28 @@ fun InsightsScreen(
                     accentColor = LernspaceDark,
                     modifier = Modifier.weight(1f)
                 )
+                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
                 KpiCard(
                     title = "Penyelesaian Tugas",
                     value = "$completedTasks / $totalTasks",
-                    subtitle = "${totalTasks - completedTasks} Tugas aktif menunggu deadline",
+                    subtitle = "${totalTasks - completedTasks} Tugas aktif",
                     icon = Icons.Filled.CheckCircle,
                     accentColor = Color(0xFF475569),
                     modifier = Modifier.weight(1f)
                 )
+                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
                 KpiCard(
                     title = "Catatan & Canvas",
                     value = "${notes.size} Dokumen",
-                    subtitle = "${notes.count { it.isScratchpad }} Scratchpad • ${notes.count { !it.isScratchpad }} Modul Kuliah",
+                    subtitle = "${notes.count { it.isScratchpad }} Scratchpad • ${notes.count { !it.isScratchpad }} Modul",
                     icon = Icons.Filled.EditNote,
                     accentColor = Color(0xFF8B5CF6),
                     modifier = Modifier.weight(1f)
                 )
             }
         }
+
+        item { HorizontalDivider(thickness = 1.dp, color = LernspaceBorder) }
 
         // ── 3. Competency Radar & Talent Diagnostic Cockpit (Spider Chart) ─────
         item {
@@ -126,16 +135,20 @@ fun InsightsScreen(
             )
         }
 
-        // ── 4. Main Landscape Two-Pane Analytics Cockpit ──────────────────────
+        item { HorizontalDivider(thickness = 1.dp, color = LernspaceBorder) }
+
+        // ── 4. Main Landscape Two-Pane Editorial Analytics Spread ─────────────
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
             ) {
                 // ── LEFT PANE (58%): Charts & Subject Mastery Progression ─────
                 Column(
                     modifier = Modifier.weight(0.58f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     // Panel 1: Multi-Segment Syllabus Mastery Breakdown
                     SyllabusMasteryOverviewCard(
@@ -144,6 +157,8 @@ fun InsightsScreen(
                         onNavigateToSyllabus = onNavigateToSyllabus
                     )
 
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
                     // Panel 2: Weekly Study Distribution by Subject
                     WeeklyStudyDistributionCard(
                         subjects = subjects,
@@ -151,10 +166,16 @@ fun InsightsScreen(
                     )
                 }
 
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+
                 // ── RIGHT PANE (42%): Smart Advisory, Deadlines & Notes ────────
                 Column(
                     modifier = Modifier.weight(0.42f),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
                     // Panel 3: Cognitive Health & Smart Advisory
                     SmartAdvisoryCard(
@@ -163,11 +184,15 @@ fun InsightsScreen(
                         onNavigateToPlanner = onNavigateToPlanner
                     )
 
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
                     // Panel 4: Urgent Deadlines & Exam Readiness
                     UpcomingDeadlinesCard(
                         tasks = tasks,
                         onNavigateToPlanner = onNavigateToPlanner
                     )
+
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
 
                     // Panel 5: Quick Notes & Study Desk Link
                     RecentNotesActivityCard(
@@ -191,55 +216,39 @@ fun KpiCard(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        modifier = modifier
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = LernspaceTextSecondary,
-                    fontWeight = FontWeight.Medium
-                )
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accentColor.copy(alpha = 0.12f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
             Text(
-                text = value,
-                style = MaterialTheme.typography.headlineMedium,
-                color = LernspaceDark,
-                fontWeight = FontWeight.Bold
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = LernspaceTextSecondary,
+                fontWeight = FontWeight.Medium
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = LernspaceTextSecondary
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
             )
         }
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineSmall,
+            color = LernspaceDark,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = LernspaceTextSecondary
+        )
     }
 }
 
@@ -256,18 +265,12 @@ fun SyllabusMasteryOverviewCard(
     val needsReview = topics.count { it.status == TopicStatus.NEEDS_REVIEW }
     val notStarted = topics.count { it.status == TopicStatus.NOT_STARTED }
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -421,7 +424,6 @@ fun SyllabusMasteryOverviewCard(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -462,18 +464,12 @@ fun WeeklyStudyDistributionCard(
     subjects: List<com.lernspace.app.ui.learning.SubjectUi>,
     weeklyClasses: List<com.lernspace.app.data.repository.WeeklyClassUi>
 ) {
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -556,7 +552,6 @@ fun WeeklyStudyDistributionCard(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -568,18 +563,12 @@ fun SmartAdvisoryCard(
     val needsReviewTopic = topics.firstOrNull { it.status == TopicStatus.NEEDS_REVIEW }
     val urgentTask = tasks.firstOrNull { it.priority == "HIGH" && !it.isCompleted }
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -658,7 +647,6 @@ fun SmartAdvisoryCard(
                 Text("Buka Planner & Jadwalkan Sesi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
             }
         }
-    }
 }
 
 @Composable
@@ -668,18 +656,12 @@ fun UpcomingDeadlinesCard(
 ) {
     val pendingTasks = tasks.filter { !it.isCompleted }.take(3)
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -754,7 +736,6 @@ fun UpcomingDeadlinesCard(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -764,18 +745,12 @@ fun RecentNotesActivityCard(
 ) {
     val recentNotes = notes.take(2)
 
-    Surface(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(14.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 1.dp
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -834,5 +809,4 @@ fun RecentNotesActivityCard(
                 }
             }
         }
-    }
 }

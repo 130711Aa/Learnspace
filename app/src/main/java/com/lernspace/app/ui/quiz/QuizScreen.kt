@@ -263,22 +263,14 @@ fun QuizScreen() {
         ) {
             if (showSourcePanel) {
             // Left Column: Source & Generator Config
-            Surface(
+            Column(
                 modifier = Modifier
                     .weight(0.75f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(14.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                     Text(
                         text = "Sumber Materi",
                         style = MaterialTheme.typography.titleMedium,
@@ -699,19 +691,21 @@ fun QuizScreen() {
                             Text("Mulai Kuis AI", fontWeight = FontWeight.SemiBold)
                         }
                     }
-                }
             }
+
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
             }
 
             // Right Column: Interactive Quiz Viewport (Expands to 100% when source panel collapsed)
-            Surface(
+            Box(
                 modifier = Modifier
                     .weight(1.25f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(14.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // Slim Top Action Strip inside Quiz Viewport

@@ -145,24 +145,16 @@ internal fun CalendarDeadlineFullView(
     ) {
         Row(
             modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // ── Left 7 Cols: Interactive Monthly Calendar ─────────────────────
-            Surface(
+            Column(
                 modifier = Modifier
                     .weight(7f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -427,31 +419,28 @@ internal fun CalendarDeadlineFullView(
                         }
                     }
                 }
-            }
+
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
 
             // ── Right 5 Cols: Selected Day Details + Upcoming Deadlines ───────
             Column(
                 modifier = Modifier
                     .weight(5f)
-                    .fillMaxHeight(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Card 1: Selected Day Details
-                Surface(
+                // Section 1: Selected Day Details
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f),
-                    shape = RoundedCornerShape(12.dp),
-                    color = LernspaceSurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                    shadowElevation = 0.5.dp
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -505,19 +494,12 @@ internal fun CalendarDeadlineFullView(
 
                             if (tasksOnDay.isEmpty()) {
                                 item {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = LernspaceSurfaceLow,
-                                        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "No task deadlines on this date.",
-                                            fontSize = 11.sp,
-                                            color = LernspaceTextSecondary,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = "No task deadlines on this date.",
+                                        fontSize = 11.sp,
+                                        color = LernspaceTextSecondary,
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
                                 }
                             } else {
                                 items(tasksOnDay, key = { it.id }) { task ->
@@ -715,20 +697,14 @@ internal fun CalendarDeadlineFullView(
                             }
                         }
                     }
-                }
 
-                // Card 2: Upcoming & Overdue Deadlines
-                Surface(
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                // Section 2: Upcoming & Overdue Deadlines
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    color = LernspaceSurfaceCard,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                    shadowElevation = 0.5.dp
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -819,7 +795,6 @@ internal fun CalendarDeadlineFullView(
                                 }
                             }
                         }
-                    }
                 }
             }
         }

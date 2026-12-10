@@ -192,29 +192,21 @@ fun LearningScreen(
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
 
-        // ── Landscape 2-Column Core Viewport ──────────────────────────────────
+        // ── Landscape 2-Column Editorial Viewport (No Bento Grid) ─────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // ── Left Column: Enrolled Subjects List (Width: ~340dp) ────────────
-            Surface(
+            // ── Left Column: Enrolled Subjects List ───────────────────────────
+            Column(
                 modifier = Modifier
                     .weight(0.75f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
-                color = LernspaceSurfaceCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -232,6 +224,7 @@ fun LearningScreen(
                             color = LernspaceTextSecondary
                         )
                     }
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
 
                     if (subjects.isEmpty()) {
                         Box(
@@ -278,18 +271,20 @@ fun LearningScreen(
                             }
                         }
                     }
-                }
             }
 
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
+
             // ── Right Column: Selected Subject Syllabus & Topics ──────────────
-            Surface(
+            Box(
                 modifier = Modifier
                     .weight(1.25f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(16.dp),
-                color = LernspaceSurfaceCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
             ) {
                 if (activeSubject == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -297,9 +292,7 @@ fun LearningScreen(
                     }
                 } else {
                     Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(20.dp),
+                        modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         // 1. Subject Header & Mastery Progress Card
@@ -590,20 +583,23 @@ private fun SubjectCardItem(
 ) {
     var showMenu by remember { mutableStateOf(false) }
 
-    Surface(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
-        color = if (isSelected) LernspaceSurfaceLow else Color.Transparent,
-        border = androidx.compose.foundation.BorderStroke(
-            width = if (isSelected) 1.5.dp else 1.dp,
-            color = if (isSelected) subject.color.copy(alpha = 0.5f) else LernspaceBorder.copy(alpha = 0.6f)
-        ),
-        shape = RoundedCornerShape(12.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isSelected) LernspaceSurfaceLow else Color.Transparent)
+            .clickable(onClick = onClick)
     ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(62.dp)
+                .background(if (isSelected) subject.color else Color.Transparent)
+        )
         Row(
-            modifier = Modifier.padding(12.dp),
+            modifier = Modifier
+                .weight(1f)
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -721,15 +717,12 @@ private fun SubjectSummaryBanner(
     onAddTopic: () -> Unit,
     onOpenWorkspace: () -> Unit
 ) {
-    Surface(
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        color = LernspaceSurfaceLow,
-        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -845,6 +838,7 @@ private fun SubjectSummaryBanner(
                 trackColor = Color(0xFFCBD5E1)
             )
         }
+        HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
     }
 }
 
@@ -866,17 +860,12 @@ private fun TopicCardInteractive(
 ) {
     var showStatusMenu by remember { mutableStateOf(false) }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(1.dp, LernspaceBorder, RoundedCornerShape(12.dp)),
-        color = LernspaceSurfaceCard,
-        shadowElevation = 0.5.dp
+    Column(
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(
             modifier = Modifier
-                .padding(horizontal = 16.dp, vertical = 14.dp)
+                .padding(horizontal = 4.dp, vertical = 12.dp)
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
@@ -1157,6 +1146,7 @@ private fun TopicCardInteractive(
                 }
             }
         }
+        HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
     }
 }
 

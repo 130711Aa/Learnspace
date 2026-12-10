@@ -290,21 +290,13 @@ fun FlashcardsScreen() {
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             if (!isDeckSidebarCollapsed) {
-            Surface(
+            Column(
                 modifier = Modifier
                     .weight(0.58f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(14.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -384,19 +376,21 @@ fun FlashcardsScreen() {
                             }
                         }
                     }
-                }
             }
+
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
             }
 
             // Right Column: Selected Deck Detail & Cards
-            Surface(
+            Box(
                 modifier = Modifier
                     .weight(1.42f)
-                    .fillMaxHeight(),
-                shape = RoundedCornerShape(14.dp),
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 1.dp
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp)
             ) {
                 if (activeDeck == null) {
                     Box(

@@ -236,1012 +236,806 @@ fun HomeScreen(
         }
     }
 
+    // ── 2-Column Editorial & Agenda Layout (60 / 40, No Bento Grid) ─────────
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        // Top Bar: Date & Inline Study Summary Strip
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = formattedCurrentDate.uppercase(),
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.8.sp,
+                color = LernspaceTextSecondary
+            )
 
-        // ── 2-Column Responsive Dashboard Viewport ────────────────────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                HomeMetricItem(
+                    label = "Mata Kuliah",
+                    value = "${subjects.size} Mapel",
+                    modifier = Modifier.weight(1f)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                HomeMetricItem(
+                    label = "Silabus Dikuasai",
+                    value = "$masteredTopicsCount/${topics.size}",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                HomeMetricItem(
+                    label = "Tugas Pending",
+                    value = "${pendingTasks.size} Tugas",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                )
+                VerticalDivider(
+                    modifier = Modifier.height(26.dp),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                HomeMetricItem(
+                    label = "Total Catatan",
+                    value = "${notes.size} Notes",
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = 16.dp)
+                )
+            }
+        }
+
+        // Main 2-Column Editorial Spread (60% Primary Agenda / 40% Workspace & Reference)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(16.dp)
+            horizontalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // ── Left Column (60%): Up Next Hero + Today's Schedule + Urgent Tasks ──
-            Column(
+            // ── Left Column (~60%): Next Up + Today's Schedule + Urgent Tasks ──
+            LazyColumn(
                 modifier = Modifier
                     .weight(1.35f)
-                    .fillMaxHeight()
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
             ) {
-                LazyColumn(
+
+        // 2. Next Up Spotlight (Clean Left-Accent Editorial Callout)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .background(LernspaceSurfaceCard, RoundedCornerShape(8.dp))
+            ) {
+                Box(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .width(4.dp)
+                        .fillMaxHeight()
+                        .background(
+                            nextUpSchedule.badgeColor,
+                            RoundedCornerShape(topStart = 8.dp, bottomStart = 8.dp)
+                        )
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 18.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Hero Card: Next Up Session (Smart Upcoming Schedule)
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Row(modifier = Modifier.fillMaxWidth()) {
-                                // Left accent bar
-                                Box(
-                                    modifier = Modifier
-                                        .width(6.dp)
-                                        .fillMaxHeight()
-                                        .background(nextUpSchedule.badgeColor)
-                                )
-                                Column(
-                                    modifier = Modifier
-                                        .padding(18.dp)
-                                        .weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = nextUpSchedule.badgeColor.copy(alpha = 0.15f)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.Schedule,
-                                                    contentDescription = null,
-                                                    modifier = Modifier.size(12.dp),
-                                                    tint = nextUpSchedule.badgeColor
-                                                )
-                                                Text(
-                                                    text = nextUpSchedule.badgeLabel,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = LernspaceDark
-                                                )
-                                            }
-                                        }
-
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder)
-                                        ) {
-                                            Text(
-                                                text = (nextUpClass?.subjectName ?: "LERNSPACE").uppercase(),
-                                                style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceDark,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Column {
-                                        val heroTitle = nextUpTopic?.title ?: if (nextUpClass != null) {
-                                            if (nextUpClass.subjectCode.isNotBlank()) "${nextUpClass.subjectName} (${nextUpClass.subjectCode})" else nextUpClass.subjectName
-                                        } else "Mulai Sesi Belajar Anda"
-
-                                        val heroSubtitle = nextUpTopic?.description ?: if (nextUpClass != null) {
-                                            buildString {
-                                                append("${nextUpSchedule.dayLabel} • ${nextUpClass.startTime} - ${nextUpClass.endTime}")
-                                                if (!nextUpClass.room.isNullOrBlank()) append(" • Ruang: ${nextUpClass.room}")
-                                                if (!nextUpClass.lecturer.isNullOrBlank()) append(" • Dosen: ${nextUpClass.lecturer}")
-                                            }
-                                        } else "Pilih materi di silabus atau buat catatan baru di Canvas Workspace."
-
-                                        Text(
-                                            text = heroTitle,
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        Text(
-                                            text = heroSubtitle,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = LernspaceTextSecondary
-                                        )
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        // Open Linked Note button
-                                        Button(
-                                            onClick = {
-                                                if (nextUpTopic != null) {
-                                                    val existing = notes.find { it.topicId == nextUpTopic.id }
-                                                    if (existing != null) {
-                                                        AcademicWorkspaceState.openNoteEditor(existing)
-                                                    } else {
-                                                        val subj = subjects.find { it.id == nextUpTopic.subjectId } ?: subjects.firstOrNull()
-                                                        if (subj != null) {
-                                                            val newNote = AcademicWorkspaceState.createNoteForTopic(subj, nextUpTopic)
-                                                            AcademicWorkspaceState.openNoteEditor(newNote)
-                                                        } else {
-                                                            val newScratchpad = AcademicWorkspaceState.createScratchpad(title = nextUpTopic.title)
-                                                            AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                                                        }
-                                                    }
-                                                } else if (nextUpClass != null) {
-                                                    val targetClass = nextUpClass
-                                                    val subj = subjects.find { it.id == targetClass.subjectId } ?: subjects.firstOrNull()
-                                                    if (subj != null) {
-                                                        val existing = notes.find { it.subjectId == subj.id }
-                                                        if (existing != null) {
-                                                            AcademicWorkspaceState.openNoteEditor(existing)
-                                                        } else {
-                                                            val newScratchpad = AcademicWorkspaceState.createScratchpad(title = "Catatan ${subj.name}")
-                                                            AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                                                        }
-                                                    } else {
-                                                        val newScratchpad = AcademicWorkspaceState.createScratchpad(title = targetClass.subjectName)
-                                                        AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                                                    }
-                                                } else {
-                                                    val newScratchpad = AcademicWorkspaceState.createScratchpad()
-                                                    AcademicWorkspaceState.openNoteEditor(newScratchpad)
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = if (isDark) Color.White else Color.Black,
-                                                contentColor = if (isDark) Color.Black else Color.White
-                                            ),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(15.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Buka Catatan Canvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        }
-
-                                        // View in Syllabus or Planner
-                                        OutlinedButton(
-                                            onClick = {
-                                                if (nextUpTopic != null) {
-                                                    onNavigateToScreen(Screen.Learning.route)
-                                                } else {
-                                                    onNavigateToScreen(Screen.Planner.route)
-                                                }
-                                            },
-                                            shape = RoundedCornerShape(8.dp),
-                                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (nextUpTopic != null) Icons.Filled.AutoStories else Icons.Filled.CalendarMonth,
-                                                contentDescription = null,
-                                                modifier = Modifier.size(15.dp),
-                                                tint = LernspaceDark
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = if (nextUpTopic != null) "Lihat di Silabus" else "Lihat di Jadwal Kuliah",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = LernspaceDark
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            Icon(
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(13.dp),
+                                tint = nextUpSchedule.badgeColor
+                            )
+                            Text(
+                                text = nextUpSchedule.badgeLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceDark
+                            )
                         }
+
+                        Text(
+                            text = (nextUpClass?.subjectName ?: "LERNSPACE").uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextSecondary
+                        )
                     }
 
-                    // 2. Section: Jadwal Kuliah Hari Ini (Real-time dynamic)
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Jadwal Kuliah Hari Ini ($currentDayName)",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder)
-                                        ) {
-                                            Text(
-                                                text = "${todayClasses.size} Kelas",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceDark,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
+                    Column {
+                        val heroTitle = nextUpTopic?.title ?: if (nextUpClass != null) {
+                            if (nextUpClass.subjectCode.isNotBlank()) "${nextUpClass.subjectName} (${nextUpClass.subjectCode})" else nextUpClass.subjectName
+                        } else "Mulai Sesi Belajar Anda"
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable { onNavigateToScreen(Screen.Planner.route) }
-                                    ) {
-                                        Text(
-                                            text = "Buka Jadwal Penuh",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = LernspaceDark,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                if (todayClasses.isEmpty()) {
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = LernspaceSurfaceLow,
-                                        border = BorderStroke(1.dp, LernspaceBorder),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                        ) {
-                                            Icon(
-                                                Icons.Filled.EventAvailable,
-                                                contentDescription = null,
-                                                tint = AccentTeal,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Column {
-                                                Text(
-                                                    text = "Tidak ada jadwal kuliah hari ini ($currentDayName)",
-                                                    fontSize = 12.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = LernspaceDark
-                                                )
-                                                if (nextUpClass != null) {
-                                                    Text(
-                                                        text = "Jadwal terdekat: ${nextUpClass.subjectName} (${nextUpSchedule.dayLabel}, ${nextUpClass.startTime})",
-                                                        fontSize = 11.sp,
-                                                        color = LernspaceTextSecondary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        todayClasses.forEach { c ->
-                                            val subj = subjects.find { it.id == c.subjectId }
-                                            val subColor = subj?.color ?: AccentBlue
-                                            val startM = parseTimeToMinutes(c.startTime)
-                                            val endM = parseTimeToMinutes(c.endTime)
-                                            val isOngoing = currentMinutes in startM..endM
-                                            val isFinished = currentMinutes > endM
-
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isOngoing) subColor.copy(alpha = 0.08f) else LernspaceSurfaceLow,
-                                                border = androidx.compose.foundation.BorderStroke(
-                                                    if (isOngoing) 1.5.dp else 1.dp,
-                                                    if (isOngoing) subColor else LernspaceBorder
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                                    ) {
-                                                        Box(
-                                                            modifier = Modifier
-                                                                .size(8.dp)
-                                                                .clip(CircleShape)
-                                                                .background(if (isFinished) LernspaceTextSecondary else subColor)
-                                                        )
-                                                        Column {
-                                                            Text(
-                                                                text = if (c.subjectCode.isNotBlank()) "${c.subjectName} (${c.subjectCode})" else c.subjectName,
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (isFinished) LernspaceTextSecondary else LernspaceDark,
-                                                                textDecoration = if (isFinished) TextDecoration.LineThrough else null
-                                                            )
-                                                            Text(
-                                                                text = "${c.startTime} - ${c.endTime} • Ruang: ${c.room ?: "TBA"}",
-                                                                fontSize = 11.sp,
-                                                                color = LernspaceTextSecondary
-                                                            )
-                                                        }
-                                                    }
-
-                                                    Surface(
-                                                        shape = RoundedCornerShape(4.dp),
-                                                        color = when {
-                                                            isOngoing -> Color(0xFF10B981).copy(alpha = 0.15f)
-                                                            isFinished -> LernspaceBorder.copy(alpha = 0.5f)
-                                                            else -> subColor.copy(alpha = 0.12f)
-                                                        }
-                                                    ) {
-                                                        Text(
-                                                            text = when {
-                                                                isOngoing -> "SEDANG BERLANGSUNG"
-                                                                isFinished -> "SELESAI ✓"
-                                                                else -> c.type
-                                                            },
-                                                            fontSize = 9.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = when {
-                                                                isOngoing -> Color(0xFF047857)
-                                                                isFinished -> LernspaceTextSecondary
-                                                                else -> subColor
-                                                            },
-                                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                        val heroSubtitle = nextUpTopic?.description ?: if (nextUpClass != null) {
+                            buildString {
+                                append("${nextUpSchedule.dayLabel} • ${nextUpClass.startTime} - ${nextUpClass.endTime}")
+                                if (!nextUpClass.room.isNullOrBlank()) append(" • Ruang: ${nextUpClass.room}")
+                                if (!nextUpClass.lecturer.isNullOrBlank()) append(" • Dosen: ${nextUpClass.lecturer}")
                             }
-                        }
+                        } else "Pilih materi di silabus atau buat catatan baru di Canvas Workspace."
+
+                        Text(
+                            text = heroTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = heroSubtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = LernspaceTextSecondary
+                        )
                     }
 
-                    // 3. Section: Deadline Tugas Mendesak
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "Deadline Tugas Mendesak",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder)
-                                        ) {
-                                            Text(
-                                                text = "${pendingTasks.size} Pending",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceDark,
-                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                        if (overdueTasksCount > 0) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = Color(0xFFFEE2E2),
-                                                border = BorderStroke(1.dp, Color(0xFFFCA5A5))
-                                            ) {
-                                                Text(
-                                                    text = "$overdueTasksCount Overdue",
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFDC2626),
-                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                )
-                                            }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                if (nextUpTopic != null) {
+                                    val existing = notes.find { it.topicId == nextUpTopic.id }
+                                    if (existing != null) {
+                                        AcademicWorkspaceState.openNoteEditor(existing)
+                                    } else {
+                                        val subj = subjects.find { it.id == nextUpTopic.subjectId } ?: subjects.firstOrNull()
+                                        if (subj != null) {
+                                            val newNote = AcademicWorkspaceState.createNoteForTopic(subj, nextUpTopic)
+                                            AcademicWorkspaceState.openNoteEditor(newNote)
+                                        } else {
+                                            val newScratchpad = AcademicWorkspaceState.createScratchpad(title = nextUpTopic.title)
+                                            AcademicWorkspaceState.openNoteEditor(newScratchpad)
                                         }
                                     }
-
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable { onNavigateToScreen(Screen.Planner.route) }
-                                    ) {
-                                        Text(
-                                            text = "Buka Daftar Tugas",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = LernspaceDark,
-                                            modifier = Modifier.size(13.dp)
-                                        )
+                                } else if (nextUpClass != null) {
+                                    val targetClass = nextUpClass
+                                    val subj = subjects.find { it.id == targetClass.subjectId } ?: subjects.firstOrNull()
+                                    if (subj != null) {
+                                        val existing = notes.find { it.subjectId == subj.id }
+                                        if (existing != null) {
+                                            AcademicWorkspaceState.openNoteEditor(existing)
+                                        } else {
+                                            val newScratchpad = AcademicWorkspaceState.createScratchpad(title = "Catatan ${subj.name}")
+                                            AcademicWorkspaceState.openNoteEditor(newScratchpad)
+                                        }
+                                    } else {
+                                        val newScratchpad = AcademicWorkspaceState.createScratchpad(title = targetClass.subjectName)
+                                        AcademicWorkspaceState.openNoteEditor(newScratchpad)
                                     }
-                                }
-
-                                if (pendingTasks.isEmpty()) {
-                                    Text(
-                                        text = "Semua tugas beres! Tidak ada deadline mendesak.",
-                                        fontSize = 12.sp,
-                                        color = LernspaceTextSecondary
-                                    )
                                 } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        pendingTasks.take(4).forEach { task ->
-                                            val subj = subjects.find { it.id == task.subjectId }
-                                            val subColor = subj?.color ?: AccentBlue
-                                            val parsedDue = PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber, todayLocalDate)
-                                            val isOverdue = PlannerDateUtils.isTaskOverdue(
-                                                parsedDue, task.dueTime, task.isCompleted, task.status, todayLocalDate, currentLocalTime
-                                            )
-                                            val isDueToday = !isOverdue && parsedDue == todayLocalDate
-                                            val displayDue = PlannerDateUtils.formatDueDateDisplay(task.dueDate, task.dueDayNumber, todayLocalDate)
-
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = when {
-                                                    task.isCompleted -> Color(0xFFF8FAFC)
-                                                    isOverdue -> Color(0xFFFEF2F2)
-                                                    else -> Color.White
-                                                },
-                                                border = androidx.compose.foundation.BorderStroke(
-                                                    1.dp,
-                                                    when {
-                                                        task.isCompleted -> LernspaceBorder
-                                                        isOverdue -> Color(0xFFEF4444)
-                                                        else -> subColor.copy(alpha = 0.5f)
-                                                    }
-                                                ),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        IconButton(
-                                                            onClick = { AcademicWorkspaceState.toggleTaskCompletion(task.id) },
-                                                            modifier = Modifier.size(24.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (task.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                                                contentDescription = "Done",
-                                                                tint = if (task.isCompleted) Color(0xFF16A34A) else if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary,
-                                                                modifier = Modifier.size(20.dp)
-                                                            )
-                                                        }
-                                                        Column {
-                                                            Text(
-                                                                text = task.title,
-                                                                fontSize = 13.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (task.isCompleted) LernspaceTextSecondary else LernspaceDark,
-                                                                textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Text(
-                                                                text = "${task.subjectName ?: "Umum"} • Due $displayDue (${task.dueTime})",
-                                                                fontSize = 10.sp,
-                                                                color = if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary
-                                                            )
-                                                        }
-                                                    }
-
-                                                    Row(
-                                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                                        verticalAlignment = Alignment.CenterVertically
-                                                    ) {
-                                                        if (isOverdue) {
-                                                            Surface(
-                                                                shape = RoundedCornerShape(4.dp),
-                                                                color = Color(0xFFDC2626)
-                                                            ) {
-                                                                Text(
-                                                                    text = "OVERDUE",
-                                                                    fontSize = 8.5.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = Color.White,
-                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                                )
-                                                            }
-                                                        } else if (isDueToday) {
-                                                            Surface(
-                                                                shape = RoundedCornerShape(4.dp),
-                                                                color = AccentTeal.copy(alpha = 0.16f)
-                                                            ) {
-                                                                Text(
-                                                                    text = "TODAY",
-                                                                    fontSize = 8.5.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = AccentTeal,
-                                                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                                                )
-                                                            }
-                                                        }
-                                                        Surface(
-                                                            shape = RoundedCornerShape(4.dp),
-                                                            color = if (task.priority.uppercase() == "HIGH") Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
-                                                        ) {
-                                                            Text(
-                                                                text = task.priority.uppercase(),
-                                                                fontSize = 9.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = if (task.priority.uppercase() == "HIGH") Color(0xFFDC2626) else Color(0xFFD97706),
-                                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    val newScratchpad = AcademicWorkspaceState.createScratchpad()
+                                    AcademicWorkspaceState.openNoteEditor(newScratchpad)
                                 }
-                            }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isDark) Color.White else Color.Black,
+                                contentColor = if (isDark) Color.Black else Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Buka Catatan Canvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (nextUpTopic != null) {
+                                    onNavigateToScreen(Screen.Learning.route)
+                                } else {
+                                    onNavigateToScreen(Screen.Planner.route)
+                                }
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (nextUpTopic != null) Icons.Filled.AutoStories else Icons.Filled.CalendarMonth,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp),
+                                tint = LernspaceDark
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (nextUpTopic != null) "Lihat di Silabus" else "Lihat di Jadwal Kuliah",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceDark
+                            )
                         }
                     }
                 }
             }
+        }
 
-            // ── Right Column (40%): Sprint Metrics + Recent Notes + Subjects ─────
-            Column(
-                modifier = Modifier
-                    .weight(0.9f)
-                    .fillMaxHeight()
-            ) {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    // 1. Academic Sprint Metrics (4 Stat Cards)
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
+        // 3. Section: Jadwal Kuliah Hari Ini (Timeline List)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeSectionHeader(
+                    title = "Jadwal Kuliah Hari Ini ($currentDayName)",
+                    badgeText = "${todayClasses.size} Kelas",
+                    actionLabel = "Buka Jadwal Penuh",
+                    onActionClick = { onNavigateToScreen(Screen.Planner.route) }
+                )
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                if (todayClasses.isEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.EventAvailable,
+                            contentDescription = null,
+                            tint = AccentTeal,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = "Tidak ada jadwal kuliah hari ini ($currentDayName)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceDark
+                            )
+                            if (nextUpClass != null) {
                                 Text(
-                                    text = "Ringkasan Belajar",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LernspaceDark
+                                    text = "Jadwal terdekat: ${nextUpClass.subjectName} (${nextUpSchedule.dayLabel}, ${nextUpClass.startTime})",
+                                    fontSize = 11.sp,
+                                    color = LernspaceTextSecondary
                                 )
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Card 1: Subjects
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = LernspaceSurfaceLow,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text("Mata Kuliah", fontSize = 10.sp, color = LernspaceTextSecondary)
-                                            Text("${subjects.size} Mapel", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                                        }
-                                    }
-
-                                    // Card 2: Syllabus Mastery
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = LernspaceSurfaceLow,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text("Silabus Dikuasai", fontSize = 10.sp, color = LernspaceTextSecondary)
-                                            Text("$masteredTopicsCount/${topics.size}", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                                        }
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    // Card 3: Tasks Pending
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = LernspaceSurfaceLow,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text("Tugas Pending", fontSize = 10.sp, color = LernspaceTextSecondary)
-                                            Text("${pendingTasks.size} Tugas", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                                        }
-                                    }
-
-                                    // Card 4: Total Notes
-                                    Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = LernspaceSurfaceLow,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text("Total Catatan", fontSize = 10.sp, color = LernspaceTextSecondary)
-                                            Text("${notes.size} Notes", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                                        }
-                                    }
-                                }
                             }
                         }
                     }
+                } else {
+                    Column {
+                        todayClasses.forEachIndexed { index, c ->
+                            val subj = subjects.find { it.id == c.subjectId }
+                            val subColor = subj?.color ?: AccentBlue
+                            val startM = parseTimeToMinutes(c.startTime)
+                            val endM = parseTimeToMinutes(c.endTime)
+                            val isOngoing = currentMinutes in startM..endM
+                            val isFinished = currentMinutes > endM
 
-                    // Mimo Lab Discovery Card
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        if (isOngoing) Modifier.background(subColor.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
+                                        else Modifier
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.width(104.dp)
                                     ) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = Color(0xFF0284C7).copy(alpha = 0.15f)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Functions,
-                                                contentDescription = null,
-                                                tint = Color(0xFF0284C7),
-                                                modifier = Modifier.size(24.dp).padding(4.dp)
-                                            )
-                                        }
-                                        Column {
-                                            Text(
-                                                text = "Mimo Lab (Simulasi STEM)",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceDark
-                                            )
-                                            Text(
-                                                text = "Eksplorasi konsep sains & matematika interaktif",
-                                                fontSize = 11.sp,
-                                                color = LernspaceTextSecondary
-                                            )
-                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(if (isFinished) LernspaceTextSecondary else subColor)
+                                        )
+                                        Text(
+                                            text = "${c.startTime} - ${c.endTime}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = LernspaceTextSecondary
+                                        )
                                     }
 
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable { onNavigateToScreen(Screen.MimoLab.route) }
-                                    ) {
+                                    Column {
                                         Text(
-                                            text = "Buka Lab",
-                                            fontSize = 11.sp,
+                                            text = if (c.subjectCode.isNotBlank()) "${c.subjectName} (${c.subjectCode})" else c.subjectName,
+                                            fontSize = 13.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = Color(0xFF0284C7)
+                                            color = if (isFinished) LernspaceTextSecondary else LernspaceDark,
+                                            textDecoration = if (isFinished) TextDecoration.LineThrough else null
                                         )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = Color(0xFF0284C7),
-                                            modifier = Modifier.size(13.dp)
+                                        Text(
+                                            text = "Ruang: ${c.room ?: "TBA"}",
+                                            fontSize = 11.sp,
+                                            color = LernspaceTextSecondary
                                         )
                                     }
                                 }
 
                                 Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = LernspaceSurfaceLow,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { onNavigateToScreen(Screen.MimoLab.route) }
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "🔬 Simulasi Bidang Miring, Riemann, & Siklus Carnot",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceDark
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = "Uji parameter fisika secara real-time atau minta Mimo AI merancang simulasi baru.",
-                                                fontSize = 11.sp,
-                                                color = LernspaceTextSecondary
-                                            )
-                                        }
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = when {
+                                        isOngoing -> Color(0xFF10B981).copy(alpha = 0.15f)
+                                        isFinished -> LernspaceBorder.copy(alpha = 0.5f)
+                                        else -> subColor.copy(alpha = 0.12f)
                                     }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isOngoing -> "SEDANG BERLANGSUNG"
+                                            isFinished -> "SELESAI ✓"
+                                            else -> c.type
+                                        },
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = when {
+                                            isOngoing -> Color(0xFF047857)
+                                            isFinished -> LernspaceTextSecondary
+                                            else -> subColor
+                                        },
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
                                 }
                             }
-                        }
-                    }
-
-                    // 2. Recent Notes from Workspace Desk
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Catatan Terbaru (Desk)",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = LernspaceDark
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable { onNavigateToScreen(Screen.Workspace.route) }
-                                    ) {
-                                        Text(
-                                            text = "Ke Workspace",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = LernspaceDark,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                if (recentNotes.isEmpty()) {
-                                    Text(
-                                        text = "Belum ada catatan dibuat. Ketuk 'Catatan Cepat' untuk mulai mencoret di kanvas.",
-                                        fontSize = 12.sp,
-                                        color = LernspaceTextSecondary
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                        recentNotes.forEach { note ->
-                                            val subj = subjects.find { it.id == note.subjectId }
-                                            val noteColor = subj?.color ?: if (note.isScratchpad) Color(0xFF64748B) else AccentBlue
-
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = LernspaceSurfaceLow,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { AcademicWorkspaceState.openNoteEditor(note) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Row(
-                                                            verticalAlignment = Alignment.CenterVertically,
-                                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                                        ) {
-                                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(LernspaceDark))
-                                                            Text(
-                                                                text = note.subject,
-                                                                fontSize = 10.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = LernspaceDark
-                                                            )
-                                                        }
-                                                        Spacer(modifier = Modifier.height(2.dp))
-                                                        Text(
-                                                            text = note.title,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = LernspaceDark,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                        Text(
-                                                            text = note.displaySnippet,
-                                                            fontSize = 10.sp,
-                                                            color = LernspaceTextSecondary,
-                                                            maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
-                                                        )
-                                                    }
-
-                                                    Icon(
-                                                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                                        contentDescription = "Buka",
-                                                        tint = LernspaceTextSecondary,
-                                                        modifier = Modifier.size(14.dp)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 3. Enrolled Subjects Quick Jump to Syllabus
-                    item {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = LernspaceSurfaceCard,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                            shadowElevation = 1.dp
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Mata Kuliah Terdaftar",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = LernspaceDark
-                                    )
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        modifier = Modifier.clickable { onNavigateToScreen(Screen.Learning.route) }
-                                    ) {
-                                        Text(
-                                            text = "Ke Silabus",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark
-                                        )
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                            contentDescription = null,
-                                            tint = LernspaceDark,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                    }
-                                }
-
-                                if (subjects.isEmpty()) {
-                                    Text(
-                                        text = "Belum ada mata kuliah terdaftar. Buka Silabus untuk menambahkan.",
-                                        fontSize = 12.sp,
-                                        color = LernspaceTextSecondary
-                                    )
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        subjects.forEach { subject ->
-                                            val count = topics.count { it.subjectId == subject.id }
-                                            val mastered = topics.count { it.subjectId == subject.id && (it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED) }
-                                            val pct = if (count > 0) (mastered.toFloat() / count * 100).toInt() else 0
-
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = LernspaceSurfaceLow,
-                                                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clickable { onNavigateToScreen(Screen.Learning.route) }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .padding(10.dp),
-                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                    ) {
-                                                        Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(subject.color))
-                                                        Text(
-                                                            text = subject.name,
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = LernspaceDark
-                                                        )
-                                                    }
-
-                                                    Text(
-                                                        text = "$pct% ($mastered/$count bab)",
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        color = if (pct >= 50) Color(0xFF16A34A) else LernspaceTextSecondary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                            if (index < todayClasses.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // 4. Section: Deadline Tugas Mendesak (Clean Task Checklist)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Deadline Tugas Mendesak",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder)
+                        ) {
+                            Text(
+                                text = "${pendingTasks.size} Pending",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceDark,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (overdueTasksCount > 0) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = Color(0xFFFEE2E2),
+                                border = BorderStroke(1.dp, Color(0xFFFCA5A5))
+                            ) {
+                                Text(
+                                    text = "$overdueTasksCount Overdue",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFDC2626),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.clickable { onNavigateToScreen(Screen.Planner.route) }
+                    ) {
+                        Text(
+                            text = "Buka Daftar Tugas",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = LernspaceDark,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                if (pendingTasks.isEmpty()) {
+                    Text(
+                        text = "Semua tugas beres! Tidak ada deadline mendesak.",
+                        fontSize = 12.sp,
+                        color = LernspaceTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    Column {
+                        val visibleTasks = pendingTasks.take(4)
+                        visibleTasks.forEachIndexed { index, task ->
+                            val parsedDue = PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber, todayLocalDate)
+                            val isOverdue = PlannerDateUtils.isTaskOverdue(
+                                parsedDue, task.dueTime, task.isCompleted, task.status, todayLocalDate, currentLocalTime
+                            )
+                            val isDueToday = !isOverdue && parsedDue == todayLocalDate
+                            val displayDue = PlannerDateUtils.formatDueDateDisplay(task.dueDate, task.dueDayNumber, todayLocalDate)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(
+                                        when {
+                                            task.isCompleted -> Modifier.background(Color(0xFFF8FAFC), RoundedCornerShape(6.dp))
+                                            isOverdue -> Modifier.background(Color(0xFFFEF2F2), RoundedCornerShape(6.dp))
+                                            else -> Modifier
+                                        }
+                                    )
+                                    .padding(horizontal = 8.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    IconButton(
+                                        onClick = { AcademicWorkspaceState.toggleTaskCompletion(task.id) },
+                                        modifier = Modifier.size(24.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (task.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                            contentDescription = "Done",
+                                            tint = if (task.isCompleted) Color(0xFF16A34A) else if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = task.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (task.isCompleted) LernspaceTextSecondary else LernspaceDark,
+                                            textDecoration = if (task.isCompleted) TextDecoration.LineThrough else TextDecoration.None,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${task.subjectName ?: "Umum"} • Due $displayDue (${task.dueTime})",
+                                            fontSize = 10.sp,
+                                            color = if (isOverdue) Color(0xFFDC2626) else LernspaceTextSecondary
+                                        )
+                                    }
+                                }
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (isOverdue) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = Color(0xFFDC2626)
+                                        ) {
+                                            Text(
+                                                text = "OVERDUE",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    } else if (isDueToday) {
+                                        Surface(
+                                            shape = RoundedCornerShape(4.dp),
+                                            color = AccentTeal.copy(alpha = 0.16f)
+                                        ) {
+                                            Text(
+                                                text = "TODAY",
+                                                fontSize = 8.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = AccentTeal,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(4.dp),
+                                        color = if (task.priority.uppercase() == "HIGH") Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
+                                    ) {
+                                        Text(
+                                            text = task.priority.uppercase(),
+                                            fontSize = 9.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (task.priority.uppercase() == "HIGH") Color(0xFFDC2626) else Color(0xFFD97706),
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            if (index < visibleTasks.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+            }
+
+            VerticalDivider(
+                modifier = Modifier.fillMaxHeight(),
+                thickness = 1.dp,
+                color = LernspaceBorder
+            )
+
+            // ── Right Column (~40%): Mimo Lab + Recent Notes + Subjects ───────
+            LazyColumn(
+                modifier = Modifier
+                    .weight(0.95f)
+                    .fillMaxHeight(),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(22.dp)
+            ) {
+        // 5. Mimo Lab (Interactive STEM Strip)
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(LernspaceSurfaceLow)
+                    .clickable { onNavigateToScreen(Screen.MimoLab.route) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0284C7).copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Functions,
+                            contentDescription = null,
+                            tint = Color(0xFF0284C7),
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = "Mimo Lab (Simulasi STEM)",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        Text(
+                            text = "Simulasi Bidang Miring, Riemann, & Siklus Carnot — uji parameter fisika secara real-time.",
+                            fontSize = 11.sp,
+                            color = LernspaceTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Buka Lab",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF0284C7)
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                        contentDescription = null,
+                        tint = Color(0xFF0284C7),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+            }
+        }
+
+        // 6. Section: Catatan Terbaru (Desk)
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeSectionHeader(
+                    title = "Catatan Terbaru (Desk)",
+                    actionLabel = "Ke Workspace",
+                    onActionClick = { onNavigateToScreen(Screen.Workspace.route) }
+                )
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                if (recentNotes.isEmpty()) {
+                    Text(
+                        text = "Belum ada catatan dibuat. Ketuk 'Quick Note' untuk mulai mencoret di kanvas.",
+                        fontSize = 12.sp,
+                        color = LernspaceTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    Column {
+                        recentNotes.forEachIndexed { index, note ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { AcademicWorkspaceState.openNoteEditor(note) }
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(6.dp)
+                                                .clip(CircleShape)
+                                                .background(LernspaceDark)
+                                        )
+                                        Text(
+                                            text = note.title,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LernspaceDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "• ${note.subject}",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = LernspaceTextSecondary
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = note.displaySnippet,
+                                        fontSize = 11.sp,
+                                        color = LernspaceTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(start = 14.dp)
+                                    )
+                                }
+
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = "Buka",
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            if (index < recentNotes.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7. Section: Mata Kuliah Terdaftar
+        item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HomeSectionHeader(
+                    title = "Mata Kuliah Terdaftar",
+                    actionLabel = "Ke Silabus",
+                    onActionClick = { onNavigateToScreen(Screen.Learning.route) }
+                )
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                if (subjects.isEmpty()) {
+                    Text(
+                        text = "Belum ada mata kuliah terdaftar. Buka Silabus untuk menambahkan.",
+                        fontSize = 12.sp,
+                        color = LernspaceTextSecondary,
+                        modifier = Modifier.padding(vertical = 8.dp)
+                    )
+                } else {
+                    Column {
+                        subjects.forEachIndexed { index, subject ->
+                            val count = topics.count { it.subjectId == subject.id }
+                            val mastered = topics.count { it.subjectId == subject.id && (it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED) }
+                            val pct = if (count > 0) (mastered.toFloat() / count * 100).toInt() else 0
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onNavigateToScreen(Screen.Learning.route) }
+                                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(subject.color)
+                                    )
+                                    Text(
+                                        text = subject.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LernspaceDark
+                                    )
+                                }
+
+                                Text(
+                                    text = "$pct% ($mastered/$count bab)",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = if (pct >= 50) Color(0xFF16A34A) else LernspaceTextSecondary
+                                )
+                            }
+                            if (index < subjects.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
+                            }
+                        }
+                    }
+                }
+            }
+        }
             }
         }
     }
@@ -1277,5 +1071,88 @@ fun HomeScreen(
                 showAddTaskDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun HomeMetricItem(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier) {
+        Text(
+            text = label,
+            fontSize = 10.sp,
+            color = LernspaceTextSecondary
+        )
+        Text(
+            text = value,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+            color = LernspaceDark
+        )
+    }
+}
+
+@Composable
+private fun HomeSectionHeader(
+    title: String,
+    badgeText: String? = null,
+    actionLabel: String? = null,
+    onActionClick: (() -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark
+            )
+            if (badgeText != null) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = LernspaceSurfaceLow,
+                    border = BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Text(
+                        text = badgeText,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        if (actionLabel != null && onActionClick != null) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.clickable(onClick = onActionClick)
+            ) {
+                Text(
+                    text = actionLabel,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                    contentDescription = null,
+                    tint = LernspaceDark,
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+        }
     }
 }

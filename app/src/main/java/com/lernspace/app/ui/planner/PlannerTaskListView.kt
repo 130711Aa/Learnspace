@@ -161,24 +161,16 @@ internal fun TaskListView(
 
     Row(
         modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp)
+        horizontalArrangement = Arrangement.spacedBy(18.dp)
     ) {
         // ── Left 8 Cols: Consolidated Filters + Dense Task List ───────────────
-        Surface(
+        Column(
             modifier = Modifier
                 .weight(8f)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(12.dp),
-            color = LernspaceSurfaceCard,
-            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-            shadowElevation = 0.5.dp
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 // Single Consolidated Filter & Sort Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -458,96 +450,93 @@ internal fun TaskListView(
                         }
                     }
                 }
-            }
         }
+
+        VerticalDivider(
+            modifier = Modifier.fillMaxHeight(),
+            thickness = 1.dp,
+            color = LernspaceBorder
+        )
 
         // ── Right 4 Cols: Progress Summary + Inline Quick Add Form ────────────
         Column(
             modifier = Modifier
                 .weight(4f)
-                .fillMaxHeight(),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+                .fillMaxHeight()
+                .padding(vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            // Card 1: Progress Overview
-            Surface(
+            // Section 1: Progress Overview
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceCard,
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "This Week's Progress",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LernspaceDark
-                        )
-                        Text(
-                            text = "$completedCount / $totalCount",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentBlue
-                        )
-                    }
-
-                    LinearProgressIndicator(
-                        progress = { progressRatio },
-                        color = AccentBlue,
-                        trackColor = LernspaceSurfaceLow,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                    Text(
+                        text = "This Week's Progress",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
                     )
+                    Text(
+                        text = "$completedCount / $totalCount",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = AccentBlue
+                    )
+                }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf(
-                            Triple("$totalCount", "Total", LernspaceDark),
-                            Triple("$pendingCount", "Pending", Color(0xFFD97706)),
-                            Triple("$completedCount", "Done", Color(0xFF059669))
-                        ).forEach { (num, lbl, col) ->
-                            Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = LernspaceSurfaceLow,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(vertical = 8.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Text(num, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = col)
-                                    Text(lbl, fontSize = 10.5.sp, color = LernspaceTextSecondary)
-                                }
-                            }
+                LinearProgressIndicator(
+                    progress = { progressRatio },
+                    color = AccentBlue,
+                    trackColor = LernspaceSurfaceLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf(
+                        Triple("$totalCount", "Total", LernspaceDark),
+                        Triple("$pendingCount", "Pending", Color(0xFFD97706)),
+                        Triple("$completedCount", "Done", Color(0xFF059669))
+                    ).forEachIndexed { idx, (num, lbl, col) ->
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(num, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = col)
+                            Text(lbl, fontSize = 10.5.sp, color = LernspaceTextSecondary)
+                        }
+                        if (idx < 2) {
+                            VerticalDivider(
+                                modifier = Modifier.height(26.dp),
+                                thickness = 1.dp,
+                                color = LernspaceBorder
+                            )
                         }
                     }
                 }
             }
 
-            // Card 2: Inline Quick Add Task
-            Surface(
+            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+            // Section 2: Inline Quick Add Task
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                color = LernspaceSurfaceLow,
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                shadowElevation = 0.5.dp
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
                             text = "Quick Add Task",
@@ -677,7 +666,6 @@ internal fun TaskListView(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Add Task", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
-                }
             }
         }
     }

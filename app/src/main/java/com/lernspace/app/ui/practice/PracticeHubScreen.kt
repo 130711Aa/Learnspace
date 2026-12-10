@@ -53,23 +53,24 @@ fun PracticeHubScreen(
             .fillMaxSize()
             .background(LernspaceSurface)
     ) {
-        // Modern Pill Segmented Header Bar
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = LernspaceSurfaceCard,
-            shadowElevation = 1.dp
+        // Editorial Underline Header Bar
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(LernspaceSurface)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                    .padding(horizontal = 16.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 // Title
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 10.dp)
                 ) {
                     Text(
                         text = "Practice Hub",
@@ -84,57 +85,53 @@ fun PracticeHubScreen(
                     )
                 }
 
-                // Segmented Switcher Chips
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (isDark) Color(0xFF1E2430) else Color(0xFFF1F3F5)
+                // Editorial Underline Tab Switcher
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(3.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        PracticeTab.values().forEach { tab ->
-                            val isSelected = activeTab == tab
-                            val chipBg = if (isSelected) {
-                                if (isDark) Color.White else Color.Black
-                            } else {
-                                Color.Transparent
-                            }
-                            val chipFg = if (isSelected) {
-                                if (isDark) Color.Black else Color.White
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            }
+                    PracticeTab.values().forEach { tab ->
+                        val isSelected = activeTab == tab
+                        val activeColor = if (isDark) Color.White else Color.Black
+                        val fgColor = if (isSelected) LernspaceDark else MaterialTheme.colorScheme.onSurfaceVariant
 
+                        Column(
+                            modifier = Modifier
+                                .width(IntrinsicSize.Max)
+                                .clickable {
+                                    activeTab = tab
+                                    PracticeHubState.selectedTab = tab
+                                }
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(7.dp))
-                                    .background(chipBg)
-                                    .clickable {
-                                        activeTab = tab
-                                        PracticeHubState.selectedTab = tab
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
                                     imageVector = tab.icon,
                                     contentDescription = null,
-                                    tint = chipFg,
+                                    tint = if (isSelected) activeColor else fgColor,
                                     modifier = Modifier.size(15.dp)
                                 )
                                 Text(
                                     text = tab.label,
-                                    fontSize = 12.sp,
+                                    fontSize = 12.5.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = chipFg
+                                    color = fgColor
                                 )
                             }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(2.dp)
+                                    .background(if (isSelected) activeColor else Color.Transparent)
+                            )
                         }
                     }
                 }
             }
+            HorizontalDivider(thickness = 1.dp, color = com.lernspace.app.ui.theme.LernspaceBorder)
         }
 
         // Tab Content with Instant Keep-Alive
