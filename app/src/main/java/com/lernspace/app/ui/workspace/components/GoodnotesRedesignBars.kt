@@ -877,6 +877,25 @@ fun GoodnotesNavigationBar(
                                 onToggleReadOnlyMode()
                             }
                         )
+                        if (!isDocMode) {
+                            DropdownMenuItem(
+                                text = { Text("Auto-Solve Matematika (=)", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.Calculate, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                trailingIcon = {
+                                    Switch(
+                                        checked = AppSettingsManager.isAutoMathNotesEnabled,
+                                        onCheckedChange = { enabled ->
+                                            AppSettingsManager.updateAutoMathNotes(enabled)
+                                        }
+                                    )
+                                },
+                                onClick = {
+                                    AppSettingsManager.updateAutoMathNotes(!AppSettingsManager.isAutoMathNotesEnabled)
+                                }
+                            )
+                        }
                     }
                 }
             }

@@ -1,28 +1,49 @@
 package com.lernspace.app.ui.learning
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import kotlin.math.roundToInt
 import com.lernspace.app.R
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.theme.*
@@ -31,12 +52,23 @@ import com.lernspace.app.ui.workspace.model.NoteUiModel
 import java.util.UUID
 
 // Data models for Learning Syllabus UI
+data class LearningFolderUi(
+    val id: String,
+    val name: String,
+    val parentFolderId: String? = null,
+    val subjectId: String? = null,
+    val color: Color = AccentBlue,
+    val sortOrder: Int = 0
+)
+
 data class SubjectUi(
     val id: String,
     val name: String,
     val code: String,
     val description: String = "",
-    val color: Color = AccentBlue
+    val color: Color = AccentBlue,
+    val folderId: String? = null,
+    val sortOrder: Int = 0
 )
 
 enum class TopicStatus(
@@ -83,7 +115,8 @@ data class TopicUi(
     val title: String,
     val description: String = "",
     val status: TopicStatus = TopicStatus.NOT_STARTED,
-    val targetDate: String? = null
+    val targetDate: String? = null,
+    val sortOrder: Int = 0
 )
 
 private val SubjectColorPalette = listOf(
@@ -124,47 +157,97 @@ private val SubjectColorPalette = listOf(
 fun LearningScreen(
     onNavigateToWorkspace: ((subjectId: String?) -> Unit)? = null
 ) {
+    val folders = AcademicWorkspaceState.learningFolders
     val subjects = AcademicWorkspaceState.subjects
     val topics = AcademicWorkspaceState.topics
     val notes = AcademicWorkspaceState.notes
 
-    var selectedSubjectId by remember { mutableStateOf(AcademicWorkspaceState.selectedLearningSubjectId ?: subjects.firstOrNull()?.id ?: "") }
+    var selectedFolderId by remember { mutableStateOf<String?>(null) }
+    var selectedTopicId by remember { mutableStateOf<String?>(null) }
+    var selectedSubjectId by remember {
+        mutableStateOf(
+            AcademicWorkspaceState.selectedLearningSubjectId ?: subjects.firstOrNull()?.id ?: ""
+        )
+    }
+    val collapsedFolderIds = remember { mutableStateMapOf<String, Boolean>() }
+    val expandedSubjectIds = remember { mutableStateMapOf<String, Boolean>() }
+    val expandedTopicIds = remember { mutableStateMapOf<String, Boolean>() }
+
     LaunchedEffect(AcademicWorkspaceState.selectedLearningSubjectId) {
         AcademicWorkspaceState.selectedLearningSubjectId?.let { id ->
             selectedSubjectId = id
+            selectedFolderId = null
+            selectedTopicId = null
+            expandedSubjectIds[id] = true
+            var curFolderId = subjects.find { it.id == id }?.folderId
+            val guard = HashSet<String>()
+            while (curFolderId != null && guard.add(curFolderId)) {
+                collapsedFolderIds[curFolderId] = false
+                curFolderId = folders.find { it.id == curFolderId }?.parentFolderId
+            }
         }
     }
 
     // Dialog & filter states
     var showAddSubjectDialog by remember { mutableStateOf(false) }
+    var addSubjectDefaultFolderId by remember { mutableStateOf<String?>(null) }
+    var showAddFolderDialog by remember { mutableStateOf(false) }
+    var addFolderDefaultParentId by remember { mutableStateOf<String?>(null) }
+    var addFolderDefaultSubjectId by remember { mutableStateOf<String?>(null) }
+    var folderToEdit by remember { mutableStateOf<LearningFolderUi?>(null) }
+    var subjectToMove by remember { mutableStateOf<SubjectUi?>(null) }
     var showAddTopicDialog by remember { mutableStateOf(false) }
     var topicToEdit by remember { mutableStateOf<TopicUi?>(null) }
     var subjectToChangeColor by remember { mutableStateOf<SubjectUi?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var selectedStatusFilter by remember { mutableStateOf<TopicStatus?>(null) }
 
-    val activeSubject = subjects.find { it.id == selectedSubjectId } ?: subjects.firstOrNull()
+    val activeFolder = selectedFolderId?.let { fId -> folders.find { it.id == fId } }
+    val activeTopic = if (activeFolder != null) null else selectedTopicId?.let { tId -> topics.find { it.id == tId } }
+    val activeSubject = if (activeFolder != null) {
+        null
+    } else if (activeTopic != null) {
+        subjects.find { it.id == activeTopic.subjectId }
+    } else {
+        subjects.find { it.id == selectedSubjectId } ?: subjects.firstOrNull()
+    }
+    val effectiveSubjectId = activeSubject?.id ?: ""
+
+    val treeRows = remember(
+        folders.toList(),
+        subjects.toList(),
+        topics.toList(),
+        notes.toList(),
+        collapsedFolderIds.toMap(),
+        expandedSubjectIds.toMap(),
+        expandedTopicIds.toMap()
+    ) {
+        buildLearningTreeRows(folders, subjects, topics, notes, collapsedFolderIds, expandedSubjectIds, expandedTopicIds)
+    }
 
     // Filtered topics for active subject (directly observed from SnapshotStateList)
     val filteredTopics = topics.filter { topic ->
-        topic.subjectId == selectedSubjectId &&
-                (selectedStatusFilter == null || topic.status == selectedStatusFilter) &&
-                (searchQuery.isBlank() ||
-                        topic.title.contains(searchQuery, ignoreCase = true) ||
-                        topic.description.contains(searchQuery, ignoreCase = true))
+        topic.subjectId == effectiveSubjectId &&
+            (selectedStatusFilter == null || topic.status == selectedStatusFilter) &&
+            (searchQuery.isBlank() ||
+                topic.title.contains(searchQuery, ignoreCase = true) ||
+                topic.description.contains(searchQuery, ignoreCase = true))
     }
 
     // Progress metrics
-    val subjectAllTopics = topics.filter { it.subjectId == selectedSubjectId }
+    val subjectAllTopics = topics.filter { it.subjectId == effectiveSubjectId }
     val totalCount = subjectAllTopics.size
     val comfortableCount = subjectAllTopics.count { it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED }
     val needsReviewCount = subjectAllTopics.count { it.status == TopicStatus.NEEDS_REVIEW }
     val masteryPercent = if (totalCount > 0) (comfortableCount.toFloat() / totalCount * 100).toInt() else 0
 
-    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Learning.route, selectedSubjectId) {
+    com.lernspace.app.ui.components.RegisterTopBarActions(
+        com.lernspace.app.navigation.Screen.Learning.route,
+        Triple(effectiveSubjectId, selectedFolderId, folders.size)
+    ) {
         if (onNavigateToWorkspace != null) {
             OutlinedButton(
-                onClick = { onNavigateToWorkspace(selectedSubjectId) },
+                onClick = { onNavigateToWorkspace(effectiveSubjectId.ifBlank { null }) },
                 shape = RoundedCornerShape(8.dp),
                 border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
@@ -175,8 +258,26 @@ fun LearningScreen(
             }
         }
 
+        OutlinedButton(
+            onClick = {
+                addFolderDefaultSubjectId = activeFolder?.subjectId
+                addFolderDefaultParentId = selectedFolderId ?: activeSubject?.folderId
+                showAddFolderDialog = true
+            },
+            shape = RoundedCornerShape(8.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+        ) {
+            Icon(imageVector = Icons.Filled.CreateNewFolder, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+            Spacer(modifier = Modifier.width(5.dp))
+            Text("New Folder", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+        }
+
         Button(
-            onClick = { showAddSubjectDialog = true },
+            onClick = {
+                addSubjectDefaultFolderId = selectedFolderId ?: activeSubject?.folderId
+                showAddSubjectDialog = true
+            },
             shape = RoundedCornerShape(8.dp),
             colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
             contentPadding = PaddingValues(horizontal = 11.dp, vertical = 6.dp)
@@ -187,6 +288,263 @@ fun LearningScreen(
         }
     }
 
+    val haptic = LocalHapticFeedback.current
+    val dragController = remember { LearningDragController() }
+
+    val canDropPayload: (DragPayload?, DropTarget) -> Boolean = { payload, target ->
+        when {
+            payload == null -> false
+            payload is DragPayload.Folder && target is DropTarget.Root ->
+                payload.folder.subjectId == null && payload.folder.parentFolderId != null
+            payload is DragPayload.Folder && target is DropTarget.Folder ->
+                target.folder.id != payload.folder.id &&
+                    payload.folder.subjectId == target.folder.subjectId &&
+                    payload.folder.parentFolderId != target.folder.id &&
+                    target.folder.id !in collectDescendantFolderIds(payload.folder.id, folders)
+            payload is DragPayload.Folder && target is DropTarget.Subject ->
+                payload.folder.subjectId == target.subject.id && payload.folder.parentFolderId != null
+            payload is DragPayload.Folder && target is DropTarget.ReorderUnified ->
+                payload.folder.subjectId == null &&
+                    target.anchorKey != "f_${payload.folder.id}" &&
+                    (target.parentFolderId == null || target.parentFolderId !in collectDescendantFolderIds(payload.folder.id, folders))
+            payload is DragPayload.Subject && target is DropTarget.Root ->
+                payload.subject.folderId != null
+            payload is DragPayload.Subject && target is DropTarget.Folder ->
+                target.folder.subjectId == null && payload.subject.folderId != target.folder.id
+            payload is DragPayload.Subject && target is DropTarget.ReorderUnified ->
+                target.anchorKey != "s_${payload.subject.id}"
+            payload is DragPayload.Topic && target is DropTarget.Subject ->
+                payload.topic.subjectId != target.subject.id
+            payload is DragPayload.Topic && target is DropTarget.ReorderTopic ->
+                target.anchorKey != "t_${payload.topic.id}"
+            payload is DragPayload.Note && target is DropTarget.Folder ->
+                target.folder.subjectId != null && payload.note.folderId != target.folder.id
+            payload is DragPayload.Note && target is DropTarget.Subject ->
+                payload.note.subjectId != target.subject.id || payload.note.topicId != null || payload.note.folderId != null
+            payload is DragPayload.Note && target is DropTarget.Topic ->
+                payload.note.topicId != target.topic.id
+            else -> false
+        }
+    }
+
+    val treeListState = rememberLazyListState()
+    var scrollLockRequest by remember { mutableStateOf<Triple<Int, Int, Int>?>(null) }
+
+    val executeDrop: (DragPayload, DropTarget) -> Unit = { payload, target ->
+        val savedIndex = treeListState.firstVisibleItemIndex
+        val savedOffset = treeListState.firstVisibleItemScrollOffset
+        when {
+            payload is DragPayload.Folder && target is DropTarget.Root -> {
+                val maxOrder = maxUnifiedSortOrder(null, folders, subjects) + 1
+                val idx = folders.indexOfFirst { it.id == payload.folder.id }
+                if (idx != -1) {
+                    val updated = folders[idx].copy(parentFolderId = null, sortOrder = maxOrder)
+                    folders[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFolder(updated)
+                }
+            }
+            payload is DragPayload.Folder && target is DropTarget.Folder -> {
+                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects) + 1
+                val idx = folders.indexOfFirst { it.id == payload.folder.id }
+                if (idx != -1) {
+                    val updated = folders[idx].copy(parentFolderId = target.folder.id, sortOrder = maxOrder)
+                    folders[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFolder(updated)
+                    collapsedFolderIds[target.folder.id] = false
+                }
+            }
+            payload is DragPayload.Folder && target is DropTarget.Subject -> {
+                val maxOrder = (folders.filter { it.subjectId == target.subject.id && it.parentFolderId == null }.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                val idx = folders.indexOfFirst { it.id == payload.folder.id }
+                if (idx != -1) {
+                    val updated = folders[idx].copy(parentFolderId = null, sortOrder = maxOrder)
+                    folders[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFolder(updated)
+                    expandedSubjectIds[target.subject.id] = true
+                }
+            }
+            payload is DragPayload.Subject && target is DropTarget.Root -> {
+                val maxOrder = maxUnifiedSortOrder(null, folders, subjects) + 1
+                val idx = subjects.indexOfFirst { it.id == payload.subject.id }
+                if (idx != -1) {
+                    val updated = subjects[idx].copy(folderId = null, sortOrder = maxOrder)
+                    subjects[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistSubject(updated)
+                }
+            }
+            payload is DragPayload.Subject && target is DropTarget.Folder -> {
+                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects) + 1
+                val idx = subjects.indexOfFirst { it.id == payload.subject.id }
+                if (idx != -1) {
+                    val updated = subjects[idx].copy(folderId = target.folder.id, sortOrder = maxOrder)
+                    subjects[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistSubject(updated)
+                    collapsedFolderIds[target.folder.id] = false
+                }
+            }
+            (payload is DragPayload.Folder || payload is DragPayload.Subject) && target is DropTarget.ReorderUnified -> {
+                val folderIdsSet = folders.mapTo(HashSet()) { it.id }
+                val siblings = getUnifiedSiblings(target.parentFolderId, folderIdsSet, folders, subjects).toMutableList()
+                val draggedKey = when (payload) {
+                    is DragPayload.Folder -> "f_${payload.folder.id}"
+                    is DragPayload.Subject -> "s_${payload.subject.id}"
+                    else -> ""
+                }
+                val oldIdx = siblings.indexOfFirst { it.key == draggedKey }
+                if (oldIdx != -1) siblings.removeAt(oldIdx)
+                val adjustedIdx = if (oldIdx != -1 && oldIdx < target.targetIndex) target.targetIndex - 1 else target.targetIndex
+                val insertAt = adjustedIdx.coerceIn(0, siblings.size)
+                val inserted: UnifiedTreeSibling? = when (payload) {
+                    is DragPayload.Folder -> UnifiedTreeSibling.FolderItem(payload.folder.copy(parentFolderId = target.parentFolderId))
+                    is DragPayload.Subject -> UnifiedTreeSibling.SubjectItem(payload.subject.copy(folderId = target.parentFolderId))
+                    else -> null
+                }
+                if (inserted != null) {
+                    siblings.add(insertAt, inserted)
+                }
+
+                val changedFolders = mutableListOf<LearningFolderUi>()
+                val changedSubjects = mutableListOf<SubjectUi>()
+                siblings.forEachIndexed { idx, sib ->
+                    when (sib) {
+                        is UnifiedTreeSibling.FolderItem -> {
+                            val uf = sib.folder.copy(sortOrder = idx)
+                            val gi = folders.indexOfFirst { it.id == uf.id }
+                            if (gi != -1) folders[gi] = uf
+                            changedFolders.add(uf)
+                        }
+                        is UnifiedTreeSibling.SubjectItem -> {
+                            val us = sib.subject.copy(sortOrder = idx)
+                            val gi = subjects.indexOfFirst { it.id == us.id }
+                            if (gi != -1) subjects[gi] = us
+                            changedSubjects.add(us)
+                        }
+                    }
+                }
+                if (changedFolders.isNotEmpty()) {
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFoldersOrder(changedFolders)
+                }
+                if (changedSubjects.isNotEmpty()) {
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistSubjectsOrder(changedSubjects)
+                }
+                if (target.parentFolderId != null) collapsedFolderIds[target.parentFolderId] = false
+            }
+            payload is DragPayload.Topic && target is DropTarget.Subject -> {
+                val maxOrder = (topics.filter { it.subjectId == target.subject.id }.maxOfOrNull { it.sortOrder } ?: -1) + 1
+                val tIdx = topics.indexOfFirst { it.id == payload.topic.id }
+                if (tIdx != -1) {
+                    val updatedTopic = topics[tIdx].copy(subjectId = target.subject.id, sortOrder = maxOrder)
+                    topics[tIdx] = updatedTopic
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistTopic(updatedTopic)
+                    for (nIdx in notes.indices) {
+                        val n = notes[nIdx]
+                        if (n.topicId == payload.topic.id) {
+                            AcademicWorkspaceState.updateNoteLinkAndTitle(
+                                noteId = n.id,
+                                newTitle = n.title,
+                                subject = target.subject,
+                                topic = updatedTopic
+                            )
+                        }
+                    }
+                    expandedSubjectIds[target.subject.id] = true
+                    if (selectedTopicId == payload.topic.id) {
+                        selectedSubjectId = target.subject.id
+                    }
+                }
+            }
+            payload is DragPayload.Topic && target is DropTarget.ReorderTopic -> {
+                val siblings = topics
+                    .filter { it.subjectId == target.subjectId }
+                    .sortedWith(compareBy<TopicUi> { it.sortOrder }.thenBy { it.title.lowercase() })
+                    .toMutableList()
+                val oldIdx = siblings.indexOfFirst { it.id == payload.topic.id }
+                if (oldIdx != -1) siblings.removeAt(oldIdx)
+                val adjustedIdx = if (oldIdx != -1 && oldIdx < target.targetIndex) target.targetIndex - 1 else target.targetIndex
+                val insertAt = adjustedIdx.coerceIn(0, siblings.size)
+                val movedTopic = payload.topic.copy(subjectId = target.subjectId)
+                siblings.add(insertAt, movedTopic)
+                val updatedSiblings = siblings.mapIndexed { i, t -> t.copy(sortOrder = i) }
+                for (ut in updatedSiblings) {
+                    val gi = topics.indexOfFirst { it.id == ut.id }
+                    if (gi != -1) topics[gi] = ut
+                }
+                com.lernspace.app.data.local.AcademicDatabaseManager.persistTopicsOrder(updatedSiblings)
+                if (payload.topic.subjectId != target.subjectId) {
+                    val targetSubj = subjects.find { it.id == target.subjectId }
+                    for (nIdx in notes.indices) {
+                        val n = notes[nIdx]
+                        if (n.topicId == payload.topic.id) {
+                            AcademicWorkspaceState.updateNoteLinkAndTitle(
+                                noteId = n.id,
+                                newTitle = n.title,
+                                subject = targetSubj,
+                                topic = movedTopic
+                            )
+                        }
+                    }
+                    if (selectedTopicId == payload.topic.id) {
+                        selectedSubjectId = target.subjectId
+                    }
+                }
+                expandedSubjectIds[target.subjectId] = true
+            }
+            payload is DragPayload.Note && target is DropTarget.Folder -> {
+                val targetSubject = subjects.find { it.id == target.folder.subjectId }
+                if (targetSubject != null) {
+                    AcademicWorkspaceState.updateNoteLinkAndTitle(
+                        noteId = payload.note.id,
+                        newTitle = payload.note.title,
+                        subject = targetSubject,
+                        topic = null,
+                        folderId = target.folder.id
+                    )
+                    expandedSubjectIds[targetSubject.id] = true
+                    collapsedFolderIds[target.folder.id] = false
+                }
+            }
+            payload is DragPayload.Note && target is DropTarget.Subject -> {
+                AcademicWorkspaceState.updateNoteLinkAndTitle(
+                    noteId = payload.note.id,
+                    newTitle = payload.note.title,
+                    subject = target.subject,
+                    topic = null,
+                    folderId = null
+                )
+                expandedSubjectIds[target.subject.id] = true
+            }
+            payload is DragPayload.Note && target is DropTarget.Topic -> {
+                val targetSubject = subjects.find { it.id == target.topic.subjectId }
+                AcademicWorkspaceState.updateNoteLinkAndTitle(
+                    noteId = payload.note.id,
+                    newTitle = payload.note.title,
+                    subject = targetSubject,
+                    topic = target.topic,
+                    folderId = null
+                )
+                if (targetSubject != null) {
+                    expandedSubjectIds[targetSubject.id] = true
+                }
+                expandedTopicIds[target.topic.id] = true
+            }
+        }
+        scrollLockRequest = Triple(savedIndex, savedOffset, (scrollLockRequest?.third ?: 0) + 1)
+    }
+
+    LaunchedEffect(scrollLockRequest) {
+        val req = scrollLockRequest ?: return@LaunchedEffect
+        val maxIndex = (treeRows.size - 1).coerceAtLeast(0)
+        treeListState.scrollToItem(req.first.coerceIn(0, maxIndex), req.second)
+        scrollLockRequest = null
+    }
+
+    val hoveredTarget = dragController.hoveredTarget
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .onGloballyPositioned { dragController.rootCoords = it }
+    ) {
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -199,7 +557,7 @@ fun LearningScreen(
                 .weight(1f),
             horizontalArrangement = Arrangement.spacedBy(18.dp)
         ) {
-            // ── Left Column: Enrolled Subjects List ───────────────────────────
+            // ── Left Column: Nested Folders & Subjects Sidebar ────────────────
             Column(
                 modifier = Modifier
                     .weight(0.75f)
@@ -207,70 +565,435 @@ fun LearningScreen(
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                val draggingRootEligible = dragController.activeDrag is DragPayload.Folder || dragController.activeDrag is DragPayload.Subject
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = "Subjects",
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = LernspaceDark
-                        )
-                        Text(
-                            text = "${subjects.size} courses",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = LernspaceTextSecondary
-                        )
-                    }
-                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
-
-                    if (subjects.isEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
-                            contentAlignment = Alignment.Center
-                        ) {
+                        Column {
                             Text(
-                                text = "Belum ada mata kuliah.\nKetuk '+ New Subject' untuk menambahkan.",
-                                color = LernspaceTextSecondary,
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                fontSize = 12.sp
+                                text = "Subjects",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceDark
+                            )
+                            Text(
+                                text = if (folders.isNotEmpty()) "${folders.size} folders • ${subjects.size} courses" else "${subjects.size} courses",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = LernspaceTextSecondary
                             )
                         }
-                    } else {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(subjects, key = { it.id }) { subject ->
-                                val isSelected = subject.id == selectedSubjectId
-                                val count = topics.count { it.subjectId == subject.id }
-                                val mastered = topics.count { it.subjectId == subject.id && (it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED) }
-                                val pct = if (count > 0) (mastered.toFloat() / count * 100).toInt() else 0
-
-                                SubjectCardItem(
-                                    subject = subject,
-                                    topicCount = count,
-                                    masteryPercent = pct,
-                                    isSelected = isSelected,
-                                    onClick = { selectedSubjectId = subject.id },
-                                    onChangeColor = { subjectToChangeColor = subject },
-                                    onDelete = {
-                                        subjects.remove(subject)
-                                        topics.removeAll { it.subjectId == subject.id }
-                                        notes.removeAll { it.subjectId == subject.id }
-                                        com.lernspace.app.data.local.AcademicDatabaseManager.deleteSubject(subject.id)
-                                        if (selectedSubjectId == subject.id) {
-                                            selectedSubjectId = subjects.firstOrNull()?.id ?: ""
-                                        }
-                                    }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = {
+                                    addFolderDefaultSubjectId = activeFolder?.subjectId
+                                    addFolderDefaultParentId = selectedFolderId ?: activeSubject?.folderId
+                                    showAddFolderDialog = true
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.CreateNewFolder,
+                                    contentDescription = "New Folder",
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    addSubjectDefaultFolderId = selectedFolderId ?: activeSubject?.folderId
+                                    showAddSubjectDialog = true
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Add,
+                                    contentDescription = "New Subject",
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(19.dp)
                                 )
                             }
                         }
                     }
+
+                    if (draggingRootEligible) {
+                        val isRootHovered = hoveredTarget is DropTarget.Root
+                        DisposableEffect("root_drop_zone") {
+                            onDispose { dragController.dropTargets.remove("root_drop_zone") }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .matchParentSize()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (isRootHovered) AccentBlue.copy(alpha = 0.16f) else Color.White)
+                                .border(
+                                    width = if (isRootHovered) 1.5.dp else 1.dp,
+                                    color = if (isRootHovered) AccentBlue else LernspaceBorder,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .onGloballyPositioned { coords ->
+                                    val root = dragController.rootCoords
+                                    if (root != null && root.isAttached && coords.isAttached) {
+                                        val tl = root.localPositionOf(coords, Offset.Zero)
+                                        dragController.dropTargets["root_drop_zone"] = DropTargetBounds(
+                                            DropTarget.Root,
+                                            Rect(tl, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                        )
+                                    }
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Home, null, tint = if (isRootHovered) AccentBlue else LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Drop here to move to Root",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isRootHovered) AccentBlue else LernspaceTextSecondary
+                            )
+                        }
+                    }
+                }
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+
+                if (subjects.isEmpty() && folders.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "Belum ada mata kuliah.\nKetuk '+ New Subject' atau '+ New Folder' untuk memulai.",
+                            color = LernspaceTextSecondary,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            fontSize = 12.sp
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        state = treeListState,
+                        modifier = Modifier.fillMaxSize(),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(
+                            items = treeRows,
+                            key = { item ->
+                                when (item) {
+                                    is LearningTreeItem.FolderNode -> "f_${item.folder.id}"
+                                    is LearningTreeItem.SubjectNode -> "s_${item.subject.id}"
+                                    is LearningTreeItem.TopicNode -> "t_${item.topic.id}"
+                                    is LearningTreeItem.NoteNode -> "n_${item.note.id}"
+                                }
+                            }
+                        ) { item ->
+                            val reorderGapHeight = when (dragController.activeDrag) {
+                                is DragPayload.Folder -> 66.dp
+                                is DragPayload.Subject -> 62.dp
+                                else -> 44.dp
+                            }
+                            when (item) {
+                                is LearningTreeItem.FolderNode -> {
+                                    val folder = item.folder
+                                    val isExpanded = collapsedFolderIds[folder.id] != true
+                                    val keyStr = "f_${folder.id}"
+                                    val isHovered = (hoveredTarget as? DropTarget.Folder)?.folder?.id == folder.id
+                                    val reorderHit = hoveredTarget as? DropTarget.ReorderUnified
+                                    val showTopGap = reorderHit?.anchorKey == keyStr && !reorderHit.isAfter
+                                    val showBottomGap = reorderHit?.anchorKey == keyStr && reorderHit.isAfter
+                                    val isBeingDragged = (dragController.activeDrag as? DragPayload.Folder)?.folder?.id == folder.id
+                                    Column(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(140),
+                                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                fadeOutSpec = null
+                                            )
+                                            .then(
+                                                rememberDropBoundsModifier(
+                                                    key = keyStr,
+                                                    controller = dragController,
+                                                    dropTarget = DropTarget.Folder(folder, item.siblingIndex)
+                                                )
+                                            )
+                                    ) {
+                                        AnimatedReorderGap(visible = showTopGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                        FolderTreeRowItem(
+                                            folder = folder,
+                                            depth = item.depth,
+                                            itemCount = item.itemCount,
+                                            isExpanded = isExpanded,
+                                            isSelected = selectedFolderId == folder.id,
+                                            isDropHovered = isHovered,
+                                            isDragging = isBeingDragged,
+                                            dragModifier = rememberDragGestureModifier(
+                                                key = keyStr,
+                                                controller = dragController,
+                                                payload = DragPayload.Folder(folder),
+                                                haptic = haptic,
+                                                canDrop = canDropPayload,
+                                                onDrop = executeDrop
+                                            ),
+                                            onToggleExpand = {
+                                                collapsedFolderIds[folder.id] = isExpanded
+                                            },
+                                            onClick = {
+                                                selectedFolderId = folder.id
+                                                selectedTopicId = null
+                                                if (!isExpanded) collapsedFolderIds[folder.id] = false
+                                            },
+                                            onAddSubfolder = {
+                                                collapsedFolderIds[folder.id] = false
+                                                addFolderDefaultSubjectId = folder.subjectId
+                                                addFolderDefaultParentId = folder.id
+                                                showAddFolderDialog = true
+                                            },
+                                            onAddSubjectHere = {
+                                                collapsedFolderIds[folder.id] = false
+                                                addSubjectDefaultFolderId = folder.id
+                                                showAddSubjectDialog = true
+                                            },
+                                            onEditFolder = { folderToEdit = folder },
+                                            onDeleteFolder = {
+                                                val reparentTo = folder.parentFolderId
+                                                folders.removeAll { it.id == folder.id }
+                                                for (i in folders.indices) {
+                                                    if (folders[i].parentFolderId == folder.id) {
+                                                        folders[i] = folders[i].copy(parentFolderId = reparentTo)
+                                                    }
+                                                }
+                                                for (i in subjects.indices) {
+                                                    if (subjects[i].folderId == folder.id) {
+                                                        subjects[i] = subjects[i].copy(folderId = reparentTo)
+                                                    }
+                                                }
+                                                com.lernspace.app.data.local.AcademicDatabaseManager.deleteLearningFolder(folder.id, reparentTo)
+                                                if (selectedFolderId == folder.id) {
+                                                    selectedFolderId = reparentTo
+                                                }
+                                            }
+                                        )
+                                        AnimatedReorderGap(visible = showBottomGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                    }
+                                }
+
+                                is LearningTreeItem.SubjectNode -> {
+                                    val subject = item.subject
+                                    val isSelected = activeFolder == null && activeTopic == null && subject.id == effectiveSubjectId
+                                    val count = topics.count { it.subjectId == subject.id }
+                                    val mastered = topics.count { it.subjectId == subject.id && (it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED) }
+                                    val pct = if (count > 0) (mastered.toFloat() / count * 100).toInt() else 0
+                                    val isExpanded = expandedSubjectIds[subject.id] == true
+                                    val keyStr = "s_${subject.id}"
+                                    val isHovered = (hoveredTarget as? DropTarget.Subject)?.subject?.id == subject.id
+                                    val reorderHit = hoveredTarget as? DropTarget.ReorderUnified
+                                    val showTopGap = reorderHit?.anchorKey == keyStr && !reorderHit.isAfter
+                                    val showBottomGap = reorderHit?.anchorKey == keyStr && reorderHit.isAfter
+                                    val isBeingDragged = (dragController.activeDrag as? DragPayload.Subject)?.subject?.id == subject.id
+
+                                    Column(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(140),
+                                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                fadeOutSpec = null
+                                            )
+                                            .then(
+                                                rememberDropBoundsModifier(
+                                                    key = keyStr,
+                                                    controller = dragController,
+                                                    dropTarget = DropTarget.Subject(subject, item.siblingIndex)
+                                                )
+                                            )
+                                    ) {
+                                        AnimatedReorderGap(visible = showTopGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                        SubjectCardItem(
+                                            subject = subject,
+                                            depth = item.depth,
+                                            topicCount = count,
+                                            masteryPercent = pct,
+                                            hasChildren = item.hasChildren,
+                                            isExpanded = isExpanded,
+                                            isSelected = isSelected,
+                                            isDropHovered = isHovered,
+                                            isDragging = isBeingDragged,
+                                            dragModifier = rememberDragGestureModifier(
+                                                key = keyStr,
+                                                controller = dragController,
+                                                payload = DragPayload.Subject(subject),
+                                                haptic = haptic,
+                                                canDrop = canDropPayload,
+                                                onDrop = executeDrop
+                                            ),
+                                            onToggleExpand = {
+                                                expandedSubjectIds[subject.id] = !isExpanded
+                                            },
+                                            onClick = {
+                                                selectedFolderId = null
+                                                selectedTopicId = null
+                                                selectedSubjectId = subject.id
+                                                if (item.hasChildren) {
+                                                    expandedSubjectIds[subject.id] = true
+                                                }
+                                            },
+                                            onMoveToFolder = { subjectToMove = subject },
+                                            onAddFolder = {
+                                                expandedSubjectIds[subject.id] = true
+                                                addFolderDefaultSubjectId = subject.id
+                                                addFolderDefaultParentId = null
+                                                showAddFolderDialog = true
+                                            },
+                                            onChangeColor = { subjectToChangeColor = subject },
+                                            onDelete = {
+                                                subjects.remove(subject)
+                                                topics.removeAll { it.subjectId == subject.id }
+                                                notes.removeAll { it.subjectId == subject.id }
+                                                com.lernspace.app.data.local.AcademicDatabaseManager.deleteSubject(subject.id)
+                                                if (selectedSubjectId == subject.id) {
+                                                    selectedSubjectId = subjects.firstOrNull()?.id ?: ""
+                                                    selectedTopicId = null
+                                                }
+                                            }
+                                        )
+                                        AnimatedReorderGap(visible = showBottomGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                    }
+                                }
+
+                                is LearningTreeItem.TopicNode -> {
+                                    val keyStr = "t_${item.topic.id}"
+                                    val isHovered = (hoveredTarget as? DropTarget.Topic)?.topic?.id == item.topic.id
+                                    val reorderHit = hoveredTarget as? DropTarget.ReorderTopic
+                                    val showTopGap = reorderHit?.anchorKey == keyStr && !reorderHit.isAfter
+                                    val showBottomGap = reorderHit?.anchorKey == keyStr && reorderHit.isAfter
+                                    val isBeingDragged = (dragController.activeDrag as? DragPayload.Topic)?.topic?.id == item.topic.id
+                                    Column(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(140),
+                                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                fadeOutSpec = null
+                                            )
+                                            .then(
+                                                rememberDropBoundsModifier(
+                                                    key = keyStr,
+                                                    controller = dragController,
+                                                    dropTarget = DropTarget.Topic(item.topic, item.siblingIndex)
+                                                )
+                                            )
+                                    ) {
+                                        AnimatedReorderGap(visible = showTopGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                        TopicTreeRowItem(
+                                            topic = item.topic,
+                                            subjectColor = item.subjectColor,
+                                            depth = item.depth,
+                                            noteCount = item.noteCount,
+                                            isExpanded = expandedTopicIds[item.topic.id] == true,
+                                            isSelected = activeTopic?.id == item.topic.id,
+                                            isDropHovered = isHovered,
+                                            isDragging = isBeingDragged,
+                                            dragModifier = rememberDragGestureModifier(
+                                                key = keyStr,
+                                                controller = dragController,
+                                                payload = DragPayload.Topic(item.topic, item.subjectColor),
+                                                haptic = haptic,
+                                                canDrop = canDropPayload,
+                                                onDrop = executeDrop
+                                            ),
+                                            onToggleExpand = {
+                                                val cur = expandedTopicIds[item.topic.id] == true
+                                                expandedTopicIds[item.topic.id] = !cur
+                                            },
+                                            onClick = {
+                                                selectedFolderId = null
+                                                selectedSubjectId = item.topic.subjectId
+                                                selectedTopicId = item.topic.id
+                                                if (item.noteCount > 0) {
+                                                    expandedTopicIds[item.topic.id] = true
+                                                }
+                                            }
+                                        )
+                                        AnimatedReorderGap(visible = showBottomGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                    }
+                                }
+
+                                is LearningTreeItem.NoteNode -> {
+                                    val keyStr = "n_${item.note.id}"
+                                    val isBeingDragged = (dragController.activeDrag as? DragPayload.Note)?.note?.id == item.note.id
+                                    Box(
+                                        modifier = Modifier.animateItem(
+                                            fadeInSpec = tween(140),
+                                            placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                            fadeOutSpec = null
+                                        )
+                                    ) {
+                                        NoteTreeRowItem(
+                                            note = item.note,
+                                            subjectColor = item.subjectColor,
+                                            depth = item.depth,
+                                            isDragging = isBeingDragged,
+                                            dragModifier = rememberDragGestureModifier(
+                                                key = keyStr,
+                                                controller = dragController,
+                                                payload = DragPayload.Note(item.note, item.subjectColor),
+                                                haptic = haptic,
+                                                canDrop = canDropPayload,
+                                                onDrop = executeDrop
+                                            ),
+                                            onClick = { AcademicWorkspaceState.openNoteEditor(item.note) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (draggingRootEligible) {
+                            item(key = "bottom_root_drop_slot") {
+                                val isBottomRootHovered = hoveredTarget is DropTarget.Root
+                                DisposableEffect("bottom_root_drop_zone") {
+                                    onDispose { dragController.dropTargets.remove("bottom_root_drop_zone") }
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 6.dp)
+                                        .height(52.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isBottomRootHovered) AccentBlue.copy(alpha = 0.14f) else LernspaceSurfaceLow)
+                                        .border(
+                                            width = if (isBottomRootHovered) 1.5.dp else 1.dp,
+                                            color = if (isBottomRootHovered) AccentBlue else LernspaceBorder,
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .onGloballyPositioned { coords ->
+                                            val root = dragController.rootCoords
+                                            if (root != null && root.isAttached && coords.isAttached) {
+                                                val tl = root.localPositionOf(coords, Offset.Zero)
+                                                dragController.dropTargets["bottom_root_drop_zone"] = DropTargetBounds(
+                                                    DropTarget.Root,
+                                                    Rect(tl, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+                                                )
+                                            }
+                                        }
+                                        .padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(Icons.Filled.Home, null, tint = if (isBottomRootHovered) AccentBlue else LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "Drop here to move out to Root",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isBottomRootHovered) AccentBlue else LernspaceTextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             VerticalDivider(
@@ -279,22 +1002,115 @@ fun LearningScreen(
                 color = LernspaceBorder
             )
 
-            // ── Right Column: Selected Subject Syllabus & Topics ──────────────
+            // ── Right Column: Folder Overview OR Selected Subject Syllabus ────
             Box(
                 modifier = Modifier
                     .weight(1.25f)
                     .fillMaxHeight()
                     .padding(vertical = 4.dp)
             ) {
-                if (activeSubject == null) {
+                if (activeFolder != null) {
+                    FolderOverviewPane(
+                        folder = activeFolder,
+                        allFolders = folders,
+                        allSubjects = subjects,
+                        allTopics = topics,
+                        allNotes = notes,
+                        onNavigateToFolder = { fId ->
+                            selectedFolderId = fId
+                            selectedTopicId = null
+                        },
+                        onSelectSubject = { subjId ->
+                            selectedFolderId = null
+                            selectedTopicId = null
+                            selectedSubjectId = subjId
+                            expandedSubjectIds[subjId] = true
+                        },
+                        onOpenNote = { note -> AcademicWorkspaceState.openNoteEditor(note) },
+                        onAddSubfolder = {
+                            collapsedFolderIds[activeFolder.id] = false
+                            addFolderDefaultSubjectId = activeFolder.subjectId
+                            addFolderDefaultParentId = activeFolder.id
+                            showAddFolderDialog = true
+                        },
+                        onAddSubject = {
+                            collapsedFolderIds[activeFolder.id] = false
+                            addSubjectDefaultFolderId = activeFolder.id
+                            showAddSubjectDialog = true
+                        },
+                        onCreateNoteInFolder = {
+                            val subj = subjects.find { it.id == activeFolder.subjectId }
+                            if (subj != null) {
+                                val newNote = AcademicWorkspaceState.createScratchpad("Untitled Note")
+                                val updated = AcademicWorkspaceState.updateNoteLinkAndTitle(
+                                    noteId = newNote.id,
+                                    newTitle = "Untitled Note",
+                                    subject = subj,
+                                    topic = null,
+                                    folderId = activeFolder.id
+                                )
+                                if (updated != null) {
+                                    AcademicWorkspaceState.openNoteEditor(updated)
+                                }
+                            }
+                        }
+                    )
+                } else if (activeTopic != null && activeSubject != null) {
+                    TopicExplorerPane(
+                        topic = activeTopic,
+                        subject = activeSubject,
+                        allFolders = folders,
+                        topicNotes = AcademicWorkspaceState.getNotesForTopic(activeTopic.id),
+                        allNotes = notes,
+                        onNavigateToFolder = { fId ->
+                            selectedFolderId = fId
+                            selectedTopicId = null
+                        },
+                        onBackToSubject = {
+                            selectedTopicId = null
+                        },
+                        onOpenNote = { note -> AcademicWorkspaceState.openNoteEditor(note) },
+                        onStatusChange = { newStatus ->
+                            AcademicWorkspaceState.updateTopicStatus(activeTopic.id, newStatus)
+                        },
+                        onEditTopic = { topicToEdit = activeTopic }
+                    )
+                } else if (activeSubject == null) {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("Select a subject to view its syllabus topics", color = LernspaceTextSecondary)
+                        Text("Select a folder or subject to view its syllabus topics", color = LernspaceTextSecondary)
                     }
                 } else {
                     Column(
                         modifier = Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
+                        val subjectFolderPath = remember(activeSubject.folderId, folders.toList()) {
+                            buildFolderBreadcrumbs(activeSubject.folderId, folders)
+                        }
+                        if (subjectFolderPath.isNotEmpty()) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                subjectFolderPath.forEachIndexed { idx, f ->
+                                    if (idx > 0) {
+                                        Text("/", fontSize = 12.sp, color = LernspaceTextSecondary)
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .clickable { selectedFolderId = f.id }
+                                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Folder, null, tint = f.color, modifier = Modifier.size(14.dp))
+                                        Text(f.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceTextSecondary)
+                                    }
+                                }
+                            }
+                        }
+
                         // 1. Subject Header & Mastery Progress Card
                         SubjectSummaryBanner(
                             subject = activeSubject,
@@ -303,6 +1119,12 @@ fun LearningScreen(
                             needsReviewCount = needsReviewCount,
                             masteryPercent = masteryPercent,
                             onAddTopic = { showAddTopicDialog = true },
+                            onAddFolder = {
+                                expandedSubjectIds[activeSubject.id] = true
+                                addFolderDefaultSubjectId = activeSubject.id
+                                addFolderDefaultParentId = null
+                                showAddFolderDialog = true
+                            },
                             onOpenWorkspace = { onNavigateToWorkspace?.invoke(activeSubject.id) }
                         )
 
@@ -367,8 +1189,13 @@ fun LearningScreen(
                             }
                         }
 
-                        // 3. Topics List with attached note cards!
-                        if (filteredTopics.isEmpty()) {
+                        // 3. Folders, Topics & Notes List
+                        val directSubjectNotes = notes.filter { it.subjectId == activeSubject.id && it.topicId == null && it.folderId == null }
+                        val subjectRootFolders = folders
+                            .filter { it.subjectId == activeSubject.id && it.parentFolderId == null }
+                            .sortedWith(compareBy<LearningFolderUi> { it.sortOrder }.thenBy { it.name.lowercase() })
+
+                        if (filteredTopics.isEmpty() && subjectRootFolders.isEmpty() && directSubjectNotes.isEmpty()) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -416,6 +1243,67 @@ fun LearningScreen(
                                     .weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
+                                if (subjectRootFolders.isNotEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Folders",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LernspaceTextSecondary
+                                        )
+                                    }
+                                    items(subjectRootFolders.chunked(2), key = { row -> "sf_" + row.joinToString("_") { it.id } }) { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            for (sf in pair) {
+                                                val noteCountInSf = notes.count { it.folderId == sf.id }
+                                                Row(
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(Color.White)
+                                                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                                                        .clickable {
+                                                            selectedFolderId = sf.id
+                                                            selectedTopicId = null
+                                                        }
+                                                        .padding(14.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(34.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(sf.color.copy(alpha = 0.14f)),
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(Icons.Filled.Folder, null, tint = sf.color, modifier = Modifier.size(18.dp))
+                                                    }
+                                                    Column(modifier = Modifier.weight(1f)) {
+                                                        Text(
+                                                            text = sf.name,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = LernspaceDark,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Text(
+                                                            text = "$noteCountInSf notes",
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = LernspaceTextSecondary
+                                                        )
+                                                    }
+                                                    Icon(Icons.Filled.ChevronRight, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                                 items(filteredTopics, key = { it.id }) { topic ->
                                     val index = subjectAllTopics.indexOfFirst { it.id == topic.id } + 1
                                     val topicNotes = AcademicWorkspaceState.getNotesForTopic(topic.id)
@@ -438,6 +1326,46 @@ fun LearningScreen(
                                             com.lernspace.app.data.local.AcademicDatabaseManager.deleteTopic(topic.id)
                                         }
                                     )
+                                }
+
+                                if (directSubjectNotes.isNotEmpty()) {
+                                    item {
+                                        Text(
+                                            text = "Notes in ${activeSubject.name}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LernspaceTextSecondary,
+                                            modifier = Modifier.padding(top = 6.dp)
+                                        )
+                                    }
+                                    items(directSubjectNotes.chunked(2), key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            for (note in pair) {
+                                                ExplorerNoteCard(
+                                                    note = note,
+                                                    accentColor = activeSubject.color,
+                                                    onClick = { AcademicWorkspaceState.openNoteEditor(note) },
+                                                    modifier = Modifier
+                                                        .weight(1f)
+                                                        .alpha(if ((dragController.activeDrag as? DragPayload.Note)?.note?.id == note.id) 0.45f else 1f)
+                                                        .then(
+                                                            rememberDragGestureModifier(
+                                                                key = "rn_${note.id}",
+                                                                controller = dragController,
+                                                                payload = DragPayload.Note(note, activeSubject.color),
+                                                                haptic = haptic,
+                                                                canDrop = canDropPayload,
+                                                                onDrop = executeDrop
+                                                            )
+                                                        )
+                                                )
+                                            }
+                                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
                                 }
                             }
 
@@ -486,23 +1414,116 @@ fun LearningScreen(
         }
     }
 
+    dragController.activeDrag?.let { payload ->
+        DragGhostOverlay(
+            payload = payload,
+            hoveredTarget = hoveredTarget,
+            positionProvider = { dragController.dragPositionInRoot }
+        )
+    }
+    }
+
     // ── Dialog: Add New Subject ───────────────────────────────────────────────
     if (showAddSubjectDialog) {
         AddSubjectDialog(
+            folders = folders,
+            initialFolderId = addSubjectDefaultFolderId,
             onDismiss = { showAddSubjectDialog = false },
-            onConfirm = { name, code, desc, color ->
+            onConfirm = { name, code, desc, color, folderId ->
                 val newId = UUID.randomUUID().toString()
                 val newSubject = SubjectUi(
                     id = newId,
                     name = name,
                     code = code,
                     description = desc,
-                    color = color
+                    color = color,
+                    folderId = folderId
                 )
                 subjects.add(newSubject)
                 com.lernspace.app.data.local.AcademicDatabaseManager.persistSubject(newSubject)
+                if (folderId != null) {
+                    collapsedFolderIds[folderId] = false
+                }
+                selectedFolderId = null
                 selectedSubjectId = newId
                 showAddSubjectDialog = false
+            }
+        )
+    }
+
+    // ── Dialog: Add Folder / Divider ──────────────────────────────────────────
+    if (showAddFolderDialog) {
+        CreateOrEditFolderDialog(
+            initialFolder = null,
+            initialParentId = addFolderDefaultParentId,
+            subjectId = addFolderDefaultSubjectId,
+            allFolders = folders,
+            onDismiss = { showAddFolderDialog = false },
+            onConfirm = { name, color, parentId ->
+                val newId = UUID.randomUUID().toString()
+                val newFolder = LearningFolderUi(
+                    id = newId,
+                    name = name,
+                    parentFolderId = parentId,
+                    subjectId = addFolderDefaultSubjectId,
+                    color = color,
+                    sortOrder = folders.size
+                )
+                folders.add(newFolder)
+                com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFolder(newFolder)
+                if (parentId != null) {
+                    collapsedFolderIds[parentId] = false
+                }
+                if (addFolderDefaultSubjectId != null) {
+                    expandedSubjectIds[addFolderDefaultSubjectId!!] = true
+                }
+                selectedFolderId = newId
+                showAddFolderDialog = false
+            }
+        )
+    }
+
+    // ── Dialog: Edit Folder / Divider ─────────────────────────────────────────
+    folderToEdit?.let { editing ->
+        CreateOrEditFolderDialog(
+            initialFolder = editing,
+            initialParentId = editing.parentFolderId,
+            subjectId = editing.subjectId,
+            allFolders = folders,
+            onDismiss = { folderToEdit = null },
+            onConfirm = { name, color, parentId ->
+                val idx = folders.indexOfFirst { it.id == editing.id }
+                if (idx != -1) {
+                    val updated = folders[idx].copy(
+                        name = name,
+                        color = color,
+                        parentFolderId = parentId
+                    )
+                    folders[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistLearningFolder(updated)
+                }
+                folderToEdit = null
+            }
+        )
+    }
+
+    // ── Dialog: Move Subject to Folder ────────────────────────────────────────
+    subjectToMove?.let { subj ->
+        MoveSubjectToFolderDialog(
+            subject = subj,
+            allFolders = folders,
+            onDismiss = { subjectToMove = null },
+            onConfirm = { targetFolderId ->
+                val idx = subjects.indexOfFirst { it.id == subj.id }
+                if (idx != -1) {
+                    val updated = subjects[idx].copy(folderId = targetFolderId)
+                    subjects[idx] = updated
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistSubject(updated)
+                    if (targetFolderId != null) {
+                        collapsedFolderIds[targetFolderId] = false
+                    }
+                }
+                subjectToMove = null
             }
         )
     }
@@ -569,15 +1590,1426 @@ fun LearningScreen(
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
+// DRAG-AND-DROP CONTROLLER & HELPERS (File Explorer Manage)
+// ─────────────────────────────────────────────────────────────────────────────
+private sealed class DragPayload {
+    data class Folder(val folder: LearningFolderUi) : DragPayload()
+    data class Subject(val subject: SubjectUi) : DragPayload()
+    data class Topic(val topic: TopicUi, val color: Color) : DragPayload()
+    data class Note(val note: NoteUiModel, val color: Color) : DragPayload()
+}
+
+private sealed class DropTarget {
+    data object Root : DropTarget()
+    data class Folder(val folder: LearningFolderUi, val siblingIndex: Int = 0) : DropTarget()
+    data class Subject(val subject: SubjectUi, val siblingIndex: Int = 0) : DropTarget()
+    data class Topic(val topic: TopicUi, val siblingIndex: Int = 0) : DropTarget()
+    data class ReorderUnified(val parentFolderId: String?, val targetIndex: Int, val anchorKey: String, val isAfter: Boolean) : DropTarget()
+    data class ReorderTopic(val subjectId: String, val targetIndex: Int, val anchorKey: String, val isAfter: Boolean) : DropTarget()
+}
+
+private data class DropTargetBounds(
+    val target: DropTarget,
+    val boundsInRoot: Rect
+)
+
+private class LearningDragController {
+    var rootCoords by mutableStateOf<LayoutCoordinates?>(null)
+    var activeDrag by mutableStateOf<DragPayload?>(null)
+    var dragStartPositionInRoot by mutableStateOf(Offset.Zero)
+    var dragPositionInRoot by mutableStateOf(Offset.Zero)
+    var hoveredTarget by mutableStateOf<DropTarget?>(null)
+    val dropTargets = HashMap<String, DropTargetBounds>()
+
+    fun findHoveredTarget(canDrop: (DragPayload?, DropTarget) -> Boolean): DropTarget? {
+        val drag = activeDrag ?: return null
+        val pos = dragPositionInRoot
+        val dx = pos.x - dragStartPositionInRoot.x
+        val dy = pos.y - dragStartPositionInRoot.y
+        if ((dx * dx + dy * dy) < 28f * 28f) return null
+        val currentHovered = hoveredTarget
+        val approxGapPx = when (drag) {
+            is DragPayload.Folder -> 150f
+            is DragPayload.Subject -> 140f
+            else -> 96f
+        }
+
+        for ((_, entry) in dropTargets) {
+            val rect = entry.boundsInRoot
+            if (!rect.contains(pos)) continue
+            val relY = ((pos.y - rect.top) / rect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val resolved: DropTarget = when (val base = entry.target) {
+                is DropTarget.Subject -> {
+                    if (drag is DragPayload.Folder || drag is DragPayload.Subject) {
+                        val keyStr = "s_${base.subject.id}"
+                        val prevReorder = currentHovered as? DropTarget.ReorderUnified
+                        val isAfter = when {
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx -> false
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx -> true
+                            else -> relY >= 0.5f
+                        }
+                        DropTarget.ReorderUnified(
+                            parentFolderId = base.subject.folderId,
+                            targetIndex = if (!isAfter) base.siblingIndex else base.siblingIndex + 1,
+                            anchorKey = keyStr,
+                            isAfter = isAfter
+                        )
+                    } else {
+                        base
+                    }
+                }
+                is DropTarget.Folder -> {
+                    if (drag is DragPayload.Folder || drag is DragPayload.Subject) {
+                        val keyStr = "f_${base.folder.id}"
+                        val prevReorder = currentHovered as? DropTarget.ReorderUnified
+                        when {
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx ->
+                                DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx ->
+                                DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
+                            relY < 0.18f ->
+                                DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
+                            relY > 0.82f ->
+                                DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
+                            else -> base
+                        }
+                    } else {
+                        base
+                    }
+                }
+                is DropTarget.Topic -> {
+                    if (drag is DragPayload.Topic) {
+                        val keyStr = "t_${base.topic.id}"
+                        val prevReorder = currentHovered as? DropTarget.ReorderTopic
+                        val isAfter = when {
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx -> false
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx -> true
+                            else -> relY >= 0.5f
+                        }
+                        DropTarget.ReorderTopic(
+                            subjectId = base.topic.subjectId,
+                            targetIndex = if (!isAfter) base.siblingIndex else base.siblingIndex + 1,
+                            anchorKey = keyStr,
+                            isAfter = isAfter
+                        )
+                    } else {
+                        base
+                    }
+                }
+                else -> base
+            }
+            if (canDrop(drag, resolved)) {
+                return resolved
+            }
+        }
+        return null
+    }
+
+    fun refreshHoveredTarget(canDrop: (DragPayload?, DropTarget) -> Boolean) {
+        val next = findHoveredTarget(canDrop)
+        if (hoveredTarget != next) {
+            hoveredTarget = next
+        }
+    }
+}
+
+@Composable
+private fun AnimatedReorderGap(
+    visible: Boolean,
+    depth: Int,
+    targetHeight: androidx.compose.ui.unit.Dp
+) {
+    val gapHeight by animateDpAsState(
+        targetValue = if (visible) targetHeight else 0.dp,
+        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        label = "reorder_gap"
+    )
+    if (gapHeight > 0.dp) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp)
+                .height(gapHeight)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFFF1F5F9))
+                .border(1.5.dp, Color(0xFF94A3B8), RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "Place here",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF64748B)
+            )
+        }
+    }
+}
+
+@Composable
+private fun rememberDropBoundsModifier(
+    key: String,
+    controller: LearningDragController,
+    dropTarget: DropTarget
+): Modifier {
+    DisposableEffect(key) {
+        onDispose { controller.dropTargets.remove(key) }
+    }
+    val latestDropTarget by rememberUpdatedState(dropTarget)
+    return Modifier.onGloballyPositioned { coords ->
+        val root = controller.rootCoords
+        if (root != null && root.isAttached && coords.isAttached) {
+            val topLeft = root.localPositionOf(coords, Offset.Zero)
+            val rect = Rect(topLeft, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
+            controller.dropTargets[key] = DropTargetBounds(latestDropTarget, rect)
+        }
+    }
+}
+
+@Composable
+private fun rememberDragGestureModifier(
+    key: String,
+    controller: LearningDragController,
+    payload: DragPayload,
+    haptic: HapticFeedback,
+    canDrop: (DragPayload?, DropTarget) -> Boolean,
+    onDrop: (DragPayload, DropTarget) -> Unit
+): Modifier {
+    var itemCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val latestPayload by rememberUpdatedState(payload)
+    val latestCanDrop by rememberUpdatedState(canDrop)
+    val latestOnDrop by rememberUpdatedState(onDrop)
+
+    return Modifier
+        .onGloballyPositioned { itemCoords = it }
+        .pointerInput(key) {
+            detectDragGesturesAfterLongPress(
+                onDragStart = { localOffset ->
+                    val root = controller.rootCoords ?: return@detectDragGesturesAfterLongPress
+                    val item = itemCoords ?: return@detectDragGesturesAfterLongPress
+                    if (!root.isAttached || !item.isAttached) return@detectDragGesturesAfterLongPress
+                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                    val startPos = root.localPositionOf(item, localOffset)
+                    controller.activeDrag = latestPayload
+                    controller.dragStartPositionInRoot = startPos
+                    controller.dragPositionInRoot = startPos
+                    controller.hoveredTarget = null
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    val root = controller.rootCoords
+                    val item = itemCoords
+                    if (root != null && root.isAttached && item != null && item.isAttached) {
+                        controller.dragPositionInRoot = root.localPositionOf(item, change.position)
+                    } else {
+                        controller.dragPositionInRoot += dragAmount
+                    }
+                    controller.refreshHoveredTarget(latestCanDrop)
+                },
+                onDragEnd = {
+                    val currentPayload = controller.activeDrag
+                    val target = controller.findHoveredTarget(latestCanDrop)
+                    controller.hoveredTarget = null
+                    controller.activeDrag = null
+                    if (currentPayload != null && target != null) {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnDrop(currentPayload, target)
+                    }
+                },
+                onDragCancel = {
+                    controller.hoveredTarget = null
+                    controller.activeDrag = null
+                }
+            )
+        }
+}
+
+@Composable
+private fun DragGhostOverlay(
+    payload: DragPayload,
+    hoveredTarget: DropTarget?,
+    positionProvider: () -> Offset
+) {
+    val (title, tint) = when (payload) {
+        is DragPayload.Folder -> payload.folder.name to payload.folder.color
+        is DragPayload.Subject -> payload.subject.name to payload.subject.color
+        is DragPayload.Topic -> payload.topic.title to payload.color
+        is DragPayload.Note -> payload.note.title to payload.color
+    }
+    val targetHint = when (hoveredTarget) {
+        is DropTarget.Root -> "Move to Root"
+        is DropTarget.Folder -> "Move to ${hoveredTarget.folder.name}"
+        is DropTarget.Subject -> "Move to ${hoveredTarget.subject.name}"
+        is DropTarget.Topic -> "Move to ${hoveredTarget.topic.title}"
+        is DropTarget.ReorderUnified -> if (hoveredTarget.parentFolderId == null) "Place at Root" else "Reorder here"
+        is DropTarget.ReorderTopic -> "Reorder here"
+        null -> null
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = Color.White,
+        shadowElevation = 8.dp,
+        border = androidx.compose.foundation.BorderStroke(
+            1.5.dp,
+            if (targetHint != null) AccentBlue else LernspaceBorder
+        ),
+        modifier = Modifier
+            .offset {
+                val pos = positionProvider()
+                IntOffset(
+                    x = (pos.x + 18f).roundToInt(),
+                    y = (pos.y - 42f).roundToInt().coerceAtLeast(0)
+                )
+            }
+            .widthIn(min = 160.dp, max = 280.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(tint)
+            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (targetHint != null) {
+                    Text(
+                        text = targetHint,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = AccentBlue,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// TREE MODEL & HELPERS (Notability-style nested folders + subjects)
+// ─────────────────────────────────────────────────────────────────────────────
+private sealed class LearningTreeItem {
+    data class FolderNode(
+        val folder: LearningFolderUi,
+        val depth: Int,
+        val itemCount: Int,
+        val siblingIndex: Int
+    ) : LearningTreeItem()
+
+    data class SubjectNode(
+        val subject: SubjectUi,
+        val depth: Int,
+        val hasChildren: Boolean,
+        val siblingIndex: Int
+    ) : LearningTreeItem()
+
+    data class TopicNode(
+        val topic: TopicUi,
+        val subjectColor: Color,
+        val depth: Int,
+        val noteCount: Int,
+        val siblingIndex: Int
+    ) : LearningTreeItem()
+
+    data class NoteNode(
+        val note: NoteUiModel,
+        val subjectColor: Color,
+        val depth: Int
+    ) : LearningTreeItem()
+}
+
+private fun countSubjectsInSubtree(
+    folderId: String,
+    folders: List<LearningFolderUi>,
+    subjects: List<SubjectUi>,
+    visited: MutableSet<String> = HashSet()
+): Int {
+    if (!visited.add(folderId)) return 0
+    var total = subjects.count { it.folderId == folderId }
+    for (child in folders) {
+        if (child.subjectId == null && child.parentFolderId == folderId) {
+            total += countSubjectsInSubtree(child.id, folders, subjects, visited)
+        }
+    }
+    return total
+}
+
+private sealed class UnifiedTreeSibling(val sortOrder: Int, val name: String, val key: String) {
+    class FolderItem(val folder: LearningFolderUi) : UnifiedTreeSibling(folder.sortOrder, folder.name, "f_${folder.id}")
+    class SubjectItem(val subject: SubjectUi) : UnifiedTreeSibling(subject.sortOrder, subject.name, "s_${subject.id}")
+}
+
+private fun getUnifiedSiblings(
+    parentId: String?,
+    folderIds: Set<String>,
+    folders: List<LearningFolderUi>,
+    subjects: List<SubjectUi>
+): List<UnifiedTreeSibling> {
+    val childFolders = folders
+        .filter { f ->
+            f.subjectId == null && run {
+                val effectiveParent = if (f.parentFolderId != null && f.parentFolderId in folderIds) f.parentFolderId else null
+                effectiveParent == parentId
+            }
+        }
+        .map { UnifiedTreeSibling.FolderItem(it) }
+    val childSubjects = subjects
+        .filter { s ->
+            val effectiveFolder = if (s.folderId != null && s.folderId in folderIds) s.folderId else null
+            effectiveFolder == parentId
+        }
+        .map { UnifiedTreeSibling.SubjectItem(it) }
+    return (childFolders + childSubjects)
+        .sortedWith(compareBy<UnifiedTreeSibling> { it.sortOrder }.thenBy { it.name.lowercase() })
+}
+
+private fun maxUnifiedSortOrder(
+    parentId: String?,
+    folders: List<LearningFolderUi>,
+    subjects: List<SubjectUi>
+): Int {
+    val maxF = folders.filter { it.subjectId == null && it.parentFolderId == parentId }.maxOfOrNull { it.sortOrder } ?: -1
+    val maxS = subjects.filter { it.folderId == parentId }.maxOfOrNull { it.sortOrder } ?: -1
+    return maxOf(maxF, maxS)
+}
+
+private fun buildLearningTreeRows(
+    folders: List<LearningFolderUi>,
+    subjects: List<SubjectUi>,
+    topics: List<TopicUi>,
+    notes: List<NoteUiModel>,
+    collapsedFolderIds: Map<String, Boolean>,
+    expandedSubjectIds: Map<String, Boolean>,
+    expandedTopicIds: Map<String, Boolean>
+): List<LearningTreeItem> {
+    val result = mutableListOf<LearningTreeItem>()
+    val outerFolderIds = folders.filter { it.subjectId == null }.mapTo(HashSet()) { it.id }
+    val visited = HashSet<String>()
+
+    fun countNotesInSubjectFolder(folderId: String, subjectId: String, guard: MutableSet<String> = HashSet()): Int {
+        if (!guard.add(folderId)) return 0
+        var total = notes.count { it.subjectId == subjectId && it.folderId == folderId }
+        for (child in folders) {
+            if (child.subjectId == subjectId && child.parentFolderId == folderId) {
+                total += countNotesInSubjectFolder(child.id, subjectId, guard)
+            }
+        }
+        return total
+    }
+
+    fun appendSubjectFolders(subject: SubjectUi, parentFolderId: String?, depth: Int, folderVisited: MutableSet<String>) {
+        val childFolders = folders
+            .filter { it.subjectId == subject.id && it.parentFolderId == parentFolderId }
+            .sortedWith(compareBy<LearningFolderUi> { it.sortOrder }.thenBy { it.name.lowercase() })
+        childFolders.forEachIndexed { idx, folder ->
+            if (!folderVisited.add(folder.id)) return@forEachIndexed
+            val noteCount = countNotesInSubjectFolder(folder.id, subject.id)
+            result.add(LearningTreeItem.FolderNode(folder, depth, noteCount, idx))
+            if (collapsedFolderIds[folder.id] != true) {
+                appendSubjectFolders(subject, folder.id, depth + 1, folderVisited)
+                val folderNotes = notes.filter { it.subjectId == subject.id && it.folderId == folder.id && it.topicId == null }
+                for (note in folderNotes) {
+                    result.add(LearningTreeItem.NoteNode(note, subject.color, depth + 1))
+                }
+            }
+        }
+    }
+
+    fun appendChildren(parentId: String?, depth: Int) {
+        val unifiedSiblings = getUnifiedSiblings(parentId, outerFolderIds, folders, subjects)
+        unifiedSiblings.forEachIndexed { siblingIdx, sib ->
+            when (sib) {
+                is UnifiedTreeSibling.FolderItem -> {
+                    val folder = sib.folder
+                    if (!visited.add(folder.id)) return@forEachIndexed
+                    val count = countSubjectsInSubtree(folder.id, folders, subjects)
+                    result.add(LearningTreeItem.FolderNode(folder, depth, count, siblingIdx))
+                    if (collapsedFolderIds[folder.id] != true) {
+                        appendChildren(folder.id, depth + 1)
+                    }
+                }
+                is UnifiedTreeSibling.SubjectItem -> {
+                    val subject = sib.subject
+                    val subjectFolders = folders.filter { it.subjectId == subject.id }
+                    val subjectTopics = topics
+                        .filter { it.subjectId == subject.id }
+                        .sortedWith(compareBy<TopicUi> { it.sortOrder }.thenBy { it.title.lowercase() })
+                    val directNotes = notes.filter { it.subjectId == subject.id && it.topicId == null && it.folderId == null }
+                    val hasChildren = subjectFolders.isNotEmpty() || subjectTopics.isNotEmpty() || directNotes.isNotEmpty()
+                    result.add(LearningTreeItem.SubjectNode(subject, depth, hasChildren, siblingIdx))
+                    if (hasChildren && expandedSubjectIds[subject.id] == true) {
+                        appendSubjectFolders(subject, null, depth + 1, HashSet())
+                        subjectTopics.forEachIndexed { tIdx, topic ->
+                            val topicNotes = notes.filter { it.topicId == topic.id }
+                            result.add(LearningTreeItem.TopicNode(topic, subject.color, depth + 1, topicNotes.size, tIdx))
+                            if (topicNotes.isNotEmpty() && expandedTopicIds[topic.id] == true) {
+                                for (note in topicNotes) {
+                                    result.add(LearningTreeItem.NoteNode(note, subject.color, depth + 2))
+                                }
+                            }
+                        }
+                        for (note in directNotes) {
+                            result.add(LearningTreeItem.NoteNode(note, subject.color, depth + 1))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    appendChildren(parentId = null, depth = 0)
+    return result
+}
+
+private fun buildFolderBreadcrumbs(
+    folderId: String?,
+    folders: List<LearningFolderUi>
+): List<LearningFolderUi> {
+    val path = mutableListOf<LearningFolderUi>()
+    val visited = HashSet<String>()
+    var currentId = folderId
+    while (currentId != null && visited.add(currentId)) {
+        val f = folders.find { it.id == currentId } ?: break
+        path.add(f)
+        currentId = f.parentFolderId
+    }
+    return path.reversed()
+}
+
+private fun collectDescendantFolderIds(
+    rootFolderId: String,
+    folders: List<LearningFolderUi>,
+    out: MutableSet<String> = HashSet()
+): Set<String> {
+    if (!out.add(rootFolderId)) return out
+    for (f in folders) {
+        if (f.parentFolderId == rootFolderId) {
+            collectDescendantFolderIds(f.id, folders, out)
+        }
+    }
+    return out
+}
+
+@Composable
+private fun FolderTreeRowItem(
+    folder: LearningFolderUi,
+    depth: Int,
+    itemCount: Int,
+    isExpanded: Boolean,
+    isSelected: Boolean,
+    isDropHovered: Boolean = false,
+    isDragging: Boolean = false,
+    dragModifier: Modifier = Modifier,
+    onToggleExpand: () -> Unit,
+    onClick: () -> Unit,
+    onAddSubfolder: () -> Unit,
+    onAddSubjectHere: () -> Unit,
+    onEditFolder: () -> Unit,
+    onDeleteFolder: () -> Unit
+) {
+    var showMenu by remember { mutableStateOf(false) }
+
+    val isTopLevel = depth == 0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp, top = if (isTopLevel) 2.dp else 0.dp, bottom = if (isTopLevel) 2.dp else 0.dp)
+            .alpha(if (isDragging) 0.45f else 1f)
+            .clip(RoundedCornerShape(if (isTopLevel) 10.dp else 8.dp))
+            .background(
+                when {
+                    isDropHovered -> AccentBlue.copy(alpha = 0.14f)
+                    isSelected -> LernspaceSurfaceLow
+                    isTopLevel -> Color.White
+                    else -> Color.Transparent
+                }
+            )
+            .then(
+                when {
+                    isDropHovered -> Modifier.border(1.5.dp, AccentBlue, RoundedCornerShape(if (isTopLevel) 10.dp else 8.dp))
+                    isTopLevel -> Modifier.border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                    else -> Modifier
+                }
+            )
+            .then(dragModifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (isTopLevel) 8.dp else 6.dp, vertical = if (isTopLevel) 10.dp else 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (isTopLevel) 8.dp else 6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.size(22.dp)
+            ) {
+                Icon(
+                    imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = LernspaceTextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .size(if (isTopLevel) 42.dp else 30.dp)
+                    .clip(RoundedCornerShape(if (isTopLevel) 9.dp else 6.dp))
+                    .background(folder.color.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (isExpanded) Icons.Filled.FolderOpen else Icons.Filled.Folder,
+                    contentDescription = null,
+                    tint = folder.color,
+                    modifier = Modifier.size(if (isTopLevel) 22.dp else 16.dp)
+                )
+            }
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = folder.name,
+                    fontSize = if (isTopLevel) 15.sp else 13.5.sp,
+                    fontWeight = if (isTopLevel || isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = LernspaceDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (isTopLevel) {
+                    Text(
+                        text = if (itemCount > 0) "$itemCount courses inside" else "Empty folder",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = LernspaceTextSecondary,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (itemCount > 0) {
+                Text(
+                    text = itemCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LernspaceTextSecondary,
+                    modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+            Box {
+                IconButton(
+                    onClick = { showMenu = true },
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_fn_more),
+                        contentDescription = "Folder Options",
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+                DropdownMenu(
+                    expanded = showMenu,
+                    onDismissRequest = { showMenu = false }
+                ) {
+                    DropdownMenuItem(
+                        text = { Text("New Subfolder") },
+                        leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                        onClick = { showMenu = false; onAddSubfolder() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("New Subject Here") },
+                        leadingIcon = { Icon(Icons.Filled.Add, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                        onClick = { showMenu = false; onAddSubjectHere() }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Edit Folder") },
+                        leadingIcon = { Icon(Icons.Filled.Edit, null, tint = LernspaceDark, modifier = Modifier.size(16.dp)) },
+                        onClick = { showMenu = false; onEditFolder() }
+                    )
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = { Text("Delete Folder", color = Color(0xFFEF4444)) },
+                        leadingIcon = { Icon(Icons.Filled.Delete, null, tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp)) },
+                        onClick = { showMenu = false; onDeleteFolder() }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FolderOverviewPane(
+    folder: LearningFolderUi,
+    allFolders: List<LearningFolderUi>,
+    allSubjects: List<SubjectUi>,
+    allTopics: List<TopicUi>,
+    allNotes: List<NoteUiModel>,
+    onNavigateToFolder: (String) -> Unit,
+    onSelectSubject: (String) -> Unit,
+    onOpenNote: (NoteUiModel) -> Unit,
+    onAddSubfolder: () -> Unit,
+    onAddSubject: () -> Unit,
+    onCreateNoteInFolder: () -> Unit
+) {
+    val breadcrumbs = remember(folder.id, allFolders.toList()) {
+        buildFolderBreadcrumbs(folder.id, allFolders)
+    }
+    val childFolders = allFolders
+        .filter { it.parentFolderId == folder.id }
+        .sortedWith(compareBy<LearningFolderUi> { it.sortOrder }.thenBy { it.name.lowercase() })
+    val isSubjectFolder = folder.subjectId != null
+    val childSubjects = if (isSubjectFolder) emptyList() else allSubjects.filter { it.folderId == folder.id }
+    val folderNotes = if (isSubjectFolder) allNotes.filter { it.folderId == folder.id } else emptyList()
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        if (breadcrumbs.size > 1) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                breadcrumbs.forEachIndexed { idx, crumb ->
+                    if (idx > 0) Text("/", fontSize = 12.sp, color = LernspaceTextSecondary)
+                    Text(
+                        text = crumb.name,
+                        fontSize = 12.sp,
+                        fontWeight = if (crumb.id == folder.id) FontWeight.Bold else FontWeight.Medium,
+                        color = if (crumb.id == folder.id) LernspaceDark else LernspaceTextSecondary,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable(enabled = crumb.id != folder.id) { onNavigateToFolder(crumb.id) }
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        // Folder Header Banner
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(LernspaceSurfaceLow)
+                .border(1.dp, LernspaceBorder, RoundedCornerShape(12.dp))
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(folder.color.copy(alpha = 0.15f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.FolderOpen, null, tint = folder.color, modifier = Modifier.size(24.dp))
+                }
+                Column {
+                    Text(
+                        text = folder.name,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
+                    )
+                    Text(
+                        text = if (isSubjectFolder) {
+                            "${childFolders.size} subfolders • ${folderNotes.size} notes"
+                        } else {
+                            "${childFolders.size} subfolders • ${childSubjects.size} subjects"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        color = LernspaceTextSecondary
+                    )
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = onAddSubfolder,
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.CreateNewFolder, null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("Subfolder", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                }
+                Button(
+                    onClick = if (isSubjectFolder) onCreateNoteInFolder else onAddSubject,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(if (isSubjectFolder) "Note" else "Subject", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (childFolders.isEmpty() && childSubjects.isEmpty() && folderNotes.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Folder ini masih kosong.\nTambahkan subfolder atau mata kuliah di atas.",
+                    color = LernspaceTextSecondary,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                    fontSize = 13.sp
+                )
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (childFolders.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Subfolders",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                    items(childFolders.chunked(2), key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            for (sub in pair) {
+                                val count = countSubjectsInSubtree(sub.id, allFolders, allSubjects)
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                                        .clickable { onNavigateToFolder(sub.id) }
+                                        .padding(14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(sub.color.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Filled.Folder, null, tint = sub.color, modifier = Modifier.size(18.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = sub.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LernspaceDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (isSubjectFolder) {
+                                                "${allNotes.count { it.folderId == sub.id }} notes"
+                                            } else {
+                                                "$count subjects"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = LernspaceTextSecondary
+                                        )
+                                    }
+                                    Icon(Icons.Filled.ChevronRight, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+
+                if (childSubjects.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Subjects",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextSecondary,
+                            modifier = Modifier.padding(top = if (childFolders.isNotEmpty()) 6.dp else 0.dp)
+                        )
+                    }
+                    items(childSubjects.chunked(2), key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            for (subj in pair) {
+                                val subjTopics = allTopics.filter { it.subjectId == subj.id }
+                                val mastered = subjTopics.count { it.status == TopicStatus.COMFORTABLE || it.status == TopicStatus.MASTERED }
+                                val pct = if (subjTopics.isNotEmpty()) (mastered * 100f / subjTopics.size).toInt() else 0
+                                val noteCount = allNotes.count { it.subjectId == subj.id }
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color.White)
+                                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                                        .clickable { onSelectSubject(subj.id) }
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(10.dp)
+                                                .clip(CircleShape)
+                                                .background(subj.color)
+                                        )
+                                        Text(
+                                            text = subj.name,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LernspaceDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                    Text(
+                                        text = "${subj.code.ifBlank { "Course" }} • ${subjTopics.size} topics • $noteCount notes",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = LernspaceTextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    LinearProgressIndicator(
+                                        progress = { pct / 100f },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(4.dp)
+                                            .clip(RoundedCornerShape(2.dp)),
+                                        color = subj.color,
+                                        trackColor = Color(0xFFE2E8F0)
+                                    )
+                                }
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+                if (folderNotes.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Notes",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextSecondary,
+                            modifier = Modifier.padding(top = if (childFolders.isNotEmpty()) 6.dp else 0.dp)
+                        )
+                    }
+                    items(folderNotes.chunked(2), key = { row -> "fn_" + row.joinToString("_") { it.id } }) { pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            for (note in pair) {
+                                ExplorerNoteCard(
+                                    note = note,
+                                    accentColor = folder.color,
+                                    onClick = { onOpenNote(note) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// COMPONENT: Topic & Note Tree Rows + Topic Explorer & Note Card
+// ─────────────────────────────────────────────────────────────────────────────
+@Composable
+private fun TopicTreeRowItem(
+    topic: TopicUi,
+    subjectColor: Color,
+    depth: Int,
+    noteCount: Int,
+    isExpanded: Boolean = false,
+    isSelected: Boolean,
+    isDropHovered: Boolean = false,
+    isDragging: Boolean = false,
+    dragModifier: Modifier = Modifier,
+    onToggleExpand: () -> Unit = {},
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp)
+            .alpha(if (isDragging) 0.45f else 1f)
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                when {
+                    isDropHovered -> AccentBlue.copy(alpha = 0.14f)
+                    isSelected -> LernspaceSurfaceLow
+                    else -> Color.Transparent
+                }
+            )
+            .then(
+                if (isDropHovered) Modifier.border(1.5.dp, AccentBlue, RoundedCornerShape(8.dp))
+                else Modifier
+            )
+            .then(dragModifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.weight(1f)
+        ) {
+            if (noteCount > 0) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onToggleExpand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = if (isExpanded) "Collapse topic" else "Expand topic",
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(4.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .clip(CircleShape)
+                    .background(topic.status.chipFg.takeIf { topic.status != TopicStatus.NOT_STARTED } ?: subjectColor.copy(alpha = 0.5f))
+            )
+            Text(
+                text = topic.title,
+                style = MaterialTheme.typography.bodySmall,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                color = LernspaceDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        if (noteCount > 0) {
+            Text(
+                text = noteCount.toString(),
+                style = MaterialTheme.typography.labelSmall,
+                color = LernspaceTextSecondary,
+                modifier = Modifier.padding(start = 6.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NoteTreeRowItem(
+    note: NoteUiModel,
+    subjectColor: Color,
+    depth: Int,
+    isDragging: Boolean = false,
+    dragModifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp)
+            .alpha(if (isDragging) 0.45f else 1f)
+            .clip(RoundedCornerShape(8.dp))
+            .then(dragModifier)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Icon(
+            painter = painterResource(R.drawable.ic_fn_note),
+            contentDescription = null,
+            tint = subjectColor,
+            modifier = Modifier.size(14.dp)
+        )
+        Text(
+            text = note.title,
+            style = MaterialTheme.typography.bodySmall,
+            color = LernspaceTextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+    }
+}
+
+@Composable
+private fun ExplorerNoteCard(
+    note: NoteUiModel,
+    accentColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color.White)
+            .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(accentColor.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_fn_note),
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = note.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LernspaceDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = note.date,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LernspaceTextSecondary,
+                    maxLines = 1
+                )
+            }
+        }
+        if (note.snippet.isNotBlank()) {
+            Text(
+                text = note.snippet,
+                style = MaterialTheme.typography.bodySmall,
+                color = LernspaceTextSecondary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun TopicExplorerPane(
+    topic: TopicUi,
+    subject: SubjectUi,
+    allFolders: List<LearningFolderUi>,
+    topicNotes: List<NoteUiModel>,
+    allNotes: List<NoteUiModel>,
+    onNavigateToFolder: (String) -> Unit,
+    onBackToSubject: () -> Unit,
+    onOpenNote: (NoteUiModel) -> Unit,
+    onStatusChange: (TopicStatus) -> Unit,
+    onEditTopic: () -> Unit
+) {
+    var showNewNoteDialog by remember { mutableStateOf(false) }
+    var showLinkNoteDialog by remember { mutableStateOf(false) }
+    val folderPath = remember(subject.folderId, allFolders.toList()) {
+        buildFolderBreadcrumbs(subject.folderId, allFolders)
+    }
+
+    Column(
+        modifier = Modifier.fillMaxSize(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Breadcrumbs: Folder / Subject / Topic
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            folderPath.forEach { f ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable { onNavigateToFolder(f.id) }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Icon(Icons.Filled.Folder, null, tint = f.color, modifier = Modifier.size(14.dp))
+                    Text(f.name, fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceTextSecondary)
+                }
+                Text("/", fontSize = 12.sp, color = LernspaceTextSecondary)
+            }
+            Text(
+                text = subject.name,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
+                color = LernspaceTextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onBackToSubject)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+            Text("/", fontSize = 12.sp, color = LernspaceTextSecondary)
+            Text(
+                text = topic.title,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
+        }
+
+        // Topic Header Card
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(LernspaceSurfaceLow)
+                .border(1.dp, LernspaceBorder, RoundedCornerShape(12.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = topic.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
+                    )
+                    if (topic.description.isNotBlank()) {
+                        Text(
+                            text = topic.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onEditTopic,
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Edit, null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Edit", fontSize = 12.sp, color = LernspaceDark)
+                    }
+                    OutlinedButton(
+                        onClick = { showLinkNoteDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Link, null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Link Note", fontSize = 12.sp, color = LernspaceDark)
+                    }
+                    Button(
+                        onClick = { showNewNoteDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = subject.color, contentColor = Color.White),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("New Note", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(TopicStatus.values()) { st ->
+                    FilterChip(
+                        selected = topic.status == st,
+                        onClick = { onStatusChange(st) },
+                        label = { Text(st.label, fontSize = 11.5.sp) },
+                        leadingIcon = { st.icon() },
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                }
+            }
+        }
+
+        // Notes inside this Topic
+        if (topicNotes.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .border(1.dp, LernspaceBorder, RoundedCornerShape(12.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Belum ada catatan di topik ini",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = LernspaceTextSecondary
+                    )
+                    Button(
+                        onClick = { showNewNoteDialog = true },
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = subject.color)
+                    ) {
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Buat Catatan Pertama")
+                    }
+                }
+            }
+        } else {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                items(topicNotes.chunked(2), key = { row -> row.joinToString("_") { it.id } }) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        for (note in pair) {
+                            ExplorerNoteCard(
+                                note = note,
+                                accentColor = subject.color,
+                                onClick = { onOpenNote(note) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (pair.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewNoteDialog) {
+        com.lernspace.app.ui.workspace.components.CreateTopicNoteDialog(
+            subjectName = subject.name,
+            topicTitle = topic.title,
+            subjectColor = subject.color,
+            onDismiss = { showNewNoteDialog = false },
+            onConfirm = { customTitle, paperStyle, canvasType, isDarkPaper ->
+                showNewNoteDialog = false
+                val newNote = AcademicWorkspaceState.createNoteForTopic(
+                    subject = subject,
+                    topic = topic,
+                    paperStyle = paperStyle,
+                    canvasType = canvasType,
+                    isDarkPaper = isDarkPaper,
+                    customTitle = customTitle
+                )
+                AcademicWorkspaceState.openNoteEditor(newNote)
+            }
+        )
+    }
+
+    if (showLinkNoteDialog) {
+        com.lernspace.app.ui.workspace.components.LinkExistingNoteToTopicDialog(
+            subject = subject,
+            topic = topic,
+            allNotes = allNotes,
+            onDismiss = { showLinkNoteDialog = false },
+            onSelectNote = { pickedNote ->
+                showLinkNoteDialog = false
+                AcademicWorkspaceState.updateNoteLinkAndTitle(
+                    noteId = pickedNote.id,
+                    newTitle = pickedNote.title,
+                    subject = subject,
+                    topic = topic
+                )
+            }
+        )
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 // COMPONENT: Subject Card Item (Left Sidebar)
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun SubjectCardItem(
     subject: SubjectUi,
+    depth: Int = 0,
     topicCount: Int,
     masteryPercent: Int,
+    hasChildren: Boolean = false,
+    isExpanded: Boolean = false,
     isSelected: Boolean,
+    isDropHovered: Boolean = false,
+    isDragging: Boolean = false,
+    dragModifier: Modifier = Modifier,
+    onToggleExpand: () -> Unit = {},
     onClick: () -> Unit,
+    onMoveToFolder: () -> Unit,
+    onAddFolder: () -> Unit = {},
     onChangeColor: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -586,8 +3018,21 @@ private fun SubjectCardItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .padding(start = (depth * 14).dp)
+            .alpha(if (isDragging) 0.45f else 1f)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) LernspaceSurfaceLow else Color.Transparent)
+            .background(
+                when {
+                    isDropHovered -> AccentBlue.copy(alpha = 0.14f)
+                    isSelected -> LernspaceSurfaceLow
+                    else -> Color.Transparent
+                }
+            )
+            .then(
+                if (isDropHovered) Modifier.border(1.5.dp, AccentBlue, RoundedCornerShape(8.dp))
+                else Modifier
+            )
+            .then(dragModifier)
             .clickable(onClick = onClick)
     ) {
         Box(
@@ -599,19 +3044,35 @@ private fun SubjectCardItem(
         Row(
             modifier = Modifier
                 .weight(1f)
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 6.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f)
             ) {
+                if (hasChildren) {
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier.size(22.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
+                            contentDescription = if (isExpanded) "Collapse Subject" else "Expand Subject",
+                            tint = LernspaceTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                } else {
+                    Spacer(modifier = Modifier.width(6.dp))
+                }
+
                 // Colored Indicator Pill (click to change color)
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(34.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(subject.color.copy(alpha = 0.15f))
                         .clickable(onClick = onChangeColor),
@@ -683,6 +3144,22 @@ private fun SubjectCardItem(
                     onDismissRequest = { showMenu = false }
                 ) {
                     DropdownMenuItem(
+                        text = { Text("New Folder") },
+                        leadingIcon = { Icon(Icons.Filled.CreateNewFolder, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            showMenu = false
+                            onAddFolder()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Move to Folder") },
+                        leadingIcon = { Icon(Icons.Filled.DriveFileMove, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) },
+                        onClick = {
+                            showMenu = false
+                            onMoveToFolder()
+                        }
+                    )
+                    DropdownMenuItem(
                         text = { Text("Ganti Warna") },
                         leadingIcon = { Icon(Icons.Filled.Palette, null, tint = LernspaceDark, modifier = Modifier.size(16.dp)) },
                         onClick = {
@@ -715,6 +3192,7 @@ private fun SubjectSummaryBanner(
     needsReviewCount: Int,
     masteryPercent: Int,
     onAddTopic: () -> Unit,
+    onAddFolder: () -> Unit = {},
     onOpenWorkspace: () -> Unit
 ) {
     Column(
@@ -768,6 +3246,16 @@ private fun SubjectSummaryBanner(
                         Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
                         Text("Desk Notes", fontSize = 12.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = onAddFolder,
+                        shape = RoundedCornerShape(8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(Icons.Filled.CreateNewFolder, null, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Folder", fontSize = 12.sp)
                     }
 
                     Button(
@@ -1378,13 +3866,17 @@ private fun SubjectColorPickerSection(
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
 private fun AddSubjectDialog(
+    folders: List<LearningFolderUi>,
+    initialFolderId: String?,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, code: String, desc: String, color: Color) -> Unit
+    onConfirm: (name: String, code: String, desc: String, color: Color, folderId: String?) -> Unit
 ) {
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var desc by remember { mutableStateOf("") }
     var selectedColor by remember { mutableStateOf(SubjectColorPalette.first()) }
+    var selectedFolderId by remember { mutableStateOf(initialFolderId) }
+    var showFolderDropdown by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -1435,6 +3927,39 @@ private fun AddSubjectDialog(
                     shape = RoundedCornerShape(8.dp)
                 )
 
+                if (folders.isNotEmpty()) {
+                    Box {
+                        val folderName = folders.find { it.id == selectedFolderId }?.name ?: "Root (No Folder)"
+                        OutlinedButton(
+                            onClick = { showFolderDropdown = true },
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Folder, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Folder: $folderName", color = LernspaceDark, modifier = Modifier.weight(1f))
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = LernspaceTextSecondary)
+                        }
+                        DropdownMenu(
+                            expanded = showFolderDropdown,
+                            onDismissRequest = { showFolderDropdown = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Root (No Folder)") },
+                                onClick = { selectedFolderId = null; showFolderDropdown = false }
+                            )
+                            folders.forEach { f ->
+                                DropdownMenuItem(
+                                    text = { Text(f.name) },
+                                    leadingIcon = { Icon(Icons.Filled.Folder, null, tint = f.color, modifier = Modifier.size(16.dp)) },
+                                    onClick = { selectedFolderId = f.id; showFolderDropdown = false }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Color picker section
                 SubjectColorPickerSection(
                     selectedColor = selectedColor,
@@ -1453,7 +3978,7 @@ private fun AddSubjectDialog(
                     Button(
                         onClick = {
                             if (name.isNotBlank()) {
-                                onConfirm(name.trim(), code.trim(), desc.trim(), selectedColor)
+                                onConfirm(name.trim(), code.trim(), desc.trim(), selectedColor, selectedFolderId)
                             }
                         },
                         enabled = name.isNotBlank(),
@@ -1462,6 +3987,189 @@ private fun AddSubjectDialog(
                     ) {
                         Text("Create Subject")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreateOrEditFolderDialog(
+    initialFolder: LearningFolderUi?,
+    initialParentId: String?,
+    subjectId: String? = null,
+    allFolders: List<LearningFolderUi>,
+    onDismiss: () -> Unit,
+    onConfirm: (name: String, color: Color, parentId: String?) -> Unit
+) {
+    var name by remember { mutableStateOf(initialFolder?.name ?: "") }
+    var selectedColor by remember { mutableStateOf(initialFolder?.color ?: SubjectColorPalette.first()) }
+    var selectedParentId by remember { mutableStateOf(initialFolder?.parentFolderId ?: initialParentId) }
+    var showParentDropdown by remember { mutableStateOf(false) }
+
+    val disallowedIds = remember(initialFolder?.id, allFolders) {
+        if (initialFolder == null) emptySet()
+        else collectDescendantFolderIds(initialFolder.id, allFolders)
+    }
+    val candidateParents = allFolders.filter { it.subjectId == subjectId && it.id !in disallowedIds }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            modifier = Modifier.width(440.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (initialFolder == null) "New Folder / Divider" else "Edit Folder",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
+                    )
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(24.dp)) {
+                        Icon(Icons.Filled.Close, null)
+                    }
+                }
+
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("Folder Name (e.g. Semester 4)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(8.dp)
+                )
+
+                if (candidateParents.isNotEmpty()) {
+                    Box {
+                        val parentName = candidateParents.find { it.id == selectedParentId }?.name ?: "Root (Top Level)"
+                        OutlinedButton(
+                            onClick = { showParentDropdown = true },
+                            shape = RoundedCornerShape(8.dp),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(Icons.Filled.Folder, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Parent: $parentName", color = LernspaceDark, modifier = Modifier.weight(1f))
+                            Icon(Icons.Filled.ArrowDropDown, null, tint = LernspaceTextSecondary)
+                        }
+                        DropdownMenu(
+                            expanded = showParentDropdown,
+                            onDismissRequest = { showParentDropdown = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Root (Top Level)") },
+                                onClick = { selectedParentId = null; showParentDropdown = false }
+                            )
+                            candidateParents.forEach { f ->
+                                DropdownMenuItem(
+                                    text = { Text(f.name) },
+                                    leadingIcon = { Icon(Icons.Filled.Folder, null, tint = f.color, modifier = Modifier.size(16.dp)) },
+                                    onClick = { selectedParentId = f.id; showParentDropdown = false }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                SubjectColorPickerSection(
+                    selectedColor = selectedColor,
+                    onColorSelected = { selectedColor = it }
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = { if (name.isNotBlank()) onConfirm(name.trim(), selectedColor, selectedParentId) },
+                        enabled = name.isNotBlank(),
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark)
+                    ) {
+                        Text(if (initialFolder == null) "Create Folder" else "Save")
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoveSubjectToFolderDialog(
+    subject: SubjectUi,
+    allFolders: List<LearningFolderUi>,
+    onDismiss: () -> Unit,
+    onConfirm: (folderId: String?) -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            modifier = Modifier.width(400.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Move \"${subject.name}\"",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+                HorizontalDivider(color = LernspaceBorder)
+                LazyColumn(
+                    modifier = Modifier.heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    item {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (subject.folderId == null) LernspaceSurfaceLow else Color.Transparent)
+                                .clickable { onConfirm(null) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Home, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                            Text("Root (No Folder)", color = LernspaceDark, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    items(allFolders.filter { it.subjectId == null }, key = { it.id }) { folder ->
+                        val breadcrumbs = buildFolderBreadcrumbs(folder.id, allFolders).joinToString(" / ") { it.name }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (subject.folderId == folder.id) LernspaceSurfaceLow else Color.Transparent)
+                                .clickable { onConfirm(folder.id) }
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Folder, null, tint = folder.color, modifier = Modifier.size(18.dp))
+                            Text(breadcrumbs, color = LernspaceDark, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("Cancel") }
                 }
             }
         }

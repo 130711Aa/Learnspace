@@ -15,10 +15,10 @@ interface TopicDao {
     @Query("SELECT * FROM topics WHERE id = :id LIMIT 1")
     suspend fun getTopicById(id: String): TopicEntity?
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTopic(topic: TopicEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Upsert
     suspend fun insertTopics(topics: List<TopicEntity>)
 
     @Update

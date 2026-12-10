@@ -165,6 +165,7 @@ import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import com.lernspace.app.ui.workspace.shape.ShapeRecognizer
 import com.lernspace.app.ui.workspace.gesture.ScribbleEraseRecognizer
 import com.lernspace.app.ui.workspace.gesture.StrokeSmoother
+import com.lernspace.app.ui.workspace.mathnotes.InstantMathNotesEngine
 import com.lernspace.app.data.local.AppLanguage
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.core.i18n.l10n
@@ -308,6 +309,74 @@ internal fun NotePaneViewport(
     var lassoAiResponse by remember { mutableStateOf<String?>(null) }
     var lassoAiError by remember { mutableStateOf<String?>(null) }
     var lassoAiCustomPrompt by remember { mutableStateOf("") }
+    var autoMathJob by remember { mutableStateOf<Job?>(null) }
+    val claimedEqualsPairs = remember(state.note.id, state.currentPageIndex) {
+        mutableListOf<Pair<Stroke, Stroke>>()
+    }
+
+    LaunchedEffect(Unit) {
+        InstantMathNotesEngine.ensureModelReady()
+    }
+
+    val triggerAutoMathCheck: (List<Stroke>) -> Unit = { addedStrokes ->
+        if (AppSettingsManager.isAutoMathNotesEnabled && activeTool == NoteTool.PEN && addedStrokes.isNotEmpty()) {
+            autoMathJob?.cancel()
+            autoMathJob = coroutineScope.launch {
+                delay(320L)
+                val pageAtStart = state.currentPageIndex
+                val snapshotStrokes = state.strokes.toList()
+                val generatedSet = state.autoMathGeneratedStrokes.keys.toSet()
+                val eqPair = InstantMathNotesEngine.detectEqualsPair(
+                    allStrokes = snapshotStrokes,
+                    newlyAddedStrokes = addedStrokes,
+                    generatedAnswerStrokes = generatedSet
+                ) ?: return@launch
+
+                if (claimedEqualsPairs.any { (a, b) ->
+                        (a === eqPair.first && b === eqPair.second) || (a === eqPair.second && b === eqPair.first)
+                    }
+                ) {
+                    return@launch
+                }
+                claimedEqualsPairs.add(eqPair)
+
+                coroutineScope.launch {
+                    var solved = false
+                    try {
+                        val res = InstantMathNotesEngine.trySolveAfterStroke(
+                            allStrokes = snapshotStrokes,
+                            newlyAddedStrokes = addedStrokes,
+                            generatedAnswerStrokes = generatedSet,
+                            isDarkPaper = state.isDarkPaper
+                        ) ?: return@launch
+
+                        if (state.currentPageIndex == pageAtStart &&
+                            addedStrokes.all { s -> state.strokes.any { it === s } }
+                        ) {
+                            solved = true
+                            state.pushUndoSnapshot()
+                            for (ansStroke in res.answerStrokes) {
+                                if (state.currentPageIndex != pageAtStart) break
+                                state.autoMathGeneratedStrokes[ansStroke] = true
+                                state.strokes.add(ansStroke)
+                                delay(26L)
+                            }
+                            try {
+                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                            } catch (_: Exception) {}
+                            state.saveActivePageData()
+                        }
+                    } finally {
+                        if (!solved) {
+                            claimedEqualsPairs.removeAll { (a, b) ->
+                                (a === eqPair.first && b === eqPair.second) || (a === eqPair.second && b === eqPair.first)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     var lassoAiMode by remember { mutableStateOf(LassoAiMode.AI_TUTOR) }
     var showSaveElementDialog by remember { mutableStateOf(false) }
     var redPenJob by remember(state.note.id) { mutableStateOf<Job?>(null) }
@@ -1727,6 +1796,7 @@ internal fun NotePaneViewport(
                             state.pushUndoSnapshot()
                             state.strokes.addAll(strokesToAdd)
                             state.saveActivePageData()
+                            triggerAutoMathCheck(strokesToAdd)
                         }
                     }
                 },
@@ -4511,6 +4581,7 @@ internal fun NotePaneViewport(
                                     state.pushUndoSnapshot()
                                     state.strokes.addAll(processed)
                                     state.saveActivePageData()
+                                    triggerAutoMathCheck(processed)
                                 }
                             },
                             isEraserMode = activeTool == NoteTool.ERASER && isActive,

@@ -6,6 +6,7 @@ import com.lernspace.app.core.notifications.ReminderManager
 import com.lernspace.app.core.scheduling.PlannerDateUtils
 import com.lernspace.app.data.local.entity.*
 import com.lernspace.app.data.repository.*
+import com.lernspace.app.ui.learning.LearningFolderUi
 import com.lernspace.app.ui.learning.SubjectUi
 import com.lernspace.app.ui.learning.TopicStatus
 import com.lernspace.app.ui.learning.TopicUi
@@ -79,18 +80,20 @@ object AcademicDatabaseManager {
         try {
             val dateFormat = SimpleDateFormat("MMM d, h:mm a", Locale.getDefault())
 
-            val (
-                mappedSubjects,
-                mappedTopics,
-                mappedTasks,
-                loadedNoteModels,
-                mappedPlanner,
-                mappedWeekly,
-                mappedSessions,
-                totalFocusMins,
-                mappedDecks,
-                mappedCards
-            ) = coroutineScope {
+            val snapshot = coroutineScope {
+                val foldersDeferred = async {
+                    (database.learningFolderDao().getAllFolders().firstOrNull() ?: emptyList()).map { entity ->
+                        LearningFolderUi(
+                            id = entity.id,
+                            name = entity.name,
+                            parentFolderId = entity.parentFolderId,
+                            subjectId = entity.subjectId,
+                            color = if (entity.colorArgb != null) Color(entity.colorArgb.toULong()) else AccentBlue,
+                            sortOrder = entity.sortOrder
+                        )
+                    }
+                }
+
                 val subjectsDeferred = async {
                     (database.subjectDao().getAllActiveSubjects().firstOrNull() ?: emptyList()).map { entity ->
                         SubjectUi(
@@ -98,7 +101,9 @@ object AcademicDatabaseManager {
                             name = entity.name,
                             code = entity.code,
                             description = entity.description ?: "",
-                            color = if (entity.colorArgb != null) Color(entity.colorArgb.toULong()) else AccentBlue
+                            color = if (entity.colorArgb != null) Color(entity.colorArgb.toULong()) else AccentBlue,
+                            folderId = entity.folderId,
+                            sortOrder = entity.sortOrder
                         )
                     }
                 }
@@ -116,7 +121,8 @@ object AcademicDatabaseManager {
                             title = entity.name,
                             description = entity.description ?: "",
                             status = status,
-                            targetDate = entity.targetDate
+                            targetDate = entity.targetDate,
+                            sortOrder = entity.sortOrder
                         )
                     }
                 }
@@ -169,6 +175,7 @@ object AcademicDatabaseManager {
                             subjectId = entity.subjectId,
                             topicId = entity.topicId,
                             topicName = entity.topicName,
+                            folderId = entity.folderId,
                             isScratchpad = entity.isScratchpad,
                             canvasType = when {
                                 isDoc -> NoteCanvasType.DOC_DOCUMENT
@@ -287,6 +294,7 @@ object AcademicDatabaseManager {
 
                 val (sessions, focusMins) = sessionsDeferred.await()
                 LoadedSnapshot(
+                    learningFolders = foldersDeferred.await(),
                     subjects = subjectsDeferred.await(),
                     topics = topicsDeferred.await(),
                     tasks = tasksDeferred.await(),
@@ -305,41 +313,44 @@ object AcademicDatabaseManager {
             }
 
             withContext(Dispatchers.Main) {
+                AcademicWorkspaceState.learningFolders.clear()
+                AcademicWorkspaceState.learningFolders.addAll(snapshot.learningFolders)
+
                 AcademicWorkspaceState.subjects.clear()
-                AcademicWorkspaceState.subjects.addAll(mappedSubjects)
+                AcademicWorkspaceState.subjects.addAll(snapshot.subjects)
 
                 AcademicWorkspaceState.topics.clear()
-                AcademicWorkspaceState.topics.addAll(mappedTopics)
+                AcademicWorkspaceState.topics.addAll(snapshot.topics)
 
                 AcademicWorkspaceState.tasks.clear()
-                AcademicWorkspaceState.tasks.addAll(mappedTasks)
+                AcademicWorkspaceState.tasks.addAll(snapshot.tasks)
 
                 AcademicWorkspaceState.notes.clear()
-                AcademicWorkspaceState.notes.addAll(loadedNoteModels)
+                AcademicWorkspaceState.notes.addAll(snapshot.notes)
 
                 AcademicWorkspaceState.scheduleItems.clear()
-                AcademicWorkspaceState.scheduleItems.addAll(mappedPlanner)
+                AcademicWorkspaceState.scheduleItems.addAll(snapshot.planner)
 
                 AcademicWorkspaceState.weeklyClasses.clear()
-                AcademicWorkspaceState.weeklyClasses.addAll(mappedWeekly)
+                AcademicWorkspaceState.weeklyClasses.addAll(snapshot.weekly)
 
-                if (mappedSessions.isNotEmpty()) {
+                if (snapshot.sessions.isNotEmpty()) {
                     AcademicWorkspaceState.focusSessionHistory.clear()
-                    AcademicWorkspaceState.focusSessionHistory.addAll(mappedSessions)
-                    AcademicWorkspaceState.totalFocusStudyMinutes = totalFocusMins
+                    AcademicWorkspaceState.focusSessionHistory.addAll(snapshot.sessions)
+                    AcademicWorkspaceState.totalFocusStudyMinutes = snapshot.totalFocusMins
                 }
 
                 AcademicWorkspaceState.flashcardDecks.clear()
-                AcademicWorkspaceState.flashcardDecks.addAll(mappedDecks)
+                AcademicWorkspaceState.flashcardDecks.addAll(snapshot.decks)
 
                 AcademicWorkspaceState.flashcards.clear()
-                AcademicWorkspaceState.flashcards.addAll(mappedCards)
+                AcademicWorkspaceState.flashcards.addAll(snapshot.cards)
             }
 
             // Background Preload: muat 2 catatan terbaru agar buka catatan terasa instan tanpa boros RAM
             preloadJob?.cancel()
             preloadJob = scope.launch(Dispatchers.IO) {
-                for (noteModel in loadedNoteModels.take(2)) {
+                for (noteModel in snapshot.notes.take(2)) {
                     if (!isActive) break
                     if (!noteModel.isContentLoaded) {
                         try {
@@ -354,6 +365,7 @@ object AcademicDatabaseManager {
     }
 
     private data class LoadedSnapshot(
+        val learningFolders: List<LearningFolderUi>,
         val subjects: List<SubjectUi>,
         val topics: List<TopicUi>,
         val tasks: List<TaskUiModel>,
@@ -406,6 +418,7 @@ object AcademicDatabaseManager {
             subjectId = note.subjectId,
             topicId = note.topicId,
             topicName = note.topicName,
+            folderId = note.folderId,
             isScratchpad = note.isScratchpad,
             paperStyle = if (note.canvasType == NoteCanvasType.DOC_DOCUMENT) "DOC_DOCUMENT" else note.paperStyle.name,
             coverStyle = note.coverStyle,
@@ -690,9 +703,31 @@ object AcademicDatabaseManager {
                 description = topic.description,
                 status = topic.status.name,
                 targetDate = topic.targetDate,
+                sortOrder = topic.sortOrder,
                 updatedAt = System.currentTimeMillis()
             )
             database.topicDao().insertTopic(entity)
+        }
+    }
+
+    fun persistTopicsOrder(topicsList: List<TopicUi>) {
+        val database = db ?: return
+        val snapshot = topicsList.toList()
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val entities = snapshot.map { topic ->
+                TopicEntity(
+                    id = topic.id,
+                    subjectId = topic.subjectId,
+                    name = topic.title,
+                    description = topic.description,
+                    status = topic.status.name,
+                    targetDate = topic.targetDate,
+                    sortOrder = topic.sortOrder,
+                    updatedAt = now
+                )
+            }
+            database.topicDao().insertTopics(entities)
         }
     }
 
@@ -705,9 +740,78 @@ object AcademicDatabaseManager {
                 code = subject.code,
                 description = subject.description,
                 colorArgb = subject.color.value.toLong(),
+                folderId = subject.folderId,
+                sortOrder = subject.sortOrder,
                 updatedAt = System.currentTimeMillis()
             )
             database.subjectDao().insertSubject(entity)
+        }
+    }
+
+    fun persistSubjectsOrder(subjectsList: List<SubjectUi>) {
+        val database = db ?: return
+        val snapshot = subjectsList.toList()
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val entities = snapshot.map { subject ->
+                SubjectEntity(
+                    id = subject.id,
+                    name = subject.name,
+                    code = subject.code,
+                    description = subject.description,
+                    colorArgb = subject.color.value.toLong(),
+                    folderId = subject.folderId,
+                    sortOrder = subject.sortOrder,
+                    updatedAt = now
+                )
+            }
+            database.subjectDao().insertSubjects(entities)
+        }
+    }
+
+    fun persistLearningFolder(folder: LearningFolderUi) {
+        val database = db ?: return
+        scope.launch {
+            val entity = LearningFolderEntity(
+                id = folder.id,
+                name = folder.name,
+                parentFolderId = folder.parentFolderId,
+                subjectId = folder.subjectId,
+                colorArgb = folder.color.value.toLong(),
+                sortOrder = folder.sortOrder,
+                updatedAt = System.currentTimeMillis()
+            )
+            database.learningFolderDao().insertFolder(entity)
+        }
+    }
+
+    fun persistLearningFoldersOrder(foldersList: List<LearningFolderUi>) {
+        val database = db ?: return
+        val snapshot = foldersList.toList()
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val entities = snapshot.map { folder ->
+                LearningFolderEntity(
+                    id = folder.id,
+                    name = folder.name,
+                    parentFolderId = folder.parentFolderId,
+                    subjectId = folder.subjectId,
+                    colorArgb = folder.color.value.toLong(),
+                    sortOrder = folder.sortOrder,
+                    updatedAt = now
+                )
+            }
+            database.learningFolderDao().insertFolders(entities)
+        }
+    }
+
+    fun deleteLearningFolder(folderId: String, reparentToParentId: String?) {
+        val database = db ?: return
+        scope.launch {
+            database.learningFolderDao().reparentChildFolders(folderId, reparentToParentId)
+            database.learningFolderDao().reparentSubjectsInFolder(folderId, reparentToParentId)
+            database.learningFolderDao().reparentNotesInFolder(folderId, reparentToParentId)
+            database.learningFolderDao().deleteFolderById(folderId)
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import com.lernspace.app.data.local.AppSettingsManager
+import com.lernspace.app.ui.learning.LearningFolderUi
 import com.lernspace.app.ui.learning.SubjectUi
 import com.lernspace.app.ui.learning.TopicStatus
 import com.lernspace.app.ui.learning.TopicUi
@@ -48,6 +49,8 @@ object AcademicWorkspaceState {
             com.lernspace.app.data.local.AcademicDatabaseManager.evictExcessLoadedNotes()
         }
     }
+
+    val learningFolders = mutableStateListOf<LearningFolderUi>()
 
     val subjects = mutableStateListOf<SubjectUi>()
 
@@ -100,20 +103,22 @@ object AcademicWorkspaceState {
         noteId: String,
         newTitle: String,
         subject: SubjectUi?,
-        topic: TopicUi?
+        topic: TopicUi?,
+        folderId: String? = null
     ): NoteUiModel? {
         val idx = notes.indexOfFirst { it.id == noteId }
         if (idx == -1) return null
         val old = notes[idx]
         val isUnlinkedScratch = subject == null && old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD
-        old.title = newTitle.trim().ifBlank { old.title }
-        old.subject = subject?.name ?: if (old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) "Quick Scratchpad" else "General Study"
-        old.subjectId = subject?.id
-        old.topicId = if (subject != null) topic?.id else null
-        old.topicName = if (subject != null) topic?.title else null
-        old.isScratchpad = isUnlinkedScratch
-
-        val updated = old.copy()
+        val updated = old.copy(
+            title = newTitle.trim().ifBlank { old.title },
+            subject = subject?.name ?: if (old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) "Quick Scratchpad" else "General Study",
+            subjectId = subject?.id,
+            topicId = if (subject != null) topic?.id else null,
+            topicName = if (subject != null) topic?.title else null,
+            folderId = if (subject != null && topic == null) folderId else null,
+            isScratchpad = isUnlinkedScratch
+        )
         notes[idx] = updated
         if (activeEditingNote?.id == noteId) {
             activeEditingNote = updated

@@ -36,6 +36,7 @@ data class NoteEntity(
     val subjectId: String? = null,
     val topicId: String? = null,
     val topicName: String? = null,
+    val folderId: String? = null,
     val isScratchpad: Boolean = false,
     val paperStyle: String = "RULED",
     val coverStyle: String = "NONE",

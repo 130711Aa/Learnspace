@@ -811,6 +811,19 @@ fun GoodnotesFloatingToolOverlay(
                                     }
                                 )
                             }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Math Auto-Solve (=)", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
+                                Switch(
+                                    checked = AppSettingsManager.isAutoMathNotesEnabled,
+                                    onCheckedChange = { enabled ->
+                                        AppSettingsManager.updateAutoMathNotes(enabled)
+                                    }
+                                )
+                            }
                         }
                     }
                 }

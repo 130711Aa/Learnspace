@@ -12,6 +12,7 @@ data class SubjectEntity(
     val description: String? = null,
     val colorArgb: Long? = null,
     val iconKey: String? = null,
+    val folderId: String? = null,
     val sortOrder: Int = 0,
     val isArchived: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),

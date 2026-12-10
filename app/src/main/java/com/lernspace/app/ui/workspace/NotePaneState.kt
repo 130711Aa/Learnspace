@@ -278,6 +278,7 @@ class NotePaneState(
 
     val strokes = mutableStateListOf<Stroke>()
     val strokeAudioTimestamps = java.util.IdentityHashMap<Stroke, Long>()
+    val autoMathGeneratedStrokes = java.util.IdentityHashMap<Stroke, Boolean>()
     val canvasStrokeRenderer = CanvasStrokeRenderer.create(true)
 
     val textBoxes = mutableStateListOf<TextBoxElement>()

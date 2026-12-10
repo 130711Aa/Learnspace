@@ -81,6 +81,7 @@ object AppSettingsManager {
     private const val KEY_AUTO_SELECT_PEN_AFTER_ERASE = "auto_select_pen_after_erase"
     private const val KEY_LASSO_MODE = "lasso_mode"
     private const val KEY_SCRIBBLE_TO_ERASE = "scribble_to_erase"
+    private const val KEY_AUTO_MATH_NOTES = "auto_math_notes_enabled"
 
     // Note Tool Presets persistence
     private const val KEY_ACTIVE_TOOL = "active_note_tool"
@@ -124,6 +125,7 @@ object AppSettingsManager {
     var autoSelectPenAfterErase by mutableStateOf(false)
     var lassoMode by mutableStateOf(LassoMode.FREEHAND)
     var isScribbleToEraseEnabled by mutableStateOf(true)
+    var isAutoMathNotesEnabled by mutableStateOf(true)
 
     // Reactive states for Note Tool presets
     var activeTool by mutableStateOf(NoteTool.PEN)
@@ -223,6 +225,7 @@ object AppSettingsManager {
         }
 
         isScribbleToEraseEnabled = sp.getBoolean(KEY_SCRIBBLE_TO_ERASE, true)
+        isAutoMathNotesEnabled = sp.getBoolean(KEY_AUTO_MATH_NOTES, true)
 
         activeTool = try {
             val toolName = sp.getString(KEY_ACTIVE_TOOL, NoteTool.PEN.name) ?: NoteTool.PEN.name
@@ -416,6 +419,11 @@ object AppSettingsManager {
     fun updateScribbleToErase(enabled: Boolean) {
         isScribbleToEraseEnabled = enabled
         prefs?.edit()?.putBoolean(KEY_SCRIBBLE_TO_ERASE, enabled)?.apply()
+    }
+
+    fun updateAutoMathNotes(enabled: Boolean) {
+        isAutoMathNotesEnabled = enabled
+        prefs?.edit()?.putBoolean(KEY_AUTO_MATH_NOTES, enabled)?.apply()
     }
 
     fun togglePinNote(noteId: String) {

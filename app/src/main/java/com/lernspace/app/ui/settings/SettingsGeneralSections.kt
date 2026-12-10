@@ -358,6 +358,76 @@ internal fun StylusAndErgonomicsSection() {
             }
         }
 
+        // 5. SETTING: AUTO-SOLVE MATEMATIKA (=)
+        val currentAutoMathEnabled = AppSettingsManager.isAutoMathNotesEnabled
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = LernspaceSurfaceCard,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.Functions,
+                                    contentDescription = null,
+                                    tint = LernspaceDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "Auto-Solve Matematika (=)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceDark
+                            )
+                            Text(
+                                text = if (currentAutoMathEnabled) "Aktif (Hitung otomatis saat menulis '=')" else "Nonaktif",
+                                fontSize = 12.sp,
+                                color = if (currentAutoMathEnabled) Color(0xFF16A34A) else LernspaceTextSecondary,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    Switch(
+                        checked = currentAutoMathEnabled,
+                        onCheckedChange = { AppSettingsManager.updateAutoMathNotes(it) },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = LernspaceDark,
+                            uncheckedThumbColor = Color.LightGray,
+                            uncheckedTrackColor = LernspaceSurfaceCard
+                        )
+                    )
+                }
+
+                Text(
+                    text = "Tulis ekspresi matematika (termasuk pecahan, pangkat, atau akar) di kanvas lalu akhiri dengan '=', hasilnya langsung digambar otomatis sebagai coretan vektor di sebelah kanan '=' secara offline.",
+                    fontSize = 12.sp,
+                    color = LernspaceTextSecondary,
+                    lineHeight = 18.sp
+                )
+            }
+        }
+
     }
 }
 

@@ -141,6 +141,7 @@ data class NoteUiModel(
     var subjectId: String? = null,
     var topicId: String? = null,
     var topicName: String? = null,
+    var folderId: String? = null,
     var isScratchpad: Boolean = false,
     val canvasType: NoteCanvasType = if (isScratchpad) NoteCanvasType.INFINITE_SCRATCHPAD else NoteCanvasType.PAGED_NOTE,
     var paperStyle: PaperStyle = PaperStyle.RULED,
