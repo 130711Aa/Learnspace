@@ -30,8 +30,14 @@ enum class GeometricShapeType(val label: String) {
 }
 
 enum class PenBrushType(val displayName: String) {
-    PRESSURE_PEN("Pressure Pen"),
-    MARKER("Ballpoint / Marker")
+    PRESSURE_PEN("Fountain Pen"),
+    MARKER("Ball Pen")
+}
+
+enum class PenStrokeStyle(val label: String) {
+    SOLID("Solid"),
+    DASHED("Dashed"),
+    DOTTED("Dotted")
 }
 
 enum class PaperStyle(val displayName: String) {
@@ -86,7 +92,9 @@ data class TextBoxElement(
     var isItalic: Boolean = false,
     var textAlign: TextBoxAlign = TextBoxAlign.LEFT,
     var hasBackground: Boolean = false,
-    var stickyColorArgb: Int? = null
+    var stickyColorArgb: Int? = null,
+    var rotationDegrees: Float = 0f,
+    var zIndex: Float = 3f
 )
 
 data class ImageElement(
@@ -97,7 +105,9 @@ data class ImageElement(
     var width: Float = 260f,
     var height: Float = 200f,
     var isSelected: Boolean = true,
-    var isLocked: Boolean = false
+    var isLocked: Boolean = false,
+    var rotationDegrees: Float = 0f,
+    var zIndex: Float = 2f
 )
 
 enum class InteractiveModuleType(val displayName: String) {

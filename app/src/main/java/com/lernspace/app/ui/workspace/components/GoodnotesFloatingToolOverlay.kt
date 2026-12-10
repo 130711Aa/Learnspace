@@ -73,6 +73,7 @@ import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.ui.workspace.model.PenBrushType
+import com.lernspace.app.ui.workspace.model.PenStrokeStyle
 import kotlin.math.roundToInt
 
 
@@ -120,6 +121,7 @@ fun GoodnotesFloatingToolOverlay(
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
     var showDetailConfig by remember { mutableStateOf(false) }
+    var showStrokeSettingsPopover by remember { mutableStateOf(false) }
     var showColorPicker by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -217,6 +219,7 @@ fun GoodnotesFloatingToolOverlay(
     }
     LaunchedEffect(activeTool) {
         showDetailConfig = false
+        showStrokeSettingsPopover = false
         showColorPicker = false
     }
     val isVertical = effectiveDock == ActiveToolDockPosition.LEFT || effectiveDock == ActiveToolDockPosition.RIGHT
@@ -483,10 +486,17 @@ fun GoodnotesFloatingToolOverlay(
                         showDetailConfig = showDetailConfig,
                         onToggleDetailConfig = {
                             showColorPicker = false
+                            showStrokeSettingsPopover = false
                             showDetailConfig = !showDetailConfig
+                        },
+                        onToggleStrokeSettings = {
+                            showColorPicker = false
+                            showDetailConfig = false
+                            showStrokeSettingsPopover = !showStrokeSettingsPopover
                         },
                         onToggleColorPicker = {
                             showDetailConfig = false
+                            showStrokeSettingsPopover = false
                             showColorPicker = !showColorPicker
                         }
                     )
@@ -578,11 +588,13 @@ fun GoodnotesFloatingToolOverlay(
                             NoteTool.ERASER -> "Stroke Type"
                             NoteTool.HIGHLIGHTER -> "Highlighter"
                             NoteTool.SHAPE -> "Shapes & Stroke"
-                            else -> if (penBrushType == PenBrushType.PRESSURE_PEN) "Fountain Pen" else "Ballpoint / Marker"
+                            else -> penBrushType.displayName
                         },
-                        fontSize = 13.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
+                        color = LernspaceDark,
+                        modifier = Modifier.fillMaxWidth(),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.Center
                     )
 
                     when (activeTool) {
@@ -747,11 +759,16 @@ fun GoodnotesFloatingToolOverlay(
                         }
 
                         else -> {
-                            // Live Pen Stroke Curve Preview
+                            val currentStrokeStyle = AppSettingsManager.penStrokeStyle
+                            val tipSharpness = AppSettingsManager.penTipSharpness
+                            val pressureSens = AppSettingsManager.penPressureSensitivity
+                            val tipFlatness = AppSettingsManager.penTipFlatness
+
+                            // Live Pen Stroke Curve Preview (reflects thickness, sharpness, style)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(44.dp)
+                                    .height(48.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(Color(0xFFF8FAFC)),
                                 contentAlignment = Alignment.Center
@@ -760,7 +777,7 @@ fun GoodnotesFloatingToolOverlay(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .height(34.dp)
-                                        .padding(horizontal = 18.dp)
+                                        .padding(horizontal = 22.dp)
                                 ) {
                                     val path = Path().apply {
                                         moveTo(0f, size.height * 0.55f)
@@ -770,31 +787,73 @@ fun GoodnotesFloatingToolOverlay(
                                             size.width, size.height * 0.45f
                                         )
                                     }
+                                    val strokeW = (penThickness * 1.15f).coerceIn(2f, 16f)
+                                    val dashEffect = when (currentStrokeStyle) {
+                                        PenStrokeStyle.SOLID -> null
+                                        PenStrokeStyle.DASHED -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(strokeW * 2.8f, strokeW * 2.0f), 0f)
+                                        PenStrokeStyle.DOTTED -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(1f, strokeW * 2.0f), 0f)
+                                    }
                                     drawPath(
                                         path = path,
                                         color = penColor,
                                         style = Stroke(
-                                            width = (penThickness * 1.1f).coerceIn(2f, 16f),
+                                            width = strokeW,
                                             cap = StrokeCap.Round,
-                                            join = StrokeJoin.Round
+                                            join = StrokeJoin.Round,
+                                            pathEffect = dashEffect
                                         )
                                     )
                                 }
                             }
+
+                            // Tip Sharpness, Pressure Sensitivity, Tip Flatness (Fountain Pen only, no Stroke Stabilization)
+                            if (penBrushType == PenBrushType.PRESSURE_PEN) {
+                                PenTipSliderRow(
+                                    label = "TIP SHARPNESS",
+                                    value = tipSharpness,
+                                    onValueChange = { AppSettingsManager.updatePenTipSharpness(it) }
+                                )
+                                PenTipSliderRow(
+                                    label = "PRESSURE SENSITIVITY",
+                                    value = pressureSens,
+                                    onValueChange = { AppSettingsManager.updatePenPressureSensitivity(it) }
+                                )
+                                PenTipSliderRow(
+                                    label = "TIP FLATNESS",
+                                    value = tipFlatness,
+                                    onValueChange = { AppSettingsManager.updatePenTipFlatness(it) }
+                                )
+                            }
+
+                            HorizontalDivider(color = Color(0xFFE2E8F0))
+
+                            // Quick link to Stroke Settings + Writing Aids
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        showDetailConfig = false
+                                        showStrokeSettingsPopover = true
+                                    }
+                                    .padding(vertical = 4.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Ketebalan", fontSize = 11.5.sp, color = Color(0xFF64748B))
-                                Text("${penThickness.roundToInt()} px", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Filled.Tune, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(15.dp))
+                                    Text("Stroke Settings", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                                }
+                                Text(
+                                    text = "${currentStrokeStyle.label} • ${String.format(java.util.Locale.US, "%.1f", penThickness * 0.25f)} mm",
+                                    fontSize = 11.sp,
+                                    color = Color(0xFF64748B)
+                                )
                             }
-                            Slider(
-                                value = penThickness,
-                                onValueChange = onSelectPenThickness,
-                                valueRange = 1.5f..18f
-                            )
-                            HorizontalDivider(color = Color(0xFFE2E8F0))
+
                             val drawHoldEnabled = AppSettingsManager.shapeSensitivity != ShapeSnapSensitivity.OFF
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -811,17 +870,152 @@ fun GoodnotesFloatingToolOverlay(
                                     }
                                 )
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        }
+                    }
+                }
+            }
+
+            // Stroke Settings Popover (Solid / Dashed / Dotted + PEN THICKNESS in mm)
+            DropdownMenu(
+                expanded = showStrokeSettingsPopover,
+                onDismissRequest = { showStrokeSettingsPopover = false },
+                offset = detailPopoverOffset,
+                shape = RoundedCornerShape(14.dp),
+                containerColor = Color.White
+            ) {
+                val activeStrokeStyle = AppSettingsManager.penStrokeStyle
+                Column(
+                    modifier = Modifier
+                        .width(268.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Tune,
+                            contentDescription = null,
+                            tint = AccentBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Stroke Settings",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark,
+                            modifier = Modifier.weight(1f),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.width(18.dp))
+                    }
+
+                    // 3 Line Style Cards: Solid, Dashed, Dotted
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        PenStrokeStyle.entries.forEach { style ->
+                            val selected = activeStrokeStyle == style
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (selected) Color(0xFFF1F5F9) else Color.Transparent,
+                                border = BorderStroke(
+                                    width = if (selected) 1.5.dp else 1.dp,
+                                    color = if (selected) AccentBlue else Color(0xFFE2E8F0)
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { AppSettingsManager.updatePenStrokeStyle(style) }
                             ) {
-                                Text("Math Auto-Solve (=)", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
-                                Switch(
-                                    checked = AppSettingsManager.isAutoMathNotesEnabled,
-                                    onCheckedChange = { enabled ->
-                                        AppSettingsManager.updateAutoMathNotes(enabled)
+                                Column(
+                                    modifier = Modifier.padding(vertical = 12.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Canvas(
+                                        modifier = Modifier
+                                            .width(26.dp)
+                                            .height(6.dp)
+                                    ) {
+                                        val lineColor = if (selected) AccentBlue else Color(0xFF475569)
+                                        val pe = when (style) {
+                                            PenStrokeStyle.SOLID -> null
+                                            PenStrokeStyle.DASHED -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(8f, 6f), 0f)
+                                            PenStrokeStyle.DOTTED -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(1f, 6f), 0f)
+                                        }
+                                        drawLine(
+                                            color = lineColor,
+                                            start = Offset(0f, size.height / 2f),
+                                            end = Offset(size.width, size.height / 2f),
+                                            strokeWidth = 2.2.dp.toPx(),
+                                            cap = StrokeCap.Round,
+                                            pathEffect = pe
+                                        )
                                     }
+                                    Text(
+                                        text = style.label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) LernspaceDark else Color(0xFF64748B)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // PEN THICKNESS (mm + tapered slider)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "PEN THICKNESS",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF94A3B8),
+                            letterSpacing = 0.5.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "${String.format(java.util.Locale.US, "%.1f", penThickness * 0.25f)} mm",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceDark,
+                                modifier = Modifier.width(48.dp)
+                            )
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                // Tapered stroke track behind slider
+                                Canvas(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(14.dp)
+                                        .padding(horizontal = 10.dp)
+                                ) {
+                                    val path = Path().apply {
+                                        moveTo(0f, size.height / 2f)
+                                        lineTo(size.width, size.height * 0.15f)
+                                        lineTo(size.width, size.height * 0.85f)
+                                        close()
+                                    }
+                                    drawPath(path = path, color = Color(0xFF1E293B))
+                                }
+                                Slider(
+                                    value = penThickness,
+                                    onValueChange = onSelectPenThickness,
+                                    valueRange = 1.5f..18f,
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color(0xFF1E293B),
+                                        activeTrackColor = Color.Transparent,
+                                        inactiveTrackColor = Color.Transparent
+                                    )
                                 )
                             }
                         }
@@ -920,6 +1114,7 @@ private fun ActiveToolMenuContent(
     onSelectLassoMode: (LassoMode) -> Unit,
     showDetailConfig: Boolean,
     onToggleDetailConfig: () -> Unit,
+    onToggleStrokeSettings: () -> Unit = {},
     onToggleColorPicker: () -> Unit
 ) {
     // Tactile Drag Handle Grip
@@ -1204,7 +1399,7 @@ private fun ActiveToolMenuContent(
             ) {
                 Icon(
                     painter = painterResource(R.drawable.ic_fn_pencil),
-                    contentDescription = "Ballpoint / Marker",
+                    contentDescription = "Ball Pen",
                     tint = if (isMarkerActive) effectivePenIconTint else Color(0xFF475569),
                     modifier = Modifier.size(16.dp)
                 )
@@ -1274,7 +1469,9 @@ private fun ActiveToolMenuContent(
                             .size(width = 28.dp, height = 26.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
-                            .clickable { onSelectPenThickness(size) },
+                            .clickable {
+                                if (isNear) onToggleStrokeSettings() else onSelectPenThickness(size)
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
@@ -1497,5 +1694,46 @@ private fun GoodnotesPenCircleIcon(
                 style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
             )
         }
+    }
+}
+
+@Composable
+private fun PenTipSliderRow(
+    label: String,
+    value: Float,
+    onValueChange: (Float) -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = Color(0xFF64748B),
+                letterSpacing = 0.4.sp
+            )
+            Text(
+                text = "${(value * 100f).roundToInt()}%",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF64748B)
+            )
+        }
+        Slider(
+            value = value,
+            onValueChange = onValueChange,
+            valueRange = 0f..1f,
+            steps = 0,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = AccentBlue,
+                inactiveTrackColor = Color(0xFFE2E8F0)
+            ),
+            modifier = Modifier.height(26.dp)
+        )
     }
 }

@@ -14,6 +14,7 @@ import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.ui.workspace.model.PenBrushType
+import com.lernspace.app.ui.workspace.model.PenStrokeStyle
 
 enum class Handedness(val title: String, val description: String) {
     RIGHT_HANDED("Tangan Kanan (Right-Handed)", "Navigasi rail di sisi kiri, area layar bebas untuk tangan kanan"),
@@ -92,6 +93,10 @@ object AppSettingsManager {
     private const val KEY_BALLPOINT_PEN_COLOR = "ballpoint_pen_color"
     private const val KEY_BALLPOINT_PEN_THICKNESS = "ballpoint_pen_thickness"
     private const val KEY_PEN_BRUSH_TYPE = "pen_brush_type"
+    private const val KEY_PEN_STROKE_STYLE = "pen_stroke_style"
+    private const val KEY_PEN_TIP_SHARPNESS = "pen_tip_sharpness"
+    private const val KEY_PEN_PRESSURE_SENSITIVITY = "pen_pressure_sensitivity"
+    private const val KEY_PEN_TIP_FLATNESS = "pen_tip_flatness"
     private const val KEY_HIGHLIGHTER_COLOR = "highlighter_color"
     private const val KEY_HIGHLIGHTER_THICKNESS = "highlighter_thickness"
     private const val KEY_SELECTED_SHAPE_TYPE = "selected_shape_type"
@@ -134,6 +139,10 @@ object AppSettingsManager {
     var ballpointPenColor by mutableStateOf(DEFAULT_PEN_COLOR)
     var ballpointPenThickness by mutableFloatStateOf(4f)
     var penBrushType by mutableStateOf(PenBrushType.PRESSURE_PEN)
+    var penStrokeStyle by mutableStateOf(PenStrokeStyle.SOLID)
+    var penTipSharpness by mutableFloatStateOf(0.50f)
+    var penPressureSensitivity by mutableFloatStateOf(0.50f)
+    var penTipFlatness by mutableFloatStateOf(0.33f)
 
     val penColor: Color
         get() = when (penBrushType) {
@@ -261,6 +270,14 @@ object AppSettingsManager {
         } catch (e: Exception) {
             PenBrushType.PRESSURE_PEN
         }
+        penStrokeStyle = try {
+            PenStrokeStyle.valueOf(sp.getString(KEY_PEN_STROKE_STYLE, PenStrokeStyle.SOLID.name) ?: PenStrokeStyle.SOLID.name)
+        } catch (e: Exception) {
+            PenStrokeStyle.SOLID
+        }
+        penTipSharpness = sp.getFloat(KEY_PEN_TIP_SHARPNESS, 0.50f).coerceIn(0f, 1f)
+        penPressureSensitivity = sp.getFloat(KEY_PEN_PRESSURE_SENSITIVITY, 0.50f).coerceIn(0f, 1f)
+        penTipFlatness = sp.getFloat(KEY_PEN_TIP_FLATNESS, 0.33f).coerceIn(0f, 1f)
 
         highlighterColor = try {
             val argb = sp.getInt(KEY_HIGHLIGHTER_COLOR, DEFAULT_HIGHLIGHTER_COLOR.toArgb())
@@ -349,6 +366,29 @@ object AppSettingsManager {
     fun updatePenBrushType(value: PenBrushType) {
         penBrushType = value
         prefs?.edit()?.putString(KEY_PEN_BRUSH_TYPE, value.name)?.apply()
+    }
+
+    fun updatePenStrokeStyle(value: PenStrokeStyle) {
+        penStrokeStyle = value
+        prefs?.edit()?.putString(KEY_PEN_STROKE_STYLE, value.name)?.apply()
+    }
+
+    fun updatePenTipSharpness(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        penTipSharpness = clamped
+        prefs?.edit()?.putFloat(KEY_PEN_TIP_SHARPNESS, clamped)?.apply()
+    }
+
+    fun updatePenPressureSensitivity(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        penPressureSensitivity = clamped
+        prefs?.edit()?.putFloat(KEY_PEN_PRESSURE_SENSITIVITY, clamped)?.apply()
+    }
+
+    fun updatePenTipFlatness(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        penTipFlatness = clamped
+        prefs?.edit()?.putFloat(KEY_PEN_TIP_FLATNESS, clamped)?.apply()
     }
 
     fun updateHighlighterColor(value: Color) {

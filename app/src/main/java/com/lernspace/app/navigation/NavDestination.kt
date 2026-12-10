@@ -37,11 +37,11 @@ sealed class Screen(
     data object Settings : Screen("settings", "Settings", Icons.Filled.Settings, R.drawable.ic_fn_settings)
 
     companion object {
-        val primaryNavItems get() = listOf(Home, Planner, Workspace, Learning)
+        val primaryNavItems get() = listOf(Home, Planner, Learning, Workspace)
         val studioNavItems get() = listOf(Math3DLab, MimoLab, Practice, Handbook)
         val bottomNavItems get() = listOf(Insights, Settings)
 
-        val items get() = listOf(Home, Planner, Workspace, Learning, Math3DLab, MimoLab, Practice, Handbook, Insights, Settings)
+        val items get() = listOf(Home, Planner, Learning, Workspace, Math3DLab, MimoLab, Practice, Handbook, Insights, Settings)
     }
 }
 

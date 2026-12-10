@@ -247,37 +247,42 @@ private fun DocumentTabItem(
     ) {
         Row(
             modifier = Modifier
-                .fillMaxHeight()
-                .padding(horizontal = 12.dp),
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            if (isSplitTab) {
-                Icon(
-                    imageVector = Icons.Filled.VerticalSplit,
-                    contentDescription = "Split Screen Tab",
-                    tint = Color.White.copy(alpha = if (isActive) 0.9f else 0.65f),
-                    modifier = Modifier.size(13.dp)
+            Row(
+                modifier = Modifier.weight(1f),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (isSplitTab) {
+                    Icon(
+                        imageVector = Icons.Filled.VerticalSplit,
+                        contentDescription = "Split Screen Tab",
+                        tint = Color.White.copy(alpha = if (isActive) 0.9f else 0.65f),
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
+                    fontSize = 12.5.sp,
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
                 )
+                if (showDropdown) {
+                    Icon(
+                        imageVector = Icons.Filled.KeyboardArrowDown,
+                        contentDescription = "Info Dokumen",
+                        tint = Color.White.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
             }
-            Text(
-                text = title,
-                color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
-                fontSize = 12.5.sp,
-                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
-            )
-            if (showDropdown) {
-                Icon(
-                    imageVector = Icons.Filled.KeyboardArrowDown,
-                    contentDescription = "Info Dokumen",
-                    tint = Color.White.copy(alpha = 0.85f),
-                    modifier = Modifier.size(14.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(4.dp))
             Box(
                 modifier = Modifier
                     .size(18.dp)
@@ -550,19 +555,6 @@ fun GoodnotesNavigationBar(
                         Icon(
                             imageVector = Icons.Filled.Mic,
                             contentDescription = "Audio Lecture",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-
-                    // 10. Zoom Window Toggle
-                    NavBarToolButton(
-                        isSelected = false,
-                        onClick = onToggleZoomBox
-                    ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_zoom_in),
-                            contentDescription = "Zoom Window",
                             tint = tint,
                             modifier = Modifier.size(19.dp)
                         )

@@ -30,6 +30,8 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -45,9 +47,12 @@ fun DraggableImage(
     panYProvider: () -> Float = { 0f },
     onCommitMove: (Float, Float) -> Unit,
     onCommitResize: (Float, Float) -> Unit,
+    onCommitRotate: (Float) -> Unit = {},
     onSelect: () -> Unit,
     onToggleLock: () -> Unit = {},
     onCrop: () -> Unit = {},
+    onBringForward: () -> Unit = {},
+    onBringBackward: () -> Unit = {},
     onDelete: () -> Unit,
     isSelectionEnabled: Boolean = true,
     modifier: Modifier = Modifier
@@ -57,6 +62,9 @@ fun DraggableImage(
     var worldY by remember(image.id) { mutableFloatStateOf(image.y) }
     var worldWidth by remember(image.id) { mutableFloatStateOf(image.width) }
     var worldHeight by remember(image.id) { mutableFloatStateOf(image.height) }
+    var worldRotation by remember(image.id) { mutableFloatStateOf(image.rotationDegrees) }
+    var isRotating by remember(image.id) { mutableStateOf(false) }
+    var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
 
     LaunchedEffect(image.x, image.y) {
         worldX = image.x
@@ -66,13 +74,19 @@ fun DraggableImage(
         worldWidth = image.width
         worldHeight = image.height
     }
+    LaunchedEffect(image.rotationDegrees) {
+        worldRotation = image.rotationDegrees
+    }
 
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
     val currentOnCommitMove by rememberUpdatedState(onCommitMove)
     val currentOnCommitResize by rememberUpdatedState(onCommitResize)
+    val currentOnCommitRotate by rememberUpdatedState(onCommitRotate)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnToggleLock by rememberUpdatedState(onToggleLock)
     val currentOnCrop by rememberUpdatedState(onCrop)
+    val currentOnBringForward by rememberUpdatedState(onBringForward)
+    val currentOnBringBackward by rememberUpdatedState(onBringBackward)
     val currentOnDelete by rememberUpdatedState(onDelete)
 
     val selectionColor = Color(0xFF2563EB)
@@ -86,6 +100,9 @@ fun DraggableImage(
     val worldWidthDp = with(density) { worldWidth.toDp() }
     val worldHeightDp = with(density) { worldHeight.toDp() }
 
+    val invScale = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+    val borderColor = if (image.isLocked) Color(0xFF64748B) else GoodnotesSelectionBlue
+
     Box(
         modifier = modifier
             .wrapContentSize(Alignment.TopStart, unbounded = true)
@@ -98,71 +115,203 @@ fun DraggableImage(
                 translationY = worldY * s + panYProvider()
             }
             .requiredSize(width = worldWidthDp, height = worldHeightDp)
+            .onGloballyPositioned { containerCoords = it }
     ) {
-        // Image Body with crisp Goodnotes-style rectangular selection frame when selected
-        Surface(
+        // Rotatable content + dashed selection container + corner dots + right rotation lever
+        Box(
             modifier = Modifier
                 .fillMaxSize()
-                .then(
-                    if (image.isSelected) {
-                        val borderColor = if (image.isLocked) Color(0xFF64748B) else selectionColor
-                        Modifier
-                            .shadow(6.dp, RoundedCornerShape(0.dp))
-                            .border(2.dp, borderColor, RoundedCornerShape(0.dp))
-                    } else {
-                        Modifier.shadow(2.dp, RoundedCornerShape(8.dp))
-                    }
-                ),
-            shape = RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp),
-            color = Color.White
+                .graphicsLayer {
+                    rotationZ = worldRotation
+                    transformOrigin = TransformOrigin.Center
+                }
         ) {
-            Image(
-                bitmap = image.bitmap,
-                contentDescription = "Imported Note Image",
+            // Image Body
+            Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp)),
-                contentScale = ContentScale.FillBounds
-            )
-        }
+                    .then(
+                        if (image.isSelected) {
+                            Modifier.shadow(6.dp, RoundedCornerShape(0.dp))
+                        } else {
+                            Modifier.shadow(2.dp, RoundedCornerShape(8.dp))
+                        }
+                    ),
+                shape = RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp),
+                color = Color.Transparent
+            ) {
+                Image(
+                    bitmap = image.bitmap,
+                    contentDescription = "Imported Note Image",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp)),
+                    contentScale = ContentScale.FillBounds
+                )
+            }
 
-        // Tap to Select (when unselected and selection is allowed, even if locked)
-        // Multi-touch gestures (zoom/pan) pass cleanly to the canvas with zero accidental movement!
-        if (!image.isSelected && isSelectionEnabled) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clickable { currentOnSelect() }
-            )
-        }
+            if (image.isSelected) {
+                DashedSelectionBorder(
+                    color = borderColor,
+                    strokeWidth = 1.5.dp,
+                    invScale = invScale
+                )
+            }
 
-        // Move Drag Handler (Active ONLY when intentionally selected and NOT locked)
-        if (image.isSelected && !image.isLocked) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(image.id) {
-                        detectDragGestures(
-                            onDragEnd = { currentOnCommitMove(worldX, worldY) },
-                            onDragCancel = {
-                                worldX = image.x
-                                worldY = image.y
-                            },
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                // Inside graphicsLayer(scaleX = scale, scaleY = scale), dragAmount is already in world units.
-                                worldX += dragAmount.x
-                                worldY += dragAmount.y
-                            }
-                        )
+            // Tap to Select (when unselected and selection is allowed, even if locked)
+            if (!image.isSelected && isSelectionEnabled) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable { currentOnSelect() }
+                )
+            }
+
+            // Move Drag Handler (Active ONLY when intentionally selected and NOT locked)
+            if (image.isSelected && !image.isLocked) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(image.id) {
+                            detectDragGestures(
+                                onDragEnd = { currentOnCommitMove(worldX, worldY) },
+                                onDragCancel = {
+                                    worldX = image.x
+                                    worldY = image.y
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    val worldDelta = rotateVector(dragAmount.x, dragAmount.y, worldRotation)
+                                    worldX += worldDelta.x
+                                    worldY += worldDelta.y
+                                }
+                            )
+                        }
+                )
+            }
+
+            if (image.isSelected && !image.isLocked) {
+                // 4 Goodnotes-style blue circular corner handles (Proportional Scaling)
+                CornerDotHandle(
+                    modifier = Modifier.align(Alignment.TopStart),
+                    signX = -1f,
+                    signY = -1f,
+                    invScale = invScale,
+                    color = GoodnotesSelectionBlue,
+                    gestureKey = image.id,
+                    onDrag = { dragAmount ->
+                        val delta = -(dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                        val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                        val newHeight = newWidth / aspectRatio
+                        resizeKeepingOppositeAnchor(
+                            oldX = worldX, oldY = worldY, oldW = worldWidth, oldH = worldHeight,
+                            newW = newWidth, newH = newHeight,
+                            anchorShiftSignX = -1f, anchorShiftSignY = -1f,
+                            rotationDegrees = worldRotation
+                        ) { nx, ny, nw, nh ->
+                            worldX = nx; worldY = ny; worldWidth = nw; worldHeight = nh
+                        }
+                    },
+                    onDragEnd = {
+                        currentOnCommitMove(worldX, worldY)
+                        currentOnCommitResize(worldWidth, worldHeight)
                     }
-            )
+                )
+
+                CornerDotHandle(
+                    modifier = Modifier.align(Alignment.TopEnd),
+                    signX = 1f,
+                    signY = -1f,
+                    invScale = invScale,
+                    color = GoodnotesSelectionBlue,
+                    gestureKey = image.id,
+                    onDrag = { dragAmount ->
+                        val delta = (dragAmount.x - dragAmount.y * aspectRatio) / 2f
+                        val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                        val newHeight = newWidth / aspectRatio
+                        resizeKeepingOppositeAnchor(
+                            oldX = worldX, oldY = worldY, oldW = worldWidth, oldH = worldHeight,
+                            newW = newWidth, newH = newHeight,
+                            anchorShiftSignX = 1f, anchorShiftSignY = -1f,
+                            rotationDegrees = worldRotation
+                        ) { nx, ny, nw, nh ->
+                            worldX = nx; worldY = ny; worldWidth = nw; worldHeight = nh
+                        }
+                    },
+                    onDragEnd = {
+                        currentOnCommitMove(worldX, worldY)
+                        currentOnCommitResize(worldWidth, worldHeight)
+                    }
+                )
+
+                CornerDotHandle(
+                    modifier = Modifier.align(Alignment.BottomStart),
+                    signX = -1f,
+                    signY = 1f,
+                    invScale = invScale,
+                    color = GoodnotesSelectionBlue,
+                    gestureKey = image.id,
+                    onDrag = { dragAmount ->
+                        val delta = (-dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                        val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                        val newHeight = newWidth / aspectRatio
+                        resizeKeepingOppositeAnchor(
+                            oldX = worldX, oldY = worldY, oldW = worldWidth, oldH = worldHeight,
+                            newW = newWidth, newH = newHeight,
+                            anchorShiftSignX = -1f, anchorShiftSignY = 1f,
+                            rotationDegrees = worldRotation
+                        ) { nx, ny, nw, nh ->
+                            worldX = nx; worldY = ny; worldWidth = nw; worldHeight = nh
+                        }
+                    },
+                    onDragEnd = {
+                        currentOnCommitMove(worldX, worldY)
+                        currentOnCommitResize(worldWidth, worldHeight)
+                    }
+                )
+
+                CornerDotHandle(
+                    modifier = Modifier.align(Alignment.BottomEnd),
+                    signX = 1f,
+                    signY = 1f,
+                    invScale = invScale,
+                    color = GoodnotesSelectionBlue,
+                    gestureKey = image.id,
+                    onDrag = { dragAmount ->
+                        val delta = (dragAmount.x + dragAmount.y * aspectRatio) / 2f
+                        val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
+                        val newHeight = newWidth / aspectRatio
+                        resizeKeepingOppositeAnchor(
+                            oldX = worldX, oldY = worldY, oldW = worldWidth, oldH = worldHeight,
+                            newW = newWidth, newH = newHeight,
+                            anchorShiftSignX = 1f, anchorShiftSignY = 1f,
+                            rotationDegrees = worldRotation
+                        ) { nx, ny, nw, nh ->
+                            worldX = nx; worldY = ny; worldWidth = nw; worldHeight = nh
+                        }
+                    },
+                    onDragEnd = {
+                        currentOnCommitMove(worldX, worldY)
+                        currentOnCommitResize(worldWidth, worldHeight)
+                    }
+                )
+
+                // Right-side extending rotation lever
+                RightRotationLever(
+                    modifier = Modifier.align(Alignment.CenterEnd),
+                    gestureKey = image.id,
+                    invScale = invScale,
+                    containerCoordsProvider = { containerCoords },
+                    currentDegreesProvider = { worldRotation },
+                    onRotatingChange = { isRotating = it },
+                    onRotationChange = { newDeg -> worldRotation = newDeg },
+                    onRotationCommit = { currentOnCommitRotate(worldRotation) }
+                )
+            }
         }
 
-
-
-        // Overlay Controls when Image is Selected (Goodnotes Universal Object Menu + Corner/Edge Handles)
-        if (image.isSelected) {
+        // Floating Action Pill kept upright above the element (hidden while actively rotating)
+        if (image.isSelected && !isRotating) {
             val pillBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f)
             val pillBorder = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE2E8F0)
             val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0F172A)
@@ -181,11 +330,17 @@ fun DraggableImage(
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .wrapContentSize(unbounded = true)
                     .graphicsLayer {
-                        val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                        val inv = 1f / currentScaleProvider().coerceIn(0.15f, 6f)
+                        val rad = Math.toRadians(worldRotation.toDouble())
+                        val extraTop = ((kotlin.math.abs(kotlin.math.sin(rad)) * worldWidth +
+                            kotlin.math.abs(kotlin.math.cos(rad)) * worldHeight - worldHeight) / 2.0)
+                            .toFloat().coerceAtLeast(0f)
                         scaleX = inv
                         scaleY = inv
-                        translationY = -44.dp.toPx() * inv
+                        transformOrigin = TransformOrigin(0.5f, 0f)
+                        translationY = -(extraTop + 48.dp.toPx() * inv)
                     }
             ) {
                 Row(
@@ -208,7 +363,9 @@ fun DraggableImage(
                                 text = "Geser",
                                 fontSize = 11.5.sp,
                                 color = pillText,
-                                fontWeight = FontWeight.Medium
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -239,7 +396,9 @@ fun DraggableImage(
                             text = if (image.isLocked) "Buka" else "Kunci",
                             fontSize = 11.5.sp,
                             color = lockActionColor,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
 
@@ -270,7 +429,48 @@ fun DraggableImage(
                                 text = "Crop",
                                 fontSize = 11.5.sp,
                                 color = pillText,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(pillDivider)
+                        )
+                    }
+
+                    // Bring Forward / Bring Backward (icon only) when unlocked
+                    if (!image.isLocked) {
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { currentOnBringForward() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = BringForwardIcon,
+                                contentDescription = "Bring Forward",
+                                tint = pillText,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { currentOnBringBackward() },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = BringBackwardIcon,
+                                contentDescription = "Bring Backward",
+                                tint = pillText,
+                                modifier = Modifier.size(16.dp)
                             )
                         }
 
@@ -297,313 +497,6 @@ fun DraggableImage(
                             modifier = Modifier.size(17.dp)
                         )
                     }
-                }
-            }
-
-            if (!image.isLocked) {
-                // 4 Edge Circle Handles (Top, Bottom, Left, Right) for width/height adjustment
-                // Left Edge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .offset(x = (-16).dp)
-                        .size(32.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDragCancel = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val newW = (worldWidth - dragAmount.x).coerceIn(80f, 2500f)
-                                    val actualDelta = worldWidth - newW
-                                    worldX += actualDelta
-                                    worldWidth = newW
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(selectionColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                }
-
-                // Right Edge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .offset(x = 16.dp)
-                        .size(32.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    worldWidth = (worldWidth + dragAmount.x).coerceIn(80f, 2500f)
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(selectionColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                }
-
-                // Top Edge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .offset(y = (-16).dp)
-                        .size(32.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDragCancel = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val newH = (worldHeight - dragAmount.y).coerceIn(80f, 2500f)
-                                    val actualDelta = worldHeight - newH
-                                    worldY += actualDelta
-                                    worldHeight = newH
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(selectionColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                }
-
-                // Bottom Edge
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .offset(y = 16.dp)
-                        .size(32.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    worldHeight = (worldHeight + dragAmount.y).coerceIn(80f, 2500f)
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(10.dp)
-                            .clip(CircleShape)
-                            .background(selectionColor)
-                            .border(1.5.dp, Color.White, CircleShape)
-                    )
-                }
-
-                // 4 Corner White Square Handles (Proportional Scaling)
-                // Top-Left Corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .offset(x = (-18).dp, y = (-18).dp)
-                        .size(36.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDragCancel = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val delta = -(dragAmount.x + dragAmount.y * aspectRatio) / 2f
-                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
-                                    val newHeight = newWidth / aspectRatio
-                                    worldX += (worldWidth - newWidth)
-                                    worldY += (worldHeight - newHeight)
-                                    worldWidth = newWidth
-                                    worldHeight = newHeight
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(12.dp)
-                            .shadow(2.dp)
-                            .background(Color.White)
-                            .border(1.8.dp, selectionColor)
-                    )
-                }
-
-                // Top-Right Corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .offset(x = 18.dp, y = (-18).dp)
-                        .size(36.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDragCancel = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val delta = (dragAmount.x - dragAmount.y * aspectRatio) / 2f
-                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
-                                    val newHeight = newWidth / aspectRatio
-                                    worldY += (worldHeight - newHeight)
-                                    worldWidth = newWidth
-                                    worldHeight = newHeight
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(12.dp)
-                            .shadow(2.dp)
-                            .background(Color.White)
-                            .border(1.8.dp, selectionColor)
-                    )
-                }
-
-                // Bottom-Left Corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .offset(x = (-18).dp, y = 18.dp)
-                        .size(36.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDragCancel = {
-                                    currentOnCommitMove(worldX, worldY)
-                                    currentOnCommitResize(worldWidth, worldHeight)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val delta = (-dragAmount.x + dragAmount.y * aspectRatio) / 2f
-                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
-                                    val newHeight = newWidth / aspectRatio
-                                    worldX += (worldWidth - newWidth)
-                                    worldWidth = newWidth
-                                    worldHeight = newHeight
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(12.dp)
-                            .shadow(2.dp)
-                            .background(Color.White)
-                            .border(1.8.dp, selectionColor)
-                    )
-                }
-
-                // Bottom-Right Corner
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .offset(x = 18.dp, y = 18.dp)
-                        .size(36.dp)
-                        .pointerInput(image.id) {
-                            detectDragGestures(
-                                onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDragCancel = { currentOnCommitResize(worldWidth, worldHeight) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val delta = (dragAmount.x + dragAmount.y * aspectRatio) / 2f
-                                    val newWidth = (worldWidth + delta).coerceIn(100f, 2500f)
-                                    worldWidth = newWidth
-                                    worldHeight = newWidth / aspectRatio
-                                }
-                            )
-                        },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .graphicsLayer {
-                                val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                scaleX = inv; scaleY = inv
-                            }
-                            .size(12.dp)
-                            .shadow(2.dp)
-                            .background(Color.White)
-                            .border(1.8.dp, selectionColor)
-                    )
                 }
             }
         }

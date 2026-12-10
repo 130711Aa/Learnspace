@@ -32,9 +32,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -289,7 +292,20 @@ fun LearningScreen(
     }
 
     val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
     val dragController = remember { LearningDragController() }
+    SideEffect {
+        dragController.folderGapPx = with(density) { 70.dp.toPx() }
+        dragController.subjectGapPx = with(density) { 66.dp.toPx() }
+        dragController.topicGapPx = with(density) { 48.dp.toPx() }
+    }
+
+    val isDifferentUnifiedSlot: (String, String?, Int) -> Boolean = { dragKey, parentFolderId, targetIndex ->
+        val folderIdsSet = folders.mapTo(HashSet()) { it.id }
+        val siblings = getUnifiedSiblings(parentFolderId, folderIdsSet, folders, subjects)
+        val oldIdx = siblings.indexOfFirst { it.key == dragKey }
+        oldIdx == -1 || (targetIndex != oldIdx && targetIndex != oldIdx + 1)
+    }
 
     val canDropPayload: (DragPayload?, DropTarget) -> Boolean = { payload, target ->
         when {
@@ -306,17 +322,25 @@ fun LearningScreen(
             payload is DragPayload.Folder && target is DropTarget.ReorderUnified ->
                 payload.folder.subjectId == null &&
                     target.anchorKey != "f_${payload.folder.id}" &&
-                    (target.parentFolderId == null || target.parentFolderId !in collectDescendantFolderIds(payload.folder.id, folders))
+                    (target.parentFolderId == null || target.parentFolderId !in collectDescendantFolderIds(payload.folder.id, folders)) &&
+                    isDifferentUnifiedSlot("f_${payload.folder.id}", target.parentFolderId, target.targetIndex)
             payload is DragPayload.Subject && target is DropTarget.Root ->
                 payload.subject.folderId != null
             payload is DragPayload.Subject && target is DropTarget.Folder ->
                 target.folder.subjectId == null && payload.subject.folderId != target.folder.id
             payload is DragPayload.Subject && target is DropTarget.ReorderUnified ->
-                target.anchorKey != "s_${payload.subject.id}"
+                target.anchorKey != "s_${payload.subject.id}" &&
+                    isDifferentUnifiedSlot("s_${payload.subject.id}", target.parentFolderId, target.targetIndex)
             payload is DragPayload.Topic && target is DropTarget.Subject ->
                 payload.topic.subjectId != target.subject.id
             payload is DragPayload.Topic && target is DropTarget.ReorderTopic ->
-                target.anchorKey != "t_${payload.topic.id}"
+                target.anchorKey != "t_${payload.topic.id}" && run {
+                    val siblings = topics
+                        .filter { it.subjectId == target.subjectId }
+                        .sortedWith(compareBy<TopicUi> { it.sortOrder }.thenBy { it.title.lowercase() })
+                    val oldIdx = siblings.indexOfFirst { it.id == payload.topic.id }
+                    oldIdx == -1 || (target.targetIndex != oldIdx && target.targetIndex != oldIdx + 1)
+                }
             payload is DragPayload.Note && target is DropTarget.Folder ->
                 target.folder.subjectId != null && payload.note.folderId != target.folder.id
             payload is DragPayload.Note && target is DropTarget.Subject ->
@@ -539,11 +563,40 @@ fun LearningScreen(
     }
 
     val hoveredTarget = dragController.hoveredTarget
+    val latestCanDropForRoot by rememberUpdatedState(canDropPayload)
+    val latestExecuteDropForRoot by rememberUpdatedState(executeDrop)
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { dragController.rootCoords = it }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val drag = dragController.activeDrag ?: continue
+                        val primary = event.changes.firstOrNull() ?: continue
+                        if (primary.pressed) {
+                            dragController.dragPositionInRoot = primary.position
+                            dragController.refreshHoveredTarget(latestCanDropForRoot)
+                            if (!dragController.isSourceItemAttached) {
+                                primary.consume()
+                            }
+                        } else {
+                            val shouldDrop = primary.changedToUpIgnoreConsumed()
+                            val target = if (shouldDrop) dragController.findHoveredTarget(latestCanDropForRoot) else null
+                            dragController.hoveredTarget = null
+                            dragController.activeDrag = null
+                            dragController.activeDragKey = null
+                            dragController.isSourceItemAttached = false
+                            if (target != null) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                latestExecuteDropForRoot(drag, target)
+                            }
+                        }
+                    }
+                }
+            }
     ) {
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -565,7 +618,10 @@ fun LearningScreen(
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                val draggingRootEligible = dragController.activeDrag is DragPayload.Folder || dragController.activeDrag is DragPayload.Subject
+                val activeDrag = dragController.activeDrag
+                val draggingRootEligible = (activeDrag is DragPayload.Folder && activeDrag.folder.subjectId == null) ||
+                    activeDrag is DragPayload.Subject
+                val canDropToHeaderRoot = canDropPayload(activeDrag, DropTarget.Root)
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -618,7 +674,7 @@ fun LearningScreen(
                         }
                     }
 
-                    if (draggingRootEligible) {
+                    if (canDropToHeaderRoot) {
                         val isRootHovered = hoveredTarget is DropTarget.Root
                         DisposableEffect("root_drop_zone") {
                             onDispose { dragController.dropTargets.remove("root_drop_zone") }
@@ -676,7 +732,18 @@ fun LearningScreen(
                 } else {
                     LazyColumn(
                         state = treeListState,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .onGloballyPositioned { coords ->
+                                val root = dragController.rootCoords
+                                if (root != null && root.isAttached && coords.isAttached) {
+                                    val tl = root.localPositionOf(coords, Offset.Zero)
+                                    dragController.listBoundsInRoot = Rect(
+                                        tl,
+                                        Size(coords.size.width.toFloat(), coords.size.height.toFloat())
+                                    )
+                                }
+                            },
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         items(
@@ -949,46 +1016,76 @@ fun LearningScreen(
                             }
                         }
 
-                        if (draggingRootEligible) {
+                        val rootSiblingsCount = if (draggingRootEligible) {
+                            val folderIdsSet = folders.mapTo(HashSet()) { it.id }
+                            getUnifiedSiblings(null, folderIdsSet, folders, subjects).size
+                        } else 0
+                        val bottomRootTarget = DropTarget.ReorderUnified(
+                            parentFolderId = null,
+                            targetIndex = rootSiblingsCount,
+                            anchorKey = "bottom_root_slot",
+                            isAfter = true
+                        )
+                        if (draggingRootEligible && canDropPayload(activeDrag, bottomRootTarget)) {
                             item(key = "bottom_root_drop_slot") {
-                                val isBottomRootHovered = hoveredTarget is DropTarget.Root
+                                val isBottomSlotHovered = (hoveredTarget as? DropTarget.ReorderUnified)?.anchorKey == "bottom_root_slot"
+                                val isNestedItem = (activeDrag as? DragPayload.Folder)?.folder?.parentFolderId != null ||
+                                    (activeDrag as? DragPayload.Subject)?.subject?.folderId != null
+                                val reorderGapHeight = when (activeDrag) {
+                                    is DragPayload.Folder -> 66.dp
+                                    is DragPayload.Subject -> 62.dp
+                                    else -> 44.dp
+                                }
                                 DisposableEffect("bottom_root_drop_zone") {
                                     onDispose { dragController.dropTargets.remove("bottom_root_drop_zone") }
                                 }
-                                Row(
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(top = 6.dp)
-                                        .height(52.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isBottomRootHovered) AccentBlue.copy(alpha = 0.14f) else LernspaceSurfaceLow)
-                                        .border(
-                                            width = if (isBottomRootHovered) 1.5.dp else 1.dp,
-                                            color = if (isBottomRootHovered) AccentBlue else LernspaceBorder,
-                                            shape = RoundedCornerShape(8.dp)
-                                        )
                                         .onGloballyPositioned { coords ->
                                             val root = dragController.rootCoords
                                             if (root != null && root.isAttached && coords.isAttached) {
                                                 val tl = root.localPositionOf(coords, Offset.Zero)
                                                 dragController.dropTargets["bottom_root_drop_zone"] = DropTargetBounds(
-                                                    DropTarget.Root,
+                                                    bottomRootTarget,
                                                     Rect(tl, Size(coords.size.width.toFloat(), coords.size.height.toFloat()))
                                                 )
                                             }
                                         }
-                                        .padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center
                                 ) {
-                                    Icon(Icons.Filled.Home, null, tint = if (isBottomRootHovered) AccentBlue else LernspaceTextSecondary, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Drop here to move out to Root",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (isBottomRootHovered) AccentBlue else LernspaceTextSecondary
-                                    )
+                                    if (isBottomSlotHovered) {
+                                        AnimatedReorderGap(
+                                            visible = true,
+                                            depth = 0,
+                                            targetHeight = reorderGapHeight
+                                        )
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(top = 6.dp)
+                                                .height(52.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(LernspaceSurfaceLow)
+                                                .border(
+                                                    width = 1.dp,
+                                                    color = LernspaceBorder,
+                                                    shape = RoundedCornerShape(8.dp)
+                                                )
+                                                .padding(horizontal = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(Icons.Filled.Home, null, tint = LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = if (isNestedItem) "Drop here to move out to Root" else "Drop here to move to bottom",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = LernspaceTextSecondary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1615,7 +1712,13 @@ private data class DropTargetBounds(
 
 private class LearningDragController {
     var rootCoords by mutableStateOf<LayoutCoordinates?>(null)
+    var listBoundsInRoot by mutableStateOf<Rect?>(null)
+    var folderGapPx by mutableStateOf(190f)
+    var subjectGapPx by mutableStateOf(180f)
+    var topicGapPx by mutableStateOf(130f)
     var activeDrag by mutableStateOf<DragPayload?>(null)
+    var activeDragKey by mutableStateOf<String?>(null)
+    var isSourceItemAttached by mutableStateOf(false)
     var dragStartPositionInRoot by mutableStateOf(Offset.Zero)
     var dragPositionInRoot by mutableStateOf(Offset.Zero)
     var hoveredTarget by mutableStateOf<DropTarget?>(null)
@@ -1629,23 +1732,24 @@ private class LearningDragController {
         if ((dx * dx + dy * dy) < 28f * 28f) return null
         val currentHovered = hoveredTarget
         val approxGapPx = when (drag) {
-            is DragPayload.Folder -> 150f
-            is DragPayload.Subject -> 140f
-            else -> 96f
+            is DragPayload.Folder -> folderGapPx
+            is DragPayload.Subject -> subjectGapPx
+            else -> topicGapPx
         }
 
         for ((_, entry) in dropTargets) {
             val rect = entry.boundsInRoot
             if (!rect.contains(pos)) continue
             val relY = ((pos.y - rect.top) / rect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
+            val baseRowHeight = (rect.height - approxGapPx).coerceAtLeast(1f)
             val resolved: DropTarget = when (val base = entry.target) {
                 is DropTarget.Subject -> {
                     if (drag is DragPayload.Folder || drag is DragPayload.Subject) {
                         val keyStr = "s_${base.subject.id}"
                         val prevReorder = currentHovered as? DropTarget.ReorderUnified
                         val isAfter = when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx -> false
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx -> true
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.5f -> false
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.5f -> true
                             else -> relY >= 0.5f
                         }
                         DropTarget.ReorderUnified(
@@ -1663,13 +1767,13 @@ private class LearningDragController {
                         val keyStr = "f_${base.folder.id}"
                         val prevReorder = currentHovered as? DropTarget.ReorderUnified
                         when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx ->
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.25f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx ->
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.25f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
-                            relY < 0.18f ->
+                            relY < 0.25f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
-                            relY > 0.82f ->
+                            relY > 0.75f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
                             else -> base
                         }
@@ -1682,8 +1786,8 @@ private class LearningDragController {
                         val keyStr = "t_${base.topic.id}"
                         val prevReorder = currentHovered as? DropTarget.ReorderTopic
                         val isAfter = when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx -> false
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx -> true
+                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.5f -> false
+                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.5f -> true
                             else -> relY >= 0.5f
                         }
                         DropTarget.ReorderTopic(
@@ -1700,6 +1804,13 @@ private class LearningDragController {
             }
             if (canDrop(drag, resolved)) {
                 return resolved
+            }
+        }
+        val bottomEntry = dropTargets["bottom_root_drop_zone"]
+        val listRect = listBoundsInRoot
+        if (bottomEntry != null && listRect != null && listRect.contains(pos) && pos.y >= bottomEntry.boundsInRoot.top) {
+            if (canDrop(drag, bottomEntry.target)) {
+                return bottomEntry.target
             }
         }
         return null
@@ -1719,29 +1830,22 @@ private fun AnimatedReorderGap(
     depth: Int,
     targetHeight: androidx.compose.ui.unit.Dp
 ) {
-    val gapHeight by animateDpAsState(
-        targetValue = if (visible) targetHeight else 0.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "reorder_gap"
-    )
-    if (gapHeight > 0.dp) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp)
-                .height(gapHeight)
-                .clip(RoundedCornerShape(8.dp))
-                .background(Color(0xFFF1F5F9))
-                .border(1.5.dp, Color(0xFF94A3B8), RoundedCornerShape(8.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = "Place here",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF64748B)
-            )
-        }
+    if (!visible) return
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (depth * 14).dp, top = 2.dp, bottom = 2.dp)
+            .height(targetHeight)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xFFF1F5F9)),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = "Place here",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = Color(0xFF64748B)
+        )
     }
 }
 
@@ -1779,6 +1883,14 @@ private fun rememberDragGestureModifier(
     val latestCanDrop by rememberUpdatedState(canDrop)
     val latestOnDrop by rememberUpdatedState(onDrop)
 
+    DisposableEffect(key) {
+        onDispose {
+            if (controller.activeDrag != null && controller.activeDragKey == key) {
+                controller.isSourceItemAttached = false
+            }
+        }
+    }
+
     return Modifier
         .onGloballyPositioned { itemCoords = it }
         .pointerInput(key) {
@@ -1790,6 +1902,8 @@ private fun rememberDragGestureModifier(
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                     val startPos = root.localPositionOf(item, localOffset)
                     controller.activeDrag = latestPayload
+                    controller.activeDragKey = key
+                    controller.isSourceItemAttached = true
                     controller.dragStartPositionInRoot = startPos
                     controller.dragPositionInRoot = startPos
                     controller.hoveredTarget = null
@@ -1810,14 +1924,15 @@ private fun rememberDragGestureModifier(
                     val target = controller.findHoveredTarget(latestCanDrop)
                     controller.hoveredTarget = null
                     controller.activeDrag = null
+                    controller.activeDragKey = null
+                    controller.isSourceItemAttached = false
                     if (currentPayload != null && target != null) {
                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
                         latestOnDrop(currentPayload, target)
                     }
                 },
                 onDragCancel = {
-                    controller.hoveredTarget = null
-                    controller.activeDrag = null
+                    controller.isSourceItemAttached = false
                 }
             )
         }
@@ -2156,18 +2271,6 @@ private fun FolderTreeRowItem(
             horizontalArrangement = Arrangement.spacedBy(if (isTopLevel) 8.dp else 6.dp),
             modifier = Modifier.weight(1f)
         ) {
-            IconButton(
-                onClick = onToggleExpand,
-                modifier = Modifier.size(22.dp)
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = LernspaceTextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-
             Box(
                 modifier = Modifier
                     .size(if (isTopLevel) 42.dp else 30.dp)
@@ -2213,6 +2316,17 @@ private fun FolderTreeRowItem(
                     style = MaterialTheme.typography.labelSmall,
                     color = LernspaceTextSecondary,
                     modifier = Modifier.padding(horizontal = 4.dp)
+                )
+            }
+            IconButton(
+                onClick = onToggleExpand,
+                modifier = Modifier.size(24.dp)
+            ) {
+                Icon(
+                    imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = if (isExpanded) "Collapse" else "Expand",
+                    tint = LernspaceTextSecondary,
+                    modifier = Modifier.size(16.dp)
                 )
             }
             Box {
@@ -2606,24 +2720,6 @@ private fun TopicTreeRowItem(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             modifier = Modifier.weight(1f)
         ) {
-            if (noteCount > 0) {
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .clickable(onClick = onToggleExpand),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = if (isExpanded) "Collapse topic" else "Expand topic",
-                        tint = LernspaceTextSecondary,
-                        modifier = Modifier.size(14.dp)
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.width(4.dp))
-            }
             Box(
                 modifier = Modifier
                     .size(8.dp)
@@ -2641,12 +2737,31 @@ private fun TopicTreeRowItem(
             )
         }
         if (noteCount > 0) {
-            Text(
-                text = noteCount.toString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = LernspaceTextSecondary,
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 modifier = Modifier.padding(start = 6.dp)
-            )
+            ) {
+                Text(
+                    text = noteCount.toString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LernspaceTextSecondary
+                )
+                Box(
+                    modifier = Modifier
+                        .size(20.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .clickable(onClick = onToggleExpand),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = if (isExpanded) "Collapse topic" else "Expand topic",
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }
@@ -3050,25 +3165,9 @@ private fun SubjectCardItem(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                if (hasChildren) {
-                    IconButton(
-                        onClick = onToggleExpand,
-                        modifier = Modifier.size(22.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowRight,
-                            contentDescription = if (isExpanded) "Collapse Subject" else "Expand Subject",
-                            tint = LernspaceTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                } else {
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
-
                 // Colored Indicator Pill (click to change color)
                 Box(
                     modifier = Modifier
@@ -3125,8 +3224,25 @@ private fun SubjectCardItem(
                 }
             }
 
-            // Right Options / Percentage
-            Box {
+            // Right Expand/Collapse + Options
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (hasChildren) {
+                    IconButton(
+                        onClick = onToggleExpand,
+                        modifier = Modifier.size(24.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            contentDescription = if (isExpanded) "Collapse Subject" else "Expand Subject",
+                            tint = LernspaceTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+                Box {
                 IconButton(
                     onClick = { showMenu = true },
                     modifier = Modifier.size(28.dp)
@@ -3176,6 +3292,7 @@ private fun SubjectCardItem(
                         }
                     )
                 }
+            }
             }
         }
     }

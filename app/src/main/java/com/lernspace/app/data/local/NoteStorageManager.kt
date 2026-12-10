@@ -381,6 +381,8 @@ class NoteStorageManager(private val context: Context) {
                         put("textAlign", tb.textAlign.name)
                         put("hasBackground", tb.hasBackground)
                         if (tb.stickyColorArgb != null) put("stickyColorArgb", tb.stickyColorArgb)
+                        if (tb.rotationDegrees != 0f) put("rotationDegrees", tb.rotationDegrees.toDouble())
+                        if (tb.zIndex != 3f) put("zIndex", tb.zIndex.toDouble())
                     }
                     textBoxesArray.put(tbObj)
                 }
@@ -407,6 +409,8 @@ class NoteStorageManager(private val context: Context) {
                         put("height", img.height.toDouble())
                         put("fileName", imageFile.name)
                         put("isLocked", img.isLocked)
+                        if (img.rotationDegrees != 0f) put("rotationDegrees", img.rotationDegrees.toDouble())
+                        if (img.zIndex != 2f) put("zIndex", img.zIndex.toDouble())
                     }
                     imagesArray.put(imgObj)
                 }
@@ -575,7 +579,9 @@ class NoteStorageManager(private val context: Context) {
                                     TextBoxAlign.valueOf(tbObj.optString("textAlign", "LEFT"))
                                 }.getOrDefault(TextBoxAlign.LEFT),
                                 hasBackground = tbObj.optBoolean("hasBackground", false),
-                                stickyColorArgb = if (tbObj.has("stickyColorArgb")) tbObj.optInt("stickyColorArgb") else null
+                                stickyColorArgb = if (tbObj.has("stickyColorArgb")) tbObj.optInt("stickyColorArgb") else null,
+                                rotationDegrees = tbObj.optDouble("rotationDegrees", 0.0).toFloat(),
+                                zIndex = tbObj.optDouble("zIndex", 3.0).toFloat()
                             )
                         )
                     }
@@ -600,7 +606,9 @@ class NoteStorageManager(private val context: Context) {
                                         width = imgObj.optDouble("width", 500.0).toFloat(),
                                         height = imgObj.optDouble("height", 350.0).toFloat(),
                                         isSelected = false,
-                                        isLocked = imgObj.optBoolean("isLocked", false)
+                                        isLocked = imgObj.optBoolean("isLocked", false),
+                                        rotationDegrees = imgObj.optDouble("rotationDegrees", 0.0).toFloat(),
+                                        zIndex = imgObj.optDouble("zIndex", 2.0).toFloat()
                                     )
                                 )
                             }

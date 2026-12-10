@@ -269,7 +269,9 @@ object ElementStampManager {
                                 textAlign = runCatching {
                                     TextBoxAlign.valueOf(tbObj.optString("textAlign", "LEFT"))
                                 }.getOrDefault(TextBoxAlign.LEFT),
-                                hasBackground = tbObj.optBoolean("hasBackground", false)
+                                hasBackground = tbObj.optBoolean("hasBackground", false),
+                                rotationDegrees = tbObj.optDouble("rotationDegrees", 0.0).toFloat(),
+                                zIndex = tbObj.optDouble("zIndex", 3.0).toFloat()
                             )
                         )
                     }
@@ -294,7 +296,9 @@ object ElementStampManager {
                                         width = imgObj.optDouble("width", 260.0).toFloat(),
                                         height = imgObj.optDouble("height", 200.0).toFloat(),
                                         isSelected = false,
-                                        isLocked = imgObj.optBoolean("isLocked", false)
+                                        isLocked = imgObj.optBoolean("isLocked", false),
+                                        rotationDegrees = imgObj.optDouble("rotationDegrees", 0.0).toFloat(),
+                                        zIndex = imgObj.optDouble("zIndex", 2.0).toFloat()
                                     )
                                 )
                             }

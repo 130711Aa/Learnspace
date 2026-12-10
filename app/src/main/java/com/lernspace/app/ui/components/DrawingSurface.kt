@@ -41,6 +41,8 @@ import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
+import com.lernspace.app.ui.workspace.model.PenBrushType
+import com.lernspace.app.ui.workspace.model.PenStrokeStyle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import java.util.WeakHashMap
@@ -89,6 +91,111 @@ val FountainPenBrushFamily: BrushFamily by lazy {
         ),
         inputModel = BrushFamily.SlidingWindowModel(),
     )
+}
+
+@OptIn(ExperimentalInkCustomBrushApi::class)
+fun createDynamicPenBrushFamily(
+    brushType: PenBrushType,
+    tipSharpness: Float,
+    pressureSensitivity: Float,
+    tipFlatness: Float
+): BrushFamily {
+    val sharp = tipSharpness.coerceIn(0f, 1f)
+    val press = pressureSensitivity.coerceIn(0f, 1f)
+    val flat = tipFlatness.coerceIn(0f, 1f)
+
+    return when (brushType) {
+        PenBrushType.MARKER -> StockBrushes.marker()
+        PenBrushType.PRESSURE_PEN -> {
+            val behaviors = buildList {
+                if (sharp > 0.02f) {
+                    add(
+                        BrushBehavior(
+                            Source.DISTANCE_REMAINING_IN_MULTIPLES_OF_BRUSH_SIZE,
+                            Target.SIZE_MULTIPLIER,
+                            sourceValueRangeStart = 2.5f,
+                            sourceValueRangeEnd = 0f,
+                            targetModifierRangeStart = 1f,
+                            targetModifierRangeEnd = (1f - 0.70f * sharp).coerceIn(0.25f, 0.98f),
+                            OutOfRange.CLAMP,
+                        )
+                    )
+                }
+                if (press > 0.02f) {
+                    add(
+                        BrushBehavior(
+                            Source.NORMALIZED_PRESSURE,
+                            Target.SIZE_MULTIPLIER,
+                            sourceValueRangeStart = 0.10f,
+                            sourceValueRangeEnd = 0.75f,
+                            targetModifierRangeStart = (1f - 0.55f * press).coerceIn(0.30f, 0.98f),
+                            targetModifierRangeEnd = (1f + 1.40f * press).coerceAtLeast(1.02f),
+                            OutOfRange.CLAMP,
+                            responseTimeMillis = 15L,
+                            enabledToolTypes = setOf(InputToolType.STYLUS),
+                        )
+                    )
+                }
+                if (flat > 0.02f) {
+                    add(
+                        BrushBehavior(
+                            Source.NORMALIZED_DIRECTION_Y,
+                            Target.SIZE_MULTIPLIER,
+                            sourceValueRangeStart = 0.35f,
+                            sourceValueRangeEnd = 0.75f,
+                            targetModifierRangeStart = 1.0f,
+                            targetModifierRangeEnd = (1.0f + 0.65f * flat).coerceAtLeast(1.02f),
+                            OutOfRange.CLAMP,
+                            responseTimeMillis = 20L,
+                        )
+                    )
+                }
+            }
+            BrushFamily(
+                tip = BrushTip(behaviors = behaviors),
+                inputModel = BrushFamily.SlidingWindowModel(),
+            )
+        }
+    }
+}
+
+private val styledPathTmpInput = StrokeInput()
+private val styledPathReusable = android.graphics.Path()
+private val styledPaintReusable = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.STROKE
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+}
+
+private fun drawStyledOrInkStroke(
+    canvas: android.graphics.Canvas,
+    stroke: Stroke,
+    style: PenStrokeStyle?,
+    renderer: CanvasStrokeRenderer,
+    matrix: Matrix
+) {
+    if (style == null || style == PenStrokeStyle.SOLID || stroke.inputs.size < 2) {
+        renderer.draw(canvas = canvas, stroke = stroke, strokeToScreenTransform = matrix)
+        return
+    }
+    val inputs = stroke.inputs
+    val count = inputs.size
+    styledPathReusable.reset()
+    inputs.populate(0, styledPathTmpInput)
+    styledPathReusable.moveTo(styledPathTmpInput.x, styledPathTmpInput.y)
+    for (i in 1 until count) {
+        inputs.populate(i, styledPathTmpInput)
+        styledPathReusable.lineTo(styledPathTmpInput.x, styledPathTmpInput.y)
+    }
+    val w = stroke.brush.size.coerceAtLeast(1f)
+    styledPaintReusable.color = stroke.brush.colorIntArgb
+    styledPaintReusable.strokeWidth = w
+    styledPaintReusable.pathEffect = when (style) {
+        PenStrokeStyle.DASHED -> android.graphics.DashPathEffect(floatArrayOf(w * 3.0f, w * 2.2f), 0f)
+        PenStrokeStyle.DOTTED -> android.graphics.DashPathEffect(floatArrayOf(0.1f, w * 2.2f), 0f)
+        PenStrokeStyle.SOLID -> null
+    }
+    canvas.drawPath(styledPathReusable, styledPaintReusable)
 }
 
 fun createDefaultPenBrush(): Brush {
@@ -601,7 +708,8 @@ private fun drawCulledStrokesDirect(
     visLeft: Float,
     visTop: Float,
     visRight: Float,
-    visBottom: Float
+    visBottom: Float,
+    strokeLineStyles: Map<Stroke, PenStrokeStyle> = emptyMap()
 ) {
     val count = strokes.size
 
@@ -629,10 +737,12 @@ private fun drawCulledStrokesDirect(
             if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
                 continue
             }
-            renderer.draw(
+            drawStyledOrInkStroke(
                 canvas = canvas,
                 stroke = stroke,
-                strokeToScreenTransform = matrix
+                style = strokeLineStyles[stroke],
+                renderer = renderer,
+                matrix = matrix
             )
         }
     } else {
@@ -666,10 +776,12 @@ private fun drawCulledStrokesDirect(
                     if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
                         continue
                     }
-                    renderer.draw(
+                    drawStyledOrInkStroke(
                         canvas = canvas,
                         stroke = stroke,
-                        strokeToScreenTransform = matrix
+                        style = strokeLineStyles[stroke],
+                        renderer = renderer,
+                        matrix = matrix
                     )
                 }
                 canvas.restore()
@@ -681,10 +793,12 @@ private fun drawCulledStrokesDirect(
                     if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
                         continue
                     }
-                    renderer.draw(
+                    drawStyledOrInkStroke(
                         canvas = canvas,
                         stroke = stroke,
-                        strokeToScreenTransform = matrix
+                        style = strokeLineStyles[stroke],
+                        renderer = renderer,
+                        matrix = matrix
                     )
                 }
             }
@@ -717,7 +831,11 @@ fun DrawingSurface(
     movingOffsetProvider: () -> Offset = { Offset.Zero },
     movingScaleProvider: () -> Float = { 1f },
     movingPivotProvider: () -> Offset = { Offset.Zero },
-    movingRotationDegProvider: () -> Float = { 0f }
+    movingRotationDegProvider: () -> Float = { 0f },
+    isAudioSyncActive: Boolean = false,
+    audioPlaybackPosMsProvider: () -> Long = { 0L },
+    strokeAudioTimestamps: Map<Stroke, Long> = emptyMap(),
+    strokeLineStyles: Map<Stroke, PenStrokeStyle> = emptyMap()
 ) {
     val currentOnErase by rememberUpdatedState(onErase)
     val currentOnEraseStart by rememberUpdatedState(onEraseStart)
@@ -729,6 +847,7 @@ fun DrawingSurface(
     val currentMovingScaleProvider by rememberUpdatedState(movingScaleProvider)
     val currentMovingPivotProvider by rememberUpdatedState(movingPivotProvider)
     val currentMovingRotationDegProvider by rememberUpdatedState(movingRotationDegProvider)
+    val currentAudioPlaybackPosMsProvider by rememberUpdatedState(audioPlaybackPosMsProvider)
 
     val boundsIndex = remember { StrokeBoundsIndex() }
     val directMatrix = remember { Matrix() }
@@ -762,6 +881,15 @@ fun DrawingSurface(
         }
     }
 
+    // Muted gray filter for strokes not yet reached during audio playback
+    val unreachedGrayPaint = remember {
+        val cm = ColorMatrix().apply { setSaturation(0f) }
+        Paint().apply {
+            alpha = 68 // ~27% opacity muted gray
+            colorFilter = ColorMatrixColorFilter(cm)
+        }
+    }
+
     var chunkWarmupTick by remember { mutableIntStateOf(0) }
     var hasPendingChunks by remember { mutableStateOf(false) }
 
@@ -790,8 +918,79 @@ fun DrawingSurface(
             val visBottom = (size.height - py) / s
             val nativeCanvas = drawContext.canvas.nativeCanvas
 
-            // At extreme zoom (> 4x), bypass RenderNode chunk cap (2048px) and render pure culled vectors directly
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated && s <= 4f) {
+            // At extreme zoom (> 4x), bypass RenderNode chunk cap (2048px) and render pure culled vectors directly.
+            // During active audio playback sync, also bypass chunk cache so strokes progressively transition gray -> ink.
+            val useAudioSyncDirect = isAudioSyncActive && strokeAudioTimestamps.isNotEmpty()
+            val hasStyledStrokes = strokeLineStyles.isNotEmpty()
+            if (useAudioSyncDirect) {
+                val playPosMs = currentAudioPlaybackPosMsProvider()
+                directMatrix.reset()
+                directMatrix.postScale(s, s)
+                directMatrix.postTranslate(px, py)
+
+                nativeCanvas.withSave {
+                    nativeCanvas.clipRect(0f, 0f, size.width, size.height)
+                    nativeCanvas.translate(px, py)
+                    nativeCanvas.scale(s, s)
+
+                    // Pass A: Unreached timestamped strokes (rendered in muted gray)
+                    var hasUnreached = false
+                    for (i in 0 until strokes.size) {
+                        val st = strokes[i]
+                        val ts = strokeAudioTimestamps[st]
+                        if (ts != null && ts > playPosMs) {
+                            hasUnreached = true
+                            break
+                        }
+                    }
+                    if (hasUnreached) {
+                        nativeCanvas.saveLayer(null, unreachedGrayPaint)
+                        for (i in 0 until strokes.size) {
+                            val stroke = strokes[i]
+                            if (stroke in hiddenStrokes) continue
+                            val ts = strokeAudioTimestamps[stroke] ?: continue
+                            if (ts <= playPosMs) continue
+                            val bounds = boundsIndex.getStrokeBounds(stroke)
+                            if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
+                                continue
+                            }
+                            canvasStrokeRenderer.draw(
+                                canvas = nativeCanvas,
+                                stroke = stroke,
+                                strokeToScreenTransform = directMatrix
+                            )
+                        }
+                        nativeCanvas.restore()
+                    }
+
+                    // Pass B: Reached strokes (and untimestamped strokes) rendered in full original color
+                    val reachedStrokes = ArrayList<Stroke>(strokes.size)
+                    for (i in 0 until strokes.size) {
+                        val stroke = strokes[i]
+                        if (stroke in hiddenStrokes) continue
+                        val ts = strokeAudioTimestamps[stroke]
+                        if (ts == null || ts <= playPosMs) {
+                            reachedStrokes.add(stroke)
+                        }
+                    }
+                    if (reachedStrokes.isNotEmpty()) {
+                        drawCulledStrokesDirect(
+                            canvas = nativeCanvas,
+                            strokes = reachedStrokes,
+                            isDarkPaper = isDarkPaper,
+                            darkStrokePaint = darkStrokePaint,
+                            renderer = canvasStrokeRenderer,
+                            matrix = directMatrix,
+                            boundsIndex = boundsIndex,
+                            visLeft = visLeft,
+                            visTop = visTop,
+                            visRight = visRight,
+                            visBottom = visBottom,
+                            strokeLineStyles = strokeLineStyles
+                        )
+                    }
+                }
+            } else if (!hasStyledStrokes && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated && s <= 4f) {
                 gpuChunkCache.syncStrokes(strokes, hiddenStrokes, isDarkPaper)
                 val desiredLodScale = when {
                     s <= 1.25f -> 1f
@@ -886,7 +1085,8 @@ fun DrawingSurface(
                         visLeft = visLeft,
                         visTop = visTop,
                         visRight = visRight,
-                        visBottom = visBottom
+                        visBottom = visBottom,
+                        strokeLineStyles = strokeLineStyles
                     )
                 }
             }

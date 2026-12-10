@@ -297,8 +297,23 @@ fun NoteEditorScreen(
         else -> 0.05f
     }
 
+    val penTipSharpness = AppSettingsManager.penTipSharpness
+    val penPressureSensitivity = AppSettingsManager.penPressureSensitivity
+    val penTipFlatness = AppSettingsManager.penTipFlatness
+
     // Brush calculation reacting immediately to independent tool presets
-    val currentBrush = remember(activeTool, penColor, penThickness, penBrushType, highlighterColor, highlighterThickness, adaptiveBrushEpsilon) {
+    val currentBrush = remember(
+        activeTool,
+        penColor,
+        penThickness,
+        penBrushType,
+        penTipSharpness,
+        penPressureSensitivity,
+        penTipFlatness,
+        highlighterColor,
+        highlighterThickness,
+        adaptiveBrushEpsilon
+    ) {
         when (activeTool) {
             NoteTool.HIGHLIGHTER -> {
                 Brush.createWithComposeColor(
@@ -309,10 +324,12 @@ fun NoteEditorScreen(
                 )
             }
             else -> {
-                val family = when (penBrushType) {
-                    PenBrushType.PRESSURE_PEN -> com.lernspace.app.ui.components.FountainPenBrushFamily
-                    PenBrushType.MARKER -> StockBrushes.marker()
-                }
+                val family = com.lernspace.app.ui.components.createDynamicPenBrushFamily(
+                    brushType = penBrushType,
+                    tipSharpness = penTipSharpness,
+                    pressureSensitivity = penPressureSensitivity,
+                    tipFlatness = penTipFlatness
+                )
                 Brush.createWithComposeColor(
                     family = family,
                     color = penColor,
