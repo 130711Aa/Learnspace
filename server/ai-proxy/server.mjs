@@ -8,6 +8,7 @@ const GROQ_BASE_URL = (process.env.GROQ_BASE_URL || "https://api.groq.com/openai
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
 const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b").trim();
 const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "openai/gpt-oss-120b").trim();
+const GROQ_WHISPER_MODEL = (process.env.GROQ_WHISPER_MODEL || "whisper-large-v3-turbo").trim();
 const PREFER_GROQ_TEXT = (process.env.PREFER_GROQ_TEXT || "true").trim().toLowerCase() !== "false";
 const GROQ_MAX_TOKENS = Number(process.env.GROQ_MAX_TOKENS || 3072);
 const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "low").trim();
@@ -838,6 +839,80 @@ const server = http.createServer(async (req, res) => {
       visionMode: visionChain.length > 0 ? `ocr-cached(${visionChain.join(" -> ")})` : "unconfigured",
       ocrCacheSize: ocrCache.size,
     });
+  }
+
+  if (req.method === "POST" && reqPath === "/v1/audio/transcriptions") {
+    if (PROXY_APP_TOKEN) {
+      const provided = String(req.headers["apikey"] || req.headers["authorization"] || "")
+        .replace(/^Bearer\s+/i, "")
+        .trim();
+      if (provided !== PROXY_APP_TOKEN) {
+        return sendJson(res, 401, { error: { message: "Unauthorized client token." } });
+      }
+    }
+    const rateLimit = checkRateLimit(req);
+    if (!rateLimit.allowed) {
+      return sendJson(
+        res,
+        429,
+        { error: { message: "Too many AI requests. Please slow down and try again shortly." } },
+        { "Retry-After": String(rateLimit.retryAfterSec) },
+      );
+    }
+    if (!GROQ_API_KEY) {
+      return sendJson(res, 503, { error: { message: "Groq API key not configured for audio transcription." } });
+    }
+    let body;
+    try {
+      body = await readJsonBody(req);
+    } catch (err) {
+      return sendJson(res, 400, { error: { message: err.message } });
+    }
+    const audioBase64 = String(body?.audioBase64 || "").trim();
+    if (!audioBase64) {
+      return sendJson(res, 400, { error: { message: "Missing audioBase64." } });
+    }
+    const mimeType = String(body?.mimeType || "audio/mp4").trim();
+    const fileName = String(body?.fileName || "lecture.m4a").trim();
+    const language = String(body?.language || "").trim();
+    try {
+      const audioBuf = Buffer.from(audioBase64, "base64");
+      const form = new FormData();
+      form.append("file", new Blob([audioBuf], { type: mimeType }), fileName);
+      form.append("model", GROQ_WHISPER_MODEL);
+      form.append("response_format", "verbose_json");
+      if (language) {
+        form.append("language", language);
+      }
+      const upstream = await fetch(`${GROQ_BASE_URL}/audio/transcriptions`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${GROQ_API_KEY}`,
+        },
+        body: form,
+      });
+      const rawText = await upstream.text();
+      if (!upstream.ok) {
+        return sendJson(res, upstream.status, { error: { message: rawText || "Groq Whisper error" } });
+      }
+      const parsed = JSON.parse(rawText);
+      const segments = Array.isArray(parsed?.segments)
+        ? parsed.segments.map((s) => ({
+            startMs: Math.round(Number(s?.start || 0) * 1000),
+            endMs: Math.round(Number(s?.end || 0) * 1000),
+            text: String(s?.text || "").trim(),
+          })).filter((s) => s.text.length > 0)
+        : [];
+      return sendJson(res, 200, {
+        text: String(parsed?.text || "").trim(),
+        language: String(parsed?.language || language || ""),
+        durationMs: Math.round(Number(parsed?.duration || 0) * 1000),
+        segments,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Audio transcription failed.";
+      return sendJson(res, 502, { error: { message: msg } });
+    }
   }
 
   if (req.method !== "POST" || (reqPath !== "/v1/ai" && reqPath !== "/")) {
