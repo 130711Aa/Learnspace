@@ -434,7 +434,7 @@ internal fun InputTaskDialog(
                                 Icon(Icons.Filled.NotificationsActive, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
                                 Text("Pengingat Deadline Otomatis", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                             }
-                            Switch(
+                            com.lernspace.app.ui.components.LernspaceSwitch(
                                 checked = reminderEnabled,
                                 onCheckedChange = { reminderEnabled = it }
                             )

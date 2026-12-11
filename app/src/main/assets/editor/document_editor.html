@@ -151,6 +151,19 @@
     font-style: italic;
     pointer-events: none;
   }
+  html.readonly #editor {
+    caret-color: transparent;
+  }
+  html.readonly #editor:empty::before {
+    content: 'Dokumen kosong (Mode Baca)';
+  }
+  html.readonly #editor .doc-page-break .pb-del,
+  html.readonly #tbl-toolbar {
+    display: none !important;
+  }
+  html.readonly #editor ul.checklist li input[type="checkbox"] {
+    pointer-events: none;
+  }
 
   #editor p, #editor div { margin: 0; min-height: 1em; }
   #editor h1 { font-size: 26.67px; font-weight: 700; margin: 16px 0 10px 0; clear: both; }
@@ -2456,6 +2469,7 @@ function positionTableToolbar(cell) {
 }
 
 editor.addEventListener('click', function(e) {
+  if (isReadOnly) return;
   if (e.target && e.target.tagName === 'IMG') return;
   var inlineMath = e.target.closest ? e.target.closest('.math-inline, .math-tex') : null;
   var mathEl = inlineMath || (e.target.closest ? e.target.closest('math') : null);
@@ -2564,11 +2578,22 @@ function setContentExternal(html) {
   normalizeAllBlockLineBoxes();
   rebuildPageGuides();
 }
+var isReadOnly = false;
+function setReadOnlyMode(ro) {
+  isReadOnly = !!ro;
+  document.documentElement.classList.toggle('readonly', isReadOnly);
+  editor.setAttribute('contenteditable', isReadOnly ? 'false' : 'true');
+  if (isReadOnly) {
+    prepareForPrint();
+    if (document.activeElement === editor) editor.blur();
+  }
+}
 function applyDarkTheme(dark) {
   document.documentElement.classList.toggle('dark', !!dark);
 }
 
 editor.addEventListener('keydown', function(e) {
+  if (isReadOnly) return;
   if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
     e.preventDefault();
     insertPageBreak();

@@ -20,7 +20,9 @@ private val LightColorScheme = lightColorScheme(
     background = BaseSurface,
     surface = BaseSurfaceCard,
     surfaceVariant = BaseSurfaceLow,
-    outline = BaseBorder,
+    surfaceContainerHighest = Color(0xFFE2E8F0),
+    outline = Color(0xFF64748B),
+    outlineVariant = BaseBorder,
     error = AccentRed,
     errorContainer = Color(0xFFFEF2F2)
 )
@@ -35,7 +37,9 @@ private val DarkColorScheme = darkColorScheme(
     background = DarkSurface,
     surface = DarkSurfaceCard,
     surfaceVariant = DarkSurfaceLow,
-    outline = DarkBorder,
+    surfaceContainerHighest = Color(0xFF27272A),
+    outline = Color(0xFFA1A1AA),
+    outlineVariant = DarkBorder,
     error = Color(0xFFF87171),
     errorContainer = Color(0xFF450A0A)
 )

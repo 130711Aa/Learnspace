@@ -1,12 +1,17 @@
 package com.lernspace.app.ui.workspace.components
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -122,7 +127,12 @@ fun GoodnotesDocumentTabsBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .statusBarsPadding()
+                .windowInsetsPadding(
+                    WindowInsets.statusBars
+                        .union(WindowInsets.captionBar)
+                        .union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Top)
+                )
                 .height(38.dp)
                 .padding(horizontal = 8.dp),
             verticalAlignment = Alignment.Bottom,
@@ -403,6 +413,7 @@ fun GoodnotesNavigationBar(
     onDuplicatePage: () -> Unit = {},
     canDeletePage: Boolean = false,
     onDeletePage: () -> Unit = {},
+    docToolbarContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var showOverflowTools by remember { mutableStateOf(false) }
@@ -424,17 +435,19 @@ fun GoodnotesNavigationBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ── LEFT SECTION: Sidebar ──
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                NavBarIconButton(
-                    painter = painterResource(R.drawable.ic_fn_sidebar),
-                    contentDescription = "Sidebar Halaman",
-                    isActive = isPageSidebarOpen,
-                    onClick = onTogglePageSidebar
-                )
+            // ── LEFT SECTION: Sidebar (hidden in Document mode) ──
+            if (!isDocMode) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    NavBarIconButton(
+                        painter = painterResource(R.drawable.ic_fn_sidebar),
+                        contentDescription = "Sidebar Halaman",
+                        isActive = isPageSidebarOpen,
+                        onClick = onTogglePageSidebar
+                    )
+                }
             }
 
             // ── MIDDLE SECTION: Scrollable Tool Strip (never overlaps when split-screened) ──
@@ -444,7 +457,49 @@ fun GoodnotesNavigationBar(
                     .fillMaxHeight(),
                 contentAlignment = Alignment.Center
             ) {
-                if (!isDocMode && !isReadOnlyMode) {
+                if (isDocMode) {
+                    AnimatedContent(
+                        targetState = isReadOnlyMode,
+                        transitionSpec = {
+                            (slideInVertically(tween(200)) { -it / 2 } + fadeIn(tween(180)))
+                                .togetherWith(slideOutVertically(tween(160)) { -it / 2 } + fadeOut(tween(140)))
+                        },
+                        label = "doc_nav_toolbar"
+                    ) { readOnly ->
+                        if (readOnly) {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = Color(0xFFF1F5F9),
+                                border = BorderStroke(1.dp, Color(0xFFCBD5E1)),
+                                modifier = Modifier
+                                    .height(30.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable(onClick = onToggleReadOnlyMode)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Lock,
+                                        contentDescription = null,
+                                        tint = Color(0xFF475569),
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "Mode Baca · Ketuk untuk Edit",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFF334155)
+                                    )
+                                }
+                            }
+                        } else {
+                            docToolbarContent?.invoke()
+                        }
+                    }
+                } else if (!isReadOnlyMode) {
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
                         verticalAlignment = Alignment.CenterVertically,
@@ -918,7 +973,7 @@ fun GoodnotesNavigationBar(
                                 Icon(Icons.Filled.Lock, null, tint = LernspaceDark, modifier = Modifier.size(18.dp))
                             },
                             trailingIcon = {
-                                Switch(
+                                com.lernspace.app.ui.components.LernspaceSwitch(
                                     checked = isReadOnlyMode,
                                     onCheckedChange = {
                                         onToggleReadOnlyMode()
@@ -936,7 +991,7 @@ fun GoodnotesNavigationBar(
                                     Icon(Icons.Filled.Calculate, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
                                 },
                                 trailingIcon = {
-                                    Switch(
+                                    com.lernspace.app.ui.components.LernspaceSwitch(
                                         checked = AppSettingsManager.isAutoMathNotesEnabled,
                                         onCheckedChange = { enabled ->
                                             AppSettingsManager.updateAutoMathNotes(enabled)

@@ -377,6 +377,7 @@ internal fun UnifiedNoteTopBar(
     onCloseTab: (NoteUiModel) -> Unit = {},
     onAddTab: () -> Unit = {},
     onBack: () -> Unit,
+    docToolbarContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     Column(
@@ -446,7 +447,8 @@ internal fun UnifiedNoteTopBar(
             onToggleBookmark = onToggleBookmark,
             onDuplicatePage = onDuplicatePage,
             canDeletePage = canDeletePage,
-            onDeletePage = onDeletePage
+            onDeletePage = onDeletePage,
+            docToolbarContent = docToolbarContent
         )
     }
 }

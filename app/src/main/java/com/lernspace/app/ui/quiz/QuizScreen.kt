@@ -48,6 +48,15 @@ fun QuizScreen() {
             notes.firstOrNull()?.id?.let { add(it) }
         }
     }
+    val pendingBridgeNoteIds = com.lernspace.app.core.ai.agent.MimoQuizLaunchBridge.pendingNoteIds
+    LaunchedEffect(pendingBridgeNoteIds) {
+        if (!pendingBridgeNoteIds.isNullOrEmpty()) {
+            sourceMode = 0
+            selectedNoteIds.clear()
+            selectedNoteIds.addAll(pendingBridgeNoteIds)
+            com.lernspace.app.core.ai.agent.MimoQuizLaunchBridge.pendingNoteIds = null
+        }
+    }
     val selectedNotes = notes.filter { it.id in selectedNoteIds }
     var selectedTopic by remember(topics) { mutableStateOf(topics.firstOrNull()) }
     var manualMaterialText by remember { mutableStateOf("") }
@@ -576,7 +585,7 @@ fun QuizScreen() {
                             Icon(Icons.Filled.CloudUpload, null, modifier = Modifier.size(16.dp), tint = AccentBlue)
                             Text("Simpan ke Bank Soal Cloud", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
                         }
-                        Switch(
+                        com.lernspace.app.ui.components.LernspaceSwitch(
                             checked = autoUploadToBankSoal,
                             onCheckedChange = { autoUploadToBankSoal = it }
                         )

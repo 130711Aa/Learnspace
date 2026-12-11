@@ -82,6 +82,7 @@ internal fun CalendarDeadlineFullView(
     onChangeMonth: (YearMonth) -> Unit,
     tasks: List<TaskUiModel>,
     weeklyClasses: List<WeeklyClassUi>,
+    scheduleItems: List<PlannerItemUi> = emptyList(),
     subjects: List<com.lernspace.app.ui.learning.SubjectUi>,
     onToggleTask: (String) -> Unit,
     onRescheduleTaskDate: (taskId: String, newDate: LocalDate) -> Unit,
@@ -113,6 +114,9 @@ internal fun CalendarDeadlineFullView(
         tasks.associate { task ->
             task.id to PlannerDateUtils.parseDueLocalDate(task.dueDate, task.dueDayNumber, todayDate)
         }
+    }
+    val scheduleDateMap = remember(scheduleItems.toList(), todayDate) {
+        scheduleItems.groupBy { todayDate.plusDays(it.dayOffset.toLong()) }
     }
 
     val tasksOnDay = tasks.filter { taskDateMap[it.id] == safeSelectedDate }
@@ -271,8 +275,7 @@ internal fun CalendarDeadlineFullView(
                                             !it.isCompleted && !it.status.equals("COMPLETED", true) && !it.status.equals("CANCELLED", true)
                                         }
 
-                                        val dOfWeek = cellDate.dayOfWeek.value
-                                        val dayClasses = weeklyClasses.filter { it.dayOfWeek == dOfWeek }.sortedBy { it.startTime }
+                                        val daySessions = scheduleDateMap[cellDate].orEmpty().sortedBy { it.startTime }
 
                                         Surface(
                                             modifier = Modifier
@@ -389,18 +392,19 @@ internal fun CalendarDeadlineFullView(
                                                             )
                                                         }
                                                     }
-                                                    dayClasses.forEach { dayClass ->
-                                                        val classColor = subjects.find { it.id == dayClass.subjectId }?.color ?: AccentBlue
+                                                    if (daySessions.isNotEmpty()) {
+                                                        val firstSession = daySessions.first()
+                                                        val sessionColor = subjects.find { it.id == firstSession.subjectId }?.color ?: AccentTeal
                                                         Surface(
                                                             shape = RoundedCornerShape(3.dp),
-                                                            color = classColor.copy(alpha = 0.14f),
+                                                            color = sessionColor.copy(alpha = 0.14f),
                                                             modifier = Modifier.fillMaxWidth()
                                                         ) {
                                                             Text(
-                                                                text = dayClass.subjectName,
+                                                                text = if (daySessions.size == 1) firstSession.title else "${daySessions.size} Sesi Belajar",
                                                                 fontSize = 8.sp,
                                                                 fontWeight = FontWeight.SemiBold,
-                                                                color = classColor,
+                                                                color = sessionColor,
                                                                 maxLines = 1,
                                                                 overflow = TextOverflow.Ellipsis,
                                                                 modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)

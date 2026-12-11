@@ -157,7 +157,32 @@ private fun TabletNavRail(
             verticalArrangement = Arrangement.SpaceBetween,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // TOP SECTION: Logo + Primary Flow + Studio & Practice Hub (scrollable so bottom Insights/Settings never clip)
+            // TOP PINNED SECTION: Learnspace Logo
+            Box(
+                modifier = Modifier
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) Color.White else Color.Black),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.AutoStories,
+                    contentDescription = "Logo",
+                    tint = if (isDark) Color.Black else Color.White,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(3.dp))
+            Text(
+                text = "Learnspace",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // MIDDLE SCROLLABLE SECTION: Primary Flow + Studio & Practice Hub (keeps Logo & Bottom Insights/Settings pinned)
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -165,30 +190,6 @@ private fun TabletNavRail(
                     .weight(1f)
                     .verticalScroll(rememberScrollState())
             ) {
-                // Header Logo
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (isDark) Color.White else Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoStories,
-                        contentDescription = "Logo",
-                        tint = if (isDark) Color.Black else Color.White,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.height(3.dp))
-                Text(
-                    text = "Learnspace",
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = LernspaceDark
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
 
                 // 1. Primary Workflow: Home, Planner, Workspace, Learning
                 Screen.primaryNavItems.forEach { screen ->

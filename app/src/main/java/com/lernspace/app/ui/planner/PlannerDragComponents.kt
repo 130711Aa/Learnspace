@@ -317,7 +317,7 @@ fun DayAgendaTimelineGrid(
                             val displayStart = if (isBeingDragged) previewStartMins else origStart
                             val displayEnd = if (isBeingDragged) previewEndMins else origEnd
                             val blockTop = (displayStart - startHour * 60).coerceAtLeast(0).dp
-                            val blockHeight = (displayEnd - displayStart).coerceAtLeast(38).dp
+                            val blockHeight = (displayEnd - displayStart).coerceAtLeast(44).dp
 
                             val subColor = subjects.find { it.id == item.subjectId }?.color ?: AccentTeal
                             val isHybrid = item.type == ScheduleType.HYBRID_SUGGESTION
@@ -503,31 +503,35 @@ fun DayAgendaTimelineGrid(
                                                             )
                                                         }
                                                     } else {
-                                                        Icon(
-                                                            imageVector = if (item.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
-                                                            contentDescription = "Complete",
-                                                            tint = if (item.isCompleted) AccentTeal else LernspaceTextSecondary,
+                                                        Box(
                                                             modifier = Modifier
-                                                                .size(15.dp)
-                                                                .clickable { onTogglePlannerComplete(item) }
+                                                                .size(28.dp)
+                                                                .clip(CircleShape)
+                                                                .clickable { onTogglePlannerComplete(item) },
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            Icon(
+                                                                imageVector = if (item.isCompleted) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                                                                contentDescription = "Complete",
+                                                                tint = if (item.isCompleted) AccentTeal else LernspaceTextSecondary,
+                                                                modifier = Modifier.size(20.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(26.dp)
+                                                            .clip(CircleShape)
+                                                            .clickable { onDeleteItem(item) },
+                                                        contentAlignment = Alignment.Center
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Close,
+                                                            contentDescription = "Delete",
+                                                            tint = LernspaceTextSecondary,
+                                                            modifier = Modifier.size(15.dp)
                                                         )
                                                     }
-                                                    Icon(
-                                                        imageVector = Icons.Filled.EditNote,
-                                                        contentDescription = "Open Note",
-                                                        tint = AccentBlue,
-                                                        modifier = Modifier
-                                                            .size(15.dp)
-                                                            .clickable { onOpenNote(item) }
-                                                    )
-                                                    Icon(
-                                                        imageVector = Icons.Filled.Close,
-                                                        contentDescription = "Delete",
-                                                        tint = LernspaceTextSecondary,
-                                                        modifier = Modifier
-                                                            .size(14.dp)
-                                                            .clickable { onDeleteItem(item) }
-                                                    )
                                                 }
                                             }
                                             Text(

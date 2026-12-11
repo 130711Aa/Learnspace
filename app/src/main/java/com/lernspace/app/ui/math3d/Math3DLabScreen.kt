@@ -2169,7 +2169,7 @@ fun Math3DLabScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Tampilkan Sumbu (Axes)", fontSize = 13.sp)
-                        Switch(
+                        com.lernspace.app.ui.components.LernspaceSwitch(
                             checked = isAxesEnabled,
                             onCheckedChange = {
                                 isAxesEnabled = it
@@ -2184,7 +2184,7 @@ fun Math3DLabScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Tampilkan Kisi-Kisi (Grid)", fontSize = 13.sp)
-                        Switch(
+                        com.lernspace.app.ui.components.LernspaceSwitch(
                             checked = isGridEnabled,
                             onCheckedChange = {
                                 isGridEnabled = it
@@ -2199,7 +2199,7 @@ fun Math3DLabScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text("Tema Gelap Kanvas", fontSize = 13.sp)
-                        Switch(
+                        com.lernspace.app.ui.components.LernspaceSwitch(
                             checked = isDarkCanvas,
                             onCheckedChange = {
                                 isDarkCanvas = it

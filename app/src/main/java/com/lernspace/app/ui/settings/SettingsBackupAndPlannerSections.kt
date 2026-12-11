@@ -733,7 +733,7 @@ internal fun PlannerAndRemindersSection() {
                             color = LernspaceTextSecondary
                         )
                     }
-                    Switch(
+                    com.lernspace.app.ui.components.LernspaceSwitch(
                         checked = remindersEnabled,
                         onCheckedChange = { enabled ->
                             AppSettingsManager.updateRemindersEnabled(enabled)
@@ -815,7 +815,7 @@ internal fun PlannerAndRemindersSection() {
                             color = LernspaceTextSecondary
                         )
                     }
-                    Switch(
+                    com.lernspace.app.ui.components.LernspaceSwitch(
                         checked = quietEnabled,
                         onCheckedChange = { AppSettingsManager.updateQuietHours(it, quietStart, quietEnd) }
                     )
@@ -956,7 +956,7 @@ internal fun PlannerAndRemindersSection() {
                         color = LernspaceTextSecondary
                     )
                 }
-                Switch(
+                com.lernspace.app.ui.components.LernspaceSwitch(
                     checked = weekStartsOnMonday,
                     onCheckedChange = { AppSettingsManager.updateWeekStartsOnMonday(it) }
                 )

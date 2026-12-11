@@ -1451,6 +1451,21 @@ object GeminiApiClient {
         return if (end > start) text.substring(start, end + 1) else null
     }
 
+    suspend fun runAgentStep(
+        systemPrompt: String,
+        prompt: String
+    ): Result<String> {
+        val parts = JSONArray().apply {
+            put(JSONObject().apply { put("text", prompt) })
+        }
+        return callGenerateContent(
+            systemPrompt = systemPrompt,
+            parts = parts,
+            expectJson = true,
+            temperature = 0.2
+        )
+    }
+
     suspend fun transcribeAudio(
         audioFile: java.io.File,
         language: String = ""

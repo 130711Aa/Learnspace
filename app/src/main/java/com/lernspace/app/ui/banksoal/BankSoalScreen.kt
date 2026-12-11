@@ -1668,7 +1668,7 @@ fun CreatePackageDialog(
                             Text("Fokus Soal Baru", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
                             Text("Dahulukan $unattemptedCount soal yang belum pernah dikerjakan", fontSize = 10.sp, color = LernspaceTextSecondary)
                         }
-                        Switch(
+                        com.lernspace.app.ui.components.LernspaceSwitch(
                             checked = prioritizeUnattempted,
                             onCheckedChange = { prioritizeUnattempted = it }
                         )
@@ -1685,7 +1685,7 @@ fun CreatePackageDialog(
                         Text("Acak Urutan Soal", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
                         Text("Variasi soal agar tidak monoton", fontSize = 10.sp, color = LernspaceTextSecondary)
                     }
-                    Switch(
+                    com.lernspace.app.ui.components.LernspaceSwitch(
                         checked = shuffleQuestions,
                         onCheckedChange = { shuffleQuestions = it }
                     )

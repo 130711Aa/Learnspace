@@ -337,15 +337,9 @@ internal fun StylusAndErgonomicsSection() {
                             )
                         }
                     }
-                    Switch(
+                    com.lernspace.app.ui.components.LernspaceSwitch(
                         checked = currentScribbleEnabled,
-                        onCheckedChange = { AppSettingsManager.updateScribbleToErase(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = LernspaceDark,
-                            uncheckedThumbColor = Color.LightGray,
-                            uncheckedTrackColor = LernspaceSurfaceCard
-                        )
+                        onCheckedChange = { AppSettingsManager.updateScribbleToErase(it) }
                     )
                 }
 
@@ -407,15 +401,9 @@ internal fun StylusAndErgonomicsSection() {
                             )
                         }
                     }
-                    Switch(
+                    com.lernspace.app.ui.components.LernspaceSwitch(
                         checked = currentAutoMathEnabled,
-                        onCheckedChange = { AppSettingsManager.updateAutoMathNotes(it) },
-                        colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = LernspaceDark,
-                            uncheckedThumbColor = Color.LightGray,
-                            uncheckedTrackColor = LernspaceSurfaceCard
-                        )
+                        onCheckedChange = { AppSettingsManager.updateAutoMathNotes(it) }
                     )
                 }
 

@@ -230,6 +230,16 @@ object HandwrittenNoteRecognizer {
         if (context == null) return
         try {
             cacheFileFor(context, cacheKey).writeText(serializePageSearchIndex(index))
+            val parts = cacheKey.split("#")
+            if (parts.size >= 4 && index.fullText.isNotBlank()) {
+                com.lernspace.app.core.ai.agent.NotePageOcrCache.savePageOcr(
+                    context = context,
+                    noteId = parts[0],
+                    pageId = parts[1],
+                    inkSignature = parts[3],
+                    text = index.fullText
+                )
+            }
         } catch (_: Exception) {}
     }
 
@@ -1239,14 +1249,14 @@ object HandwrittenNoteRecognizer {
         )
     }
 
-    private fun drawStrokesOnCanvas(
+    internal fun drawStrokesOnCanvas(
         canvas: Canvas,
         strokes: List<Stroke>,
         minX: Float,
         minY: Float,
         scale: Float,
-        offsetX: Float,
-        offsetY: Float
+        offsetX: Float = 0f,
+        offsetY: Float = 0f
     ) {
         val temp = StrokeInput()
         val strokePaint = Paint().apply {

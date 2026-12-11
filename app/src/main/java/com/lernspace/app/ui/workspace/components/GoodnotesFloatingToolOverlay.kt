@@ -684,7 +684,7 @@ fun GoodnotesFloatingToolOverlay(
                                         lineHeight = 13.sp
                                     )
                                 }
-                                Switch(
+                                com.lernspace.app.ui.components.LernspaceSwitch(
                                     checked = autoSelectPenAfterErase,
                                     onCheckedChange = onToggleAutoSelectPenAfterErase
                                 )
@@ -747,7 +747,7 @@ fun GoodnotesFloatingToolOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Draw in a Straight Line", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
-                                Switch(
+                                com.lernspace.app.ui.components.LernspaceSwitch(
                                     checked = drawHoldEnabled,
                                     onCheckedChange = { enabled ->
                                         AppSettingsManager.updateShapeSensitivity(
@@ -861,7 +861,7 @@ fun GoodnotesFloatingToolOverlay(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("Draw and Hold", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
-                                Switch(
+                                com.lernspace.app.ui.components.LernspaceSwitch(
                                     checked = drawHoldEnabled,
                                     onCheckedChange = { enabled ->
                                         AppSettingsManager.updateShapeSensitivity(

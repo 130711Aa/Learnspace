@@ -81,6 +81,25 @@ fun FlashcardsScreen() {
     var studyDeck by remember { mutableStateOf<FlashcardDeckUi?>(null) }
     var studyCards by remember { mutableStateOf<List<FlashcardUi>>(emptyList()) }
 
+    val pendingDeckId = com.lernspace.app.core.ai.agent.MimoFlashcardLaunchBridge.pendingDeckId
+    LaunchedEffect(pendingDeckId, decks.size, allCards.size) {
+        if (!pendingDeckId.isNullOrBlank()) {
+            val targetDeck = decks.firstOrNull { it.id == pendingDeckId }
+            if (targetDeck != null) {
+                selectedDeckId = targetDeck.id
+                val deckCards = allCards.filter { it.deckId == targetDeck.id }
+                val dueOnly = com.lernspace.app.core.ai.agent.MimoFlashcardLaunchBridge.pendingDueOnly
+                val dueCards = deckCards.filter { it.nextReviewAt <= System.currentTimeMillis() }
+                val cardsToStudy = if (dueOnly && dueCards.isNotEmpty()) dueCards else deckCards
+                if (cardsToStudy.isNotEmpty()) {
+                    studyDeck = targetDeck
+                    studyCards = cardsToStudy
+                }
+            }
+            com.lernspace.app.core.ai.agent.MimoFlashcardLaunchBridge.pendingDeckId = null
+        }
+    }
+
     val nowMs = System.currentTimeMillis()
     val totalDueCount = allCards.count { it.nextReviewAt <= nowMs }
 

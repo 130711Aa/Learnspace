@@ -9,6 +9,7 @@ import androidx.compose.ui.layout.layout
 import com.lernspace.app.ui.practice.PracticeHubScreen
 import com.lernspace.app.ui.practice.PracticeHubState
 import com.lernspace.app.ui.practice.PracticeTab
+import com.lernspace.app.ui.agent.MimoAgentScreen
 import com.lernspace.app.ui.home.HomeScreen
 import com.lernspace.app.ui.home.HomeViewModel
 import com.lernspace.app.ui.handbook.HandbookScreen
@@ -71,7 +72,20 @@ fun LernspaceTabHost(
             }
         }
 
-        // Tab 2: Planner
+        // Tab 2: Mimo Agent (right above Planner)
+        if (visitedTabs.contains(Screen.MimoAgent.route)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .keepAliveTab(currentRoute == Screen.MimoAgent.route)
+            ) {
+                MimoAgentScreen(
+                    onNavigate = onNavigate
+                )
+            }
+        }
+
+        // Tab 3: Planner
         if (visitedTabs.contains(Screen.Planner.route)) {
             Box(
                 modifier = Modifier

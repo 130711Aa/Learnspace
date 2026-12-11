@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import com.lernspace.app.ui.workspace.NotePaneState
 import com.lernspace.app.ui.workspace.model.CanvasConstants
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
+import com.lernspace.app.ui.workspace.model.NotePageData
+import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.TextBoxAlign
 import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import kotlin.math.roundToInt
@@ -500,5 +502,165 @@ object PageCaptureHelper {
                 }
             }
         }
+    }
+
+    /**
+     * Renders a bitmap snapshot for a stored (closed) note page so Mimo Agent can scan
+     * uncached handwritten/image PDF pages on demand and persist them to NotePageOcrCache.
+     */
+    fun captureStoredPageBitmap(
+        context: Context,
+        note: NoteUiModel,
+        pageIdx: Int,
+        page: NotePageData,
+        strokeRenderer: androidx.ink.rendering.android.canvas.CanvasStrokeRenderer? = null,
+        targetWidth: Int = 1000
+    ): Bitmap? {
+        val strokes = page.strokes
+        val textBoxes = page.textBoxes
+        val images = page.imageElements
+
+        if (note.canvasType == NoteCanvasType.PDF_DOCUMENT && !note.pdfUri.isNullOrBlank()) {
+            val baseResult = PdfNoteHelper.renderPdfPageWithBounds(
+                context = context,
+                uri = Uri.parse(note.pdfUri),
+                pageIndex = pageIdx,
+                targetWidth = targetWidth
+            ) ?: return null
+            val bmp = baseResult.bitmap.copy(Bitmap.Config.ARGB_8888, true)
+            val worldW = baseResult.worldWidth.coerceAtLeast(1f)
+            val worldH = baseResult.worldHeight.coerceAtLeast(1f)
+            val scaleX = bmp.width.toFloat() / worldW
+            val scaleY = bmp.height.toFloat() / worldH
+            val canvas = Canvas(bmp)
+            val matrix = Matrix().apply { postScale(scaleX, scaleY) }
+
+            for (img in images) {
+                var tempSafeImg: Bitmap? = null
+                try {
+                    val raw = img.bitmap.asAndroidBitmap()
+                    val safeImg = if (raw.config == Bitmap.Config.HARDWARE) {
+                        raw.copy(Bitmap.Config.ARGB_8888, false).also { tempSafeImg = it }
+                    } else raw
+                    val dstRect = RectF(img.x * scaleX, img.y * scaleY, (img.x + img.width) * scaleX, (img.y + img.height) * scaleY)
+                    canvas.drawBitmap(safeImg, null, dstRect, null)
+                } catch (_: Exception) {
+                } finally {
+                    tempSafeImg?.recycle()
+                }
+            }
+            val renderer = strokeRenderer ?: androidx.ink.rendering.android.canvas.CanvasStrokeRenderer.create()
+            strokes.filter { it.brush.family == androidx.ink.brush.StockBrushes.highlighter() }
+                .forEach { renderer.draw(canvas, it, matrix) }
+            strokes.filter { it.brush.family != androidx.ink.brush.StockBrushes.highlighter() }
+                .forEach { renderer.draw(canvas, it, matrix) }
+            com.lernspace.app.core.ai.HandwrittenNoteRecognizer.drawStrokesOnCanvas(
+                canvas = canvas,
+                strokes = strokes,
+                minX = 0f,
+                minY = 0f,
+                scale = minOf(scaleX, scaleY)
+            )
+            drawTextBoxesOnCanvas(canvas, textBoxes, scaleX, scaleY, isDarkPaper = note.isDarkPaper)
+            return bmp
+        }
+
+        if (strokes.isEmpty() && images.isEmpty() && textBoxes.isEmpty()) return null
+
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        val tempInput = androidx.ink.strokes.StrokeInput()
+        for (st in strokes) {
+            val inputs = st.inputs
+            for (i in 0 until inputs.size) {
+                inputs.populate(i, tempInput)
+                if (tempInput.x < minX) minX = tempInput.x
+                if (tempInput.y < minY) minY = tempInput.y
+                if (tempInput.x > maxX) maxX = tempInput.x
+                if (tempInput.y > maxY) maxY = tempInput.y
+            }
+        }
+        for (img in images) {
+            if (img.x < minX) minX = img.x
+            if (img.y < minY) minY = img.y
+            if (img.x + img.width > maxX) maxX = img.x + img.width
+            if (img.y + img.height > maxY) maxY = img.y + img.height
+        }
+        for (tb in textBoxes) {
+            if (tb.x < minX) minX = tb.x
+            if (tb.y < minY) minY = tb.y
+            if (tb.x + tb.width > maxX) maxX = tb.x + tb.width
+            if (tb.y + tb.height > maxY) maxY = tb.y + tb.height
+        }
+        if (!minX.isFinite() || !minY.isFinite()) {
+            minX = 0f; minY = 0f; maxX = CanvasConstants.PAGE_WIDTH; maxY = CanvasConstants.PAGE_HEIGHT
+        }
+        val pad = 40f
+        minX -= pad
+        minY -= pad
+        maxX += pad
+        maxY += pad
+
+        val worldW = (maxX - minX).coerceAtLeast(300f)
+        val worldH = (maxY - minY).coerceAtLeast(300f)
+        val maxBmpW = targetWidth.coerceAtLeast(800).toFloat()
+        val maxBmpH = 2200f
+        val scale = minOf(maxBmpW / worldW, maxBmpH / worldH).coerceIn(0.15f, 3.0f)
+        val bmpW = (worldW * scale).roundToInt().coerceIn(200, targetWidth.coerceAtLeast(800))
+        val bmpH = (worldH * scale).roundToInt().coerceIn(200, 2200)
+
+        val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgColor = if (note.isDarkPaper) android.graphics.Color.rgb(30, 30, 38) else android.graphics.Color.WHITE
+        canvas.drawColor(bgColor)
+
+        for (img in images) {
+            var tempSafeImg: Bitmap? = null
+            try {
+                val raw = img.bitmap.asAndroidBitmap()
+                val safeImg = if (raw.config == Bitmap.Config.HARDWARE) {
+                    raw.copy(Bitmap.Config.ARGB_8888, false).also { tempSafeImg = it }
+                } else raw
+                val dstRect = RectF(
+                    (img.x - minX) * scale,
+                    (img.y - minY) * scale,
+                    (img.x + img.width - minX) * scale,
+                    (img.y + img.height - minY) * scale
+                )
+                canvas.drawBitmap(safeImg, null, dstRect, null)
+            } catch (_: Exception) {
+            } finally {
+                tempSafeImg?.recycle()
+            }
+        }
+
+        // Render strokes deterministically on software Bitmap (highlighters then pens)
+        val highlighters = strokes.filter { it.brush.family == androidx.ink.brush.StockBrushes.highlighter() }
+        val pens = strokes.filter { it.brush.family != androidx.ink.brush.StockBrushes.highlighter() }
+        if (highlighters.isNotEmpty()) {
+            com.lernspace.app.core.ai.HandwrittenNoteRecognizer.drawStrokesOnCanvas(
+                canvas = canvas,
+                strokes = highlighters,
+                minX = minX,
+                minY = minY,
+                scale = scale
+            )
+        }
+        if (pens.isNotEmpty()) {
+            com.lernspace.app.core.ai.HandwrittenNoteRecognizer.drawStrokesOnCanvas(
+                canvas = canvas,
+                strokes = pens,
+                minX = minX,
+                minY = minY,
+                scale = scale
+            )
+        }
+        canvas.save()
+        canvas.translate(-minX * scale, -minY * scale)
+        drawTextBoxesOnCanvas(canvas, textBoxes, scale, scale, isDarkPaper = note.isDarkPaper)
+        canvas.restore()
+        return bmp
     }
 }

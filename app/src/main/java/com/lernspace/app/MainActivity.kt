@@ -189,10 +189,16 @@ class MainActivity : ComponentActivity() {
 
                 // ── IMMERSIVE FULL-SCREEN NOTE CANVAS & MATH 3D (Zero Rail, 100% Display, No accidental gestures) ──
                 val isImmersive = activeEditingNote != null || isMath3DLab
-                DisposableEffect(isImmersive) {
-                    setImmersiveFullscreen(isImmersive)
+                DisposableEffect(isImmersive, isDarkTheme) {
+                    setImmersiveFullscreen(
+                        enable = isImmersive,
+                        lightStatusBars = if (isImmersive) false else !isDarkTheme
+                    )
                     onDispose {
-                        setImmersiveFullscreen(false)
+                        setImmersiveFullscreen(
+                            enable = false,
+                            lightStatusBars = !isDarkTheme
+                        )
                     }
                 }
 
@@ -359,10 +365,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private var isImmersiveFullscreenActive = false
+    private var lightStatusBarOnFocus = true
 
-    private fun setImmersiveFullscreen(enable: Boolean) {
+    private fun setImmersiveFullscreen(
+        enable: Boolean,
+        lightStatusBars: Boolean = true
+    ) {
         isImmersiveFullscreenActive = enable
+        lightStatusBarOnFocus = lightStatusBars
         val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+        windowInsetsController.isAppearanceLightStatusBars = lightStatusBars
         if (enable) {
             windowInsetsController.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -384,7 +396,10 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && (AcademicWorkspaceState.activeEditingNote != null || isImmersiveFullscreenActive)) {
-            setImmersiveFullscreen(true)
+            setImmersiveFullscreen(
+                enable = true,
+                lightStatusBars = false
+            )
         }
     }
 }

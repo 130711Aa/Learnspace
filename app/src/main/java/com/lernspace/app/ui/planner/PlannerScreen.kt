@@ -246,6 +246,7 @@ fun PlannerScreen(
                     },
                     tasks = tasks,
                     weeklyClasses = weeklyClasses,
+                    scheduleItems = scheduleItems,
                     subjects = subjects,
                     onToggleTask = { taskId -> AcademicWorkspaceState.toggleTaskCompletion(taskId) },
                     onRescheduleTaskDate = { taskId, newDate ->

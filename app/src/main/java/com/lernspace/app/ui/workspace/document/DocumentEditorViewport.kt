@@ -20,6 +20,12 @@ import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -90,6 +96,7 @@ enum class DocFontFamily(val label: String, val css: String) {
 private class DocumentSyncState {
     var lastEmittedPacked: String? = null
     var lastAppliedDark: Boolean? = null
+    var lastAppliedReadOnly: Boolean? = null
     var isReady: Boolean = false
 }
 
@@ -204,12 +211,15 @@ internal fun normalizeInitialBody(raw: String): String {
     val trimmed = raw.trim()
     val looksHtml = trimmed.contains("<p") || trimmed.contains("<div") ||
         trimmed.contains("<h1") || trimmed.contains("<h2") || trimmed.contains("<h3") ||
+        trimmed.contains("<h4") || trimmed.contains("<h5") ||
         trimmed.contains("<ul") || trimmed.contains("<ol") || trimmed.contains("<table") ||
         trimmed.contains("<img") || trimmed.contains("<br")
     if (looksHtml) return raw
-    return raw.split("\n").joinToString("") { line ->
-        val esc = line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-        if (esc.isBlank()) "<p><br></p>" else "<p>$esc</p>"
+    val html = DocxDocumentCodec.markdownToHtml(raw)
+    return if (raw.endsWith("\n") && !html.endsWith("<p><br></p>")) {
+        "$html<p><br></p>"
+    } else {
+        html
     }
 }
 
@@ -265,6 +275,9 @@ fun DocumentEditorViewport(
     content: String,
     onContentChange: (String) -> Unit,
     isDarkTheme: Boolean = false,
+    isReadOnlyMode: Boolean = false,
+    isActive: Boolean = true,
+    onRegisterToolbar: (((@Composable () -> Unit)?) -> Unit)? = null,
     onTriggerCheatSheet: () -> Unit = {},
     onTriggerSummary: () -> Unit = {},
     onExportPdf: () -> Unit = {},
@@ -517,32 +530,14 @@ fun DocumentEditorViewport(
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .background(if (isDarkTheme) Color(0xFF13141C) else Color(0xFFEEF2F6))
-            .imePadding()
-    ) {
-        // ── TOOLBAR RIBBON (Google Docs-style clean floating pill) ─────────
-        Box(
+    val toolbarRowContent: @Composable () -> Unit = {
+        Row(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            contentAlignment = Alignment.Center
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = if (isDarkTheme) Color(0xFF1E202B) else Color(0xFFF0F4F9),
-                border = BorderStroke(1.dp, LernspaceBorder.copy(alpha = 0.85f)),
-                shadowElevation = 2.dp
-            ) {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
                 // Undo / Redo
                 DocToolbarIcon(Icons.AutoMirrored.Filled.Undo, "Undo") { js("undo();") }
                 DocToolbarIcon(Icons.AutoMirrored.Filled.Redo, "Redo") { js("redo();") }
@@ -1021,26 +1016,50 @@ fun DocumentEditorViewport(
                         )
                     }
                 }
-                DocToolbarDiv()
+            }
+    }
 
-                // Mimo AI Summary Quick Action (Cheat Sheet is already in top workspace bar)
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = AccentBlue.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.28f)),
-                    modifier = Modifier.height(28.dp).clickable(onClick = onTriggerSummary)
+    DisposableEffect(isActive, onRegisterToolbar) {
+        if (isActive && onRegisterToolbar != null) {
+            onRegisterToolbar(toolbarRowContent)
+        }
+        onDispose {
+            if (isActive && onRegisterToolbar != null) {
+                onRegisterToolbar(null)
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(if (isDarkTheme) Color(0xFF13141C) else Color(0xFFEEF2F6))
+            .imePadding()
+    ) {
+        if (onRegisterToolbar == null) {
+            AnimatedVisibility(
+                visible = !isReadOnlyMode,
+                enter = expandVertically(expandFrom = Alignment.Top, animationSpec = tween(220)) + fadeIn(tween(180)),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top, animationSpec = tween(200)) + fadeOut(tween(150))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isDarkTheme) Color(0xFF1E202B) else Color.White,
+                        border = BorderStroke(1.dp, LernspaceBorder.copy(alpha = 0.85f)),
+                        shadowElevation = 2.dp
                     ) {
-                        Text("📝", fontSize = 11.sp)
-                        Text("Rangkum", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                        Box(modifier = Modifier.clip(RoundedCornerShape(16.dp)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            toolbarRowContent()
+                        }
                     }
                 }
             }
-        }
         }
 
         // ── WEBVIEW EDITOR (CLEAN HEADERLESS PAPER + PAGE SETUP) ───────────
@@ -1102,12 +1121,14 @@ fun DocumentEditorViewport(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             super.onPageFinished(view, url)
                             syncState.isReady = true
-                            view?.evaluateJavascript("setWordCountVisible($showWordCount);", null)
+                            syncState.lastAppliedReadOnly = isReadOnlyMode
+                            view?.evaluateJavascript("setWordCountVisible($showWordCount); setReadOnlyMode($isReadOnlyMode);", null)
                         }
                     }
 
                     syncState.lastEmittedPacked = content
                     syncState.lastAppliedDark = isDarkTheme
+                    syncState.lastAppliedReadOnly = isReadOnlyMode
 
                     val (initSetup, initBody) = DocPageSetup.extractFromContent(content)
                     val html = generateEditorHtml(ctx, isDarkTheme, initBody, initSetup)
@@ -1132,6 +1153,16 @@ fun DocumentEditorViewport(
                 if (isDarkTheme != syncState.lastAppliedDark) {
                     syncState.lastAppliedDark = isDarkTheme
                     wv.evaluateJavascript("applyDarkTheme($isDarkTheme);", null)
+                }
+
+                if (isReadOnlyMode != syncState.lastAppliedReadOnly) {
+                    syncState.lastAppliedReadOnly = isReadOnlyMode
+                    wv.evaluateJavascript("setReadOnlyMode($isReadOnlyMode);", null)
+                    if (isReadOnlyMode) {
+                        wv.clearFocus()
+                        val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager
+                        imm?.hideSoftInputFromWindow(wv.windowToken, 0)
+                    }
                 }
             },
             onRelease = { wv ->

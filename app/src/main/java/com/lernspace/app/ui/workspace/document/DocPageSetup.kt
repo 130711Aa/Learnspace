@@ -405,7 +405,7 @@ fun PageSetupDialog(
                                     Text("Nomor Halaman", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                                     Text("Tampilkan penomoran otomatis di tiap halaman", fontSize = 11.sp, color = LernspaceTextSecondary)
                                 }
-                                Switch(
+                                com.lernspace.app.ui.components.LernspaceSwitch(
                                     checked = showPageNumbers,
                                     onCheckedChange = { showPageNumbers = it }
                                 )

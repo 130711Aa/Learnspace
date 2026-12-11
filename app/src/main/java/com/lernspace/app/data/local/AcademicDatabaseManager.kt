@@ -438,8 +438,8 @@ object AcademicDatabaseManager {
         pendingNoteSaves.remove(note.id)?.cancel()
         _savingNoteIds.update { it + note.id }
         val mutex = noteWriteMutexes.getOrPut(note.id) { Mutex() }
-        lateinit var launchedJob: Job
-        launchedJob = scope.launch {
+        val launchedJob = scope.launch(start = CoroutineStart.LAZY) {
+            val selfJob = coroutineContext[Job]
             try {
                 if (!immediate) {
                     delay(900L)
@@ -458,12 +458,13 @@ object AcademicDatabaseManager {
                     }
                 }
             } finally {
-                if (pendingNoteSaves.remove(note.id, launchedJob)) {
+                if (selfJob != null && pendingNoteSaves.remove(note.id, selfJob)) {
                     _savingNoteIds.update { it - note.id }
                 }
             }
         }
         pendingNoteSaves[note.id] = launchedJob
+        launchedJob.start()
     }
 
     fun hasPendingSave(noteId: String): Boolean {

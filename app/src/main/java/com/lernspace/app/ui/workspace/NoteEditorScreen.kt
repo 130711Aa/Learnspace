@@ -380,6 +380,7 @@ fun NoteEditorScreen(
     var isActiveToolBarOnBottom by remember { mutableStateOf(false) }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
+    var activeDocToolbar by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
 
     // Dynamic Z-Index Stack for Floating Windows (last touched or opened = highest zIndex)
     var floatingZCounter by remember { mutableFloatStateOf(25f) }
@@ -992,6 +993,7 @@ fun NoteEditorScreen(
                 },
                 onAddTab = { showNewTabDialog = true },
                 onBack = { handleBack() },
+                docToolbarContent = activeDocToolbar,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
@@ -1065,6 +1067,9 @@ fun NoteEditorScreen(
                                     primaryState.updateDocumentContent(newContent)
                                 },
                                 isDarkTheme = primaryState.isDarkPaper,
+                                isReadOnlyMode = isReadOnlyMode,
+                                isActive = true,
+                                onRegisterToolbar = { activeDocToolbar = it },
                                 onTriggerCheatSheet = {
                                     showAiAssistantPanel = true
                                     pendingAiAction = AiQuickAction.CHEAT_SHEET
@@ -1087,8 +1092,7 @@ fun NoteEditorScreen(
                                 },
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .statusBarsPadding()
-                                    .padding(top = 64.dp)
+                                    .padding(top = topBarBottomDp)
                             )
                         } else {
                             NotePaneViewport(
@@ -1236,6 +1240,9 @@ fun NoteEditorScreen(
                                         leftState.updateDocumentContent(newContent)
                                     },
                                     isDarkTheme = leftState.isDarkPaper,
+                                    isReadOnlyMode = isReadOnlyMode,
+                                    isActive = activeNoteId == leftState.note.id,
+                                    onRegisterToolbar = { activeDocToolbar = it },
                                     onTriggerCheatSheet = {
                                         showAiAssistantPanel = true
                                         pendingAiAction = AiQuickAction.CHEAT_SHEET
@@ -1258,8 +1265,7 @@ fun NoteEditorScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .statusBarsPadding()
-                                        .padding(top = 64.dp)
+                                        .padding(top = topBarBottomDp)
                                 )
                             } else {
                                 NotePaneViewport(
@@ -1346,6 +1352,9 @@ fun NoteEditorScreen(
                                         rightState.updateDocumentContent(newContent)
                                     },
                                     isDarkTheme = rightState.isDarkPaper,
+                                    isReadOnlyMode = isReadOnlyMode,
+                                    isActive = activeNoteId == rightState.note.id,
+                                    onRegisterToolbar = { activeDocToolbar = it },
                                     onTriggerCheatSheet = {
                                         showAiAssistantPanel = true
                                         pendingAiAction = AiQuickAction.CHEAT_SHEET
@@ -1368,8 +1377,7 @@ fun NoteEditorScreen(
                                     },
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .statusBarsPadding()
-                                        .padding(top = 64.dp)
+                                        .padding(top = topBarBottomDp)
                                 )
                             } else {
                                 NotePaneViewport(
