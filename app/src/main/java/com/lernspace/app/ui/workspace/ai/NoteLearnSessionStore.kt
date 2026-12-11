@@ -6,6 +6,17 @@ import com.lernspace.app.core.ai.GeneratedQuizQuestion
 import org.json.JSONArray
 import org.json.JSONObject
 
+data class TranscriptSegmentData(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+data class RecordingTranscriptData(
+    val text: String = "",
+    val segments: List<TranscriptSegmentData> = emptyList()
+)
+
 data class NoteLearnSessionData(
     val noteId: String,
     val summaryTitle: String = "",
@@ -16,7 +27,10 @@ data class NoteLearnSessionData(
     val practiceAnswers: Map<Int, Int> = emptyMap(),
     val testAnswers: Map<Int, Int> = emptyMap(),
     val testSubmitted: Boolean = false,
-    val flashcardRatings: Map<Int, String> = emptyMap()
+    val flashcardRatings: Map<Int, String> = emptyMap(),
+    val transcriptText: String = "",
+    val transcriptSegments: List<TranscriptSegmentData> = emptyList(),
+    val transcriptsByRecording: Map<String, RecordingTranscriptData> = emptyMap()
 ) {
     val hasContent: Boolean
         get() = summaryBullets.isNotEmpty() || summaryFullMarkdown.isNotBlank() ||
@@ -104,6 +118,50 @@ object NoteLearnSessionStore {
                 }
             }
 
+            val tSegs = mutableListOf<TranscriptSegmentData>()
+            obj.optJSONArray("transcriptSegments")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val sObj = arr.optJSONObject(i) ?: continue
+                    val t = sObj.optString("text").trim()
+                    if (t.isNotEmpty()) {
+                        tSegs.add(
+                            TranscriptSegmentData(
+                                startMs = sObj.optLong("startMs", 0L),
+                                endMs = sObj.optLong("endMs", 0L),
+                                text = t
+                            )
+                        )
+                    }
+                }
+            }
+
+            val tMap = mutableMapOf<String, RecordingTranscriptData>()
+            obj.optJSONObject("transcriptsByRecording")?.let { recMapObj ->
+                recMapObj.keys().forEach { recId ->
+                    val recObj = recMapObj.optJSONObject(recId) ?: return@forEach
+                    val segList = mutableListOf<TranscriptSegmentData>()
+                    recObj.optJSONArray("segments")?.let { sArr ->
+                        for (i in 0 until sArr.length()) {
+                            val sObj = sArr.optJSONObject(i) ?: continue
+                            val txt = sObj.optString("text").trim()
+                            if (txt.isNotEmpty()) {
+                                segList.add(
+                                    TranscriptSegmentData(
+                                        startMs = sObj.optLong("startMs", 0L),
+                                        endMs = sObj.optLong("endMs", 0L),
+                                        text = txt
+                                    )
+                                )
+                            }
+                        }
+                    }
+                    tMap[recId] = RecordingTranscriptData(
+                        text = recObj.optString("text"),
+                        segments = segList
+                    )
+                }
+            }
+
             NoteLearnSessionData(
                 noteId = noteId,
                 summaryTitle = obj.optString("summaryTitle"),
@@ -114,7 +172,10 @@ object NoteLearnSessionStore {
                 practiceAnswers = practiceMap,
                 testAnswers = testMap,
                 testSubmitted = obj.optBoolean("testSubmitted", false),
-                flashcardRatings = ratingMap
+                flashcardRatings = ratingMap,
+                transcriptText = obj.optString("transcriptText"),
+                transcriptSegments = tSegs,
+                transcriptsByRecording = tMap
             )
         } catch (_: Exception) {
             NoteLearnSessionData(noteId = noteId)
@@ -162,6 +223,36 @@ object NoteLearnSessionStore {
             put("testSubmitted", data.testSubmitted)
             put("flashcardRatings", JSONObject().apply {
                 data.flashcardRatings.forEach { (k, v) -> put(k.toString(), v) }
+            })
+            put("transcriptText", data.transcriptText)
+            val tArr = JSONArray()
+            data.transcriptSegments.forEach { s ->
+                tArr.put(
+                    JSONObject().apply {
+                        put("startMs", s.startMs)
+                        put("endMs", s.endMs)
+                        put("text", s.text)
+                    }
+                )
+            }
+            put("transcriptSegments", tArr)
+            put("transcriptsByRecording", JSONObject().apply {
+                data.transcriptsByRecording.forEach { (recId, recData) ->
+                    put(recId, JSONObject().apply {
+                        put("text", recData.text)
+                        val segArr = JSONArray()
+                        recData.segments.forEach { s ->
+                            segArr.put(
+                                JSONObject().apply {
+                                    put("startMs", s.startMs)
+                                    put("endMs", s.endMs)
+                                    put("text", s.text)
+                                }
+                            )
+                        }
+                        put("segments", segArr)
+                    })
+                }
             })
         }
 

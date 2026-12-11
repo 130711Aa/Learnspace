@@ -5,10 +5,16 @@ import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
-import androidx.compose.runtime.*
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
-import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 data class AudioRecordingState(
     val isRecording: Boolean = false,
@@ -23,9 +29,17 @@ data class AudioPlaybackState(
     val totalDurationMs: Int = 0
 )
 
+data class AudioRecordingItem(
+    val id: String,
+    val fileName: String,
+    val title: String,
+    val createdAtMs: Long,
+    val durationMs: Int = 0
+)
+
 /**
- * Controller for recording and playing audio lectures tied to a specific note.
- * Stores audio files under files/notes/audio/<noteId>.m4a (AAC/MP4 compressed for small size & high voice clarity).
+ * Controller for recording and playing multiple audio lectures tied to a specific note.
+ * Stores audio files under files/notes/audio/ (AAC/MP4 compressed for small size & high voice clarity).
  */
 class NoteAudioController(
     private val context: Context,
@@ -34,8 +48,25 @@ class NoteAudioController(
     private val audioDir: File
         get() = File(context.filesDir, "notes/audio").apply { if (!exists()) mkdirs() }
 
+    private val prefs by lazy {
+        context.getSharedPreferences("note_audio_recordings_v1", Context.MODE_PRIVATE)
+    }
+
+    var recordings by mutableStateOf<List<AudioRecordingItem>>(emptyList())
+        private set
+
+    var activeRecordingId by mutableStateOf<String?>(null)
+        private set
+
+    val activeRecording: AudioRecordingItem?
+        get() = recordings.firstOrNull { it.id == activeRecordingId } ?: recordings.firstOrNull()
+
     val audioFile: File
-        get() = File(audioDir, "$noteId.m4a")
+        get() {
+            val active = activeRecording
+            return if (active != null) File(audioDir, active.fileName)
+            else File(audioDir, "$noteId.m4a")
+        }
 
     var recordingState by mutableStateOf(AudioRecordingState())
         private set
@@ -57,17 +88,116 @@ class NoteAudioController(
     private var player: MediaPlayer? = null
     private var recordingStartTime = 0L
     private var pausedAccumulatedMs = 0L
+    private var pendingRecordingItem: AudioRecordingItem? = null
 
     private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
     private var recordingTickerJob: Job? = null
     private var playbackTickerJob: Job? = null
 
     init {
+        loadRecordings()
         checkExistingAudio()
     }
 
+    private fun loadRecordings() {
+        val raw = prefs.getString("note_$noteId", null)
+        val loaded = mutableListOf<AudioRecordingItem>()
+        if (!raw.isNullOrBlank()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id")
+                    val fileName = obj.optString("fileName")
+                    val file = File(audioDir, fileName)
+                    if (id.isNotBlank() && fileName.isNotBlank() && file.exists() && file.length() > 0L) {
+                        loaded.add(
+                            AudioRecordingItem(
+                                id = id,
+                                fileName = fileName,
+                                title = obj.optString("title").ifBlank { "Rekaman ${loaded.size + 1}" },
+                                createdAtMs = obj.optLong("createdAtMs", file.lastModified()),
+                                durationMs = obj.optInt("durationMs", 0)
+                            )
+                        )
+                    }
+                }
+            } catch (_: Exception) {}
+        }
+
+        // Migrate / include legacy single-file <noteId>.m4a if present and not yet listed
+        val legacyFile = File(audioDir, "$noteId.m4a")
+        if (legacyFile.exists() && legacyFile.length() > 0L && loaded.none { it.fileName == legacyFile.name }) {
+            loaded.add(
+                0,
+                AudioRecordingItem(
+                    id = "legacy_$noteId",
+                    fileName = legacyFile.name,
+                    title = "Rekaman 1",
+                    createdAtMs = legacyFile.lastModified(),
+                    durationMs = readFileDuration(legacyFile)
+                )
+            )
+        }
+
+        recordings = loaded
+        if (activeRecordingId == null || loaded.none { it.id == activeRecordingId }) {
+            activeRecordingId = loaded.lastOrNull()?.id
+        }
+        saveRecordings()
+    }
+
+    private fun saveRecordings() {
+        val arr = JSONArray()
+        recordings.forEach { item ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", item.id)
+                    put("fileName", item.fileName)
+                    put("title", item.title)
+                    put("createdAtMs", item.createdAtMs)
+                    put("durationMs", item.durationMs)
+                }
+            )
+        }
+        prefs.edit().putString("note_$noteId", arr.toString()).apply()
+    }
+
+    private fun readFileDuration(file: File): Int {
+        if (!file.exists() || file.length() <= 0L) return 0
+        return try {
+            val mp = MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                prepare()
+            }
+            val dur = mp.duration
+            mp.release()
+            dur
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    fun selectRecording(recordingId: String) {
+        if (recordingState.isRecording) return
+        if (activeRecordingId == recordingId && hasExistingRecording) return
+        stopPlayback()
+        activeRecordingId = recordingId
+        playbackState = AudioPlaybackState()
+        checkExistingAudio()
+    }
+
+    fun renameRecording(recordingId: String, newTitle: String) {
+        val clean = newTitle.trim()
+        if (clean.isEmpty()) return
+        recordings = recordings.map { if (it.id == recordingId) it.copy(title = clean) else it }
+        saveRecordings()
+    }
+
     fun checkExistingAudio(): Boolean {
-        val exists = audioFile.exists() && audioFile.length() > 0
+        val active = activeRecording
+        val file = if (active != null) File(audioDir, active.fileName) else File(audioDir, "$noteId.m4a")
+        val exists = file.exists() && file.length() > 0L
         hasExistingRecording = exists
         if (exists && !playbackState.isPlaying && playbackState.totalDurationMs == 0) {
             loadDuration()
@@ -76,20 +206,38 @@ class NoteAudioController(
     }
 
     private fun loadDuration() {
-        if (!audioFile.exists()) return
-        try {
-            val mp = MediaPlayer().apply {
-                setDataSource(audioFile.absolutePath)
-                prepare()
+        val file = audioFile
+        if (!file.exists()) return
+        val dur = readFileDuration(file)
+        if (dur > 0) {
+            playbackState = playbackState.copy(totalDurationMs = dur)
+            val activeId = activeRecording?.id
+            if (activeId != null && activeRecording?.durationMs == 0) {
+                recordings = recordings.map { if (it.id == activeId) it.copy(durationMs = dur) else it }
+                saveRecordings()
             }
-            playbackState = playbackState.copy(totalDurationMs = mp.duration)
-            mp.release()
-        } catch (_: Exception) {}
+        }
     }
 
-    fun startRecording(): Boolean {
+    fun startRecording(): Boolean = startNewRecording()
+
+    fun startNewRecording(): Boolean {
         if (recordingState.isRecording) return true
         stopPlayback()
+
+        val now = System.currentTimeMillis()
+        val nextIndex = recordings.size + 1
+        val timeLabel = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(now))
+        val recId = "${noteId}_$now"
+        val fileName = "$recId.m4a"
+        val targetFile = File(audioDir, fileName)
+        val item = AudioRecordingItem(
+            id = recId,
+            fileName = fileName,
+            title = "Rekaman $nextIndex ($timeLabel)",
+            createdAtMs = now,
+            durationMs = 0
+        )
 
         return try {
             val mr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -104,11 +252,12 @@ class NoteAudioController(
             mr.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
             mr.setAudioEncodingBitRate(64000) // 64kbps: clear voice, very small file (~28MB per hour)
             mr.setAudioSamplingRate(44100)
-            mr.setOutputFile(audioFile.absolutePath)
+            mr.setOutputFile(targetFile.absolutePath)
             mr.prepare()
             mr.start()
 
             recorder = mr
+            pendingRecordingItem = item
             recordingStartTime = SystemClock.elapsedRealtime()
             pausedAccumulatedMs = 0L
             recordingState = AudioRecordingState(isRecording = true, isPaused = false, elapsedMs = 0L)
@@ -121,6 +270,8 @@ class NoteAudioController(
                 recorder?.release()
             } catch (_: Exception) {}
             recorder = null
+            pendingRecordingItem = null
+            if (targetFile.exists()) targetFile.delete()
             false
         }
     }
@@ -130,7 +281,7 @@ class NoteAudioController(
             try {
                 recorder?.pause()
                 pausedAccumulatedMs += SystemClock.elapsedRealtime() - recordingStartTime
-                recordingState = recordingState.copy(isPaused = true)
+                recordingState = recordingState.copy(isPaused = true, amplitude = 0)
             } catch (_: Exception) {}
         }
     }
@@ -150,6 +301,7 @@ class NoteAudioController(
         recordingTickerJob?.cancel()
         recordingTickerJob = null
 
+        val elapsed = recordingState.elapsedMs.toInt()
         try {
             recorder?.apply {
                 stop()
@@ -159,6 +311,19 @@ class NoteAudioController(
         } finally {
             recorder = null
             recordingState = AudioRecordingState(isRecording = false)
+            val finishedItem = pendingRecordingItem
+            pendingRecordingItem = null
+            if (finishedItem != null) {
+                val f = File(audioDir, finishedItem.fileName)
+                if (f.exists() && f.length() > 0L) {
+                    val dur = readFileDuration(f).takeIf { it > 0 } ?: elapsed
+                    val finalItem = finishedItem.copy(durationMs = dur)
+                    recordings = recordings + finalItem
+                    activeRecordingId = finalItem.id
+                    saveRecordings()
+                    playbackState = AudioPlaybackState(totalDurationMs = dur)
+                }
+            }
             checkExistingAudio()
         }
     }
@@ -191,7 +356,8 @@ class NoteAudioController(
 
     fun startPlayback() {
         if (recordingState.isRecording) return
-        if (!audioFile.exists()) return
+        val file = audioFile
+        if (!file.exists()) return
 
         if (player != null && !playbackState.isPlaying) {
             player?.start()
@@ -202,7 +368,7 @@ class NoteAudioController(
 
         try {
             val mp = MediaPlayer().apply {
-                setDataSource(audioFile.absolutePath)
+                setDataSource(file.absolutePath)
                 prepare()
                 setOnCompletionListener {
                     playbackState = playbackState.copy(isPlaying = false, currentPositionMs = 0)
@@ -217,7 +383,7 @@ class NoteAudioController(
                 totalDurationMs = mp.duration
             )
             startPlaybackTicker()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             stopPlayback()
         }
     }
@@ -262,14 +428,25 @@ class NoteAudioController(
         }
     }
 
-    fun deleteRecording() {
+    fun deleteRecording(recordingId: String? = activeRecording?.id) {
         stopPlayback()
-        stopRecording()
-        if (audioFile.exists()) {
-            audioFile.delete()
+        if (recordingState.isRecording) {
+            stopRecording()
         }
-        hasExistingRecording = false
+        val target = recordings.firstOrNull { it.id == recordingId } ?: activeRecording
+        if (target != null) {
+            val f = File(audioDir, target.fileName)
+            if (f.exists()) f.delete()
+            recordings = recordings.filterNot { it.id == target.id }
+            activeRecordingId = recordings.lastOrNull()?.id
+            saveRecordings()
+        } else {
+            val legacy = File(audioDir, "$noteId.m4a")
+            if (legacy.exists()) legacy.delete()
+            activeRecordingId = null
+        }
         playbackState = AudioPlaybackState()
+        checkExistingAudio()
     }
 
     private fun startPlaybackTicker() {

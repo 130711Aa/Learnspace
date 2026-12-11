@@ -369,6 +369,7 @@ fun NoteEditorScreen(
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
     var aiSplitRatio by remember { mutableFloatStateOf(0.40f) }
+    var isDraggingAiSplit by remember { mutableStateOf(false) }
     var isAiPanelExpanded by remember { mutableStateOf(false) }
     var showHandbookWindow by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
@@ -674,7 +675,7 @@ fun NoteEditorScreen(
         val isAiDockedSplit = showAiAssistantPanel && !isAiPanelExpanded && (secondaryNote == null || rightState == null)
         val animatedAiSplitRatio by animateFloatAsState(
             targetValue = if (isAiDockedSplit) aiSplitRatio.coerceIn(0.28f, 0.58f) else 0f,
-            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            animationSpec = if (isDraggingAiSplit) androidx.compose.animation.core.snap() else tween(durationMillis = 260, easing = FastOutSlowInEasing),
             label = "aiSplitTransition"
         )
         val showAnimatedDockedSplit = isAiDockedSplit || (animatedAiSplitRatio > 0.005f && !isAiPanelExpanded && (secondaryNote == null || rightState == null))
@@ -694,6 +695,8 @@ fun NoteEditorScreen(
                     isAiPanelExpanded = false
                     showAiAssistantPanel = false
                 },
+                audioController = audioController,
+                onOpenAudioRecorder = { showAudioBar = true },
                 onCapturePageSnapshot = {
                     withContext(Dispatchers.Default) {
                         PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
@@ -1158,7 +1161,11 @@ fun NoteEditorScreen(
                                     .fillMaxHeight()
                                     .background(LernspaceSurfaceCard)
                                     .pointerInput(totalWidthPx) {
-                                        detectDragGestures { change, dragAmount ->
+                                        detectDragGestures(
+                                            onDragStart = { isDraggingAiSplit = true },
+                                            onDragEnd = { isDraggingAiSplit = false },
+                                            onDragCancel = { isDraggingAiSplit = false }
+                                        ) { change, dragAmount ->
                                             change.consume()
                                             aiSplitRatio = (aiSplitRatio - dragAmount.x / totalWidthPx)
                                                 .coerceIn(0.28f, 0.58f)

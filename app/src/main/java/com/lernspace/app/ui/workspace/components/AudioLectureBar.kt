@@ -54,6 +54,9 @@ fun AudioLectureBar(
     val recState = audioController.recordingState
     val playState = audioController.playbackState
     val hasAudio = audioController.hasExistingRecording
+    val recordings = audioController.recordings
+    val activeRecording = audioController.activeRecording
+    var showRecordingPicker by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -128,12 +131,13 @@ fun AudioLectureBar(
                         color = LernspaceDark
                     )
 
-                    // Pause / Resume
+                    // Pause / Resume Recording (clear pill button)
                     Surface(
-                        shape = CircleShape,
-                        color = LernspaceSurfaceLow,
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (recState.isPaused) AccentAmber.copy(alpha = 0.16f) else LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, if (recState.isPaused) AccentAmber else LernspaceBorder),
                         modifier = Modifier
-                            .size(32.dp)
+                            .clip(RoundedCornerShape(14.dp))
                             .clickable {
                                 if (recState.isPaused) {
                                     audioController.resumeRecording()
@@ -142,12 +146,22 @@ fun AudioLectureBar(
                                 }
                             }
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             Icon(
                                 imageVector = if (recState.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                                 contentDescription = if (recState.isPaused) "Lanjutkan" else "Jeda",
-                                tint = LernspaceDark,
-                                modifier = Modifier.size(16.dp)
+                                tint = if (recState.isPaused) AccentAmber else LernspaceDark,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = if (recState.isPaused) "Lanjut" else "Jeda",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (recState.isPaused) AccentAmber else LernspaceDark
                             )
                         }
                     }
@@ -173,6 +187,60 @@ fun AudioLectureBar(
 
                 // ── PLAYBACK READY / PLAYING ──
                 hasAudio -> {
+                    // Recording Picker (when >= 1 recording)
+                    if (recordings.isNotEmpty()) {
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = LernspaceSurfaceLow,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showRecordingPicker = true }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = activeRecording?.title ?: "Rekaman",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = LernspaceDark
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.ArrowDropDown,
+                                        contentDescription = "Pilih Rekaman",
+                                        tint = LernspaceTextSecondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = showRecordingPicker,
+                                onDismissRequest = { showRecordingPicker = false }
+                            ) {
+                                recordings.forEach { rec ->
+                                    val isSel = rec.id == activeRecording?.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${rec.title} · ${NoteAudioController.formatDuration(rec.durationMs.toLong())}",
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                                                color = if (isSel) AccentBlue else LernspaceTextPrimary
+                                            )
+                                        },
+                                        onClick = {
+                                            showRecordingPicker = false
+                                            audioController.selectRecording(rec.id)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     // Play / Pause Button
                     Surface(
                         shape = CircleShape,
@@ -253,7 +321,37 @@ fun AudioLectureBar(
                         }
                     }
 
-                    // Re-record (Delete & start fresh)
+                    // Record New Audio Clip (keeps previous recordings)
+                    Surface(
+                        shape = CircleShape,
+                        color = AccentRed.copy(alpha = 0.12f),
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clickable {
+                                val hasMicPermission = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.RECORD_AUDIO
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (hasMicPermission) {
+                                    if (!audioController.startNewRecording()) {
+                                        Toast.makeText(context, "Gagal memulai perekaman baru", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Mic,
+                                contentDescription = "Rekam Baru",
+                                tint = AccentRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Delete active recording
                     Surface(
                         shape = CircleShape,
                         color = LernspaceSurfaceLow,

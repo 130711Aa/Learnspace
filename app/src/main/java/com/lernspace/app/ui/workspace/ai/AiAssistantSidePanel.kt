@@ -147,6 +147,8 @@ fun AiAssistantSidePanel(
     onImagePromptHandled: (() -> Unit)? = null,
     externalScope: kotlinx.coroutines.CoroutineScope? = null,
     panelUiState: NoteAiPanelUiState = remember(noteId) { NoteAiPanelUiState() },
+    audioController: com.lernspace.app.core.audio.NoteAudioController? = null,
+    onOpenAudioRecorder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -538,7 +540,7 @@ fun AiAssistantSidePanel(
                     modifier = Modifier.weight(1f)
                 )
 
-                // ── Chat | Learn Mode Switcher ──
+                // ── Chat | Learn | Transcript Mode Switcher ──
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -548,20 +550,22 @@ fun AiAssistantSidePanel(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    listOf("Chat", "Learn").forEachIndexed { idx, label ->
+                    listOf("Chat", "Learn", "Transcript").forEachIndexed { idx, label ->
                         val selected = activePanelTab == idx
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(if (selected) Color.White else Color.Transparent)
                                 .clickable { setActiveTab(idx) }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 11.5.sp,
+                                fontSize = 11.sp,
                                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentBlue else LernspaceTextSecondary
+                                color = if (selected) AccentBlue else LernspaceTextSecondary,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -690,6 +694,21 @@ fun AiAssistantSidePanel(
                         sendMessage("Explain: ${question.take(40)}...", prompt)
                     },
                     panelUiState = panelUiState,
+                    modifier = Modifier.weight(1f)
+                )
+            } else if (activePanelTab == 2) {
+                NoteTranscriptPanelContent(
+                    noteId = noteId,
+                    audioController = audioController,
+                    onOpenAudioRecorder = onOpenAudioRecorder,
+                    onInsertToNote = onInsertToNote,
+                    onAskMimoAboutTranscript = { fullTranscript ->
+                        setActiveTab(0)
+                        sendMessage(
+                            "Ringkas transkrip rekaman",
+                            "Ringkas transkrip rekaman audio ini menjadi poin-poin materi yang rapi dan mudah dipelajari:\n\n$fullTranscript"
+                        )
+                    },
                     modifier = Modifier.weight(1f)
                 )
             } else {

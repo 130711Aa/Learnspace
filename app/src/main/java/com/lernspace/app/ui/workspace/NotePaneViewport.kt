@@ -1109,8 +1109,8 @@ internal fun NotePaneViewport(
                                     val extraTop = ((kotlin.math.abs(kotlin.math.sin(rad)) * tb.width +
                                         kotlin.math.abs(kotlin.math.cos(rad)) * tb.height - tb.height) / 2.0)
                                         .toFloat().coerceAtLeast(0f)
-                                    val pillHeight = with(density) { 68.dp.toPx() } / state.scale + extraTop
-                                    val pillHalfWidth = with(density) { (if (tb.stickyColorArgb != null) 160.dp else 110.dp).toPx() } / state.scale
+                                    val pillHeight = with(density) { 76.dp.toPx() } / state.scale + extraTop
+                                    val pillHalfWidth = with(density) { (if (tb.stickyColorArgb != null) 245.dp else 185.dp).toPx() } / state.scale
                                     val centerX = tb.x + tb.width / 2f
                                     worldDownX in (centerX - pillHalfWidth)..(centerX + pillHalfWidth) &&
                                         worldDownY in (tb.y - pillHeight)..tb.y
@@ -1130,8 +1130,8 @@ internal fun NotePaneViewport(
                                         val extraTop = ((kotlin.math.abs(kotlin.math.sin(rad)) * img.width +
                                             kotlin.math.abs(kotlin.math.cos(rad)) * img.height - img.height) / 2.0)
                                             .toFloat().coerceAtLeast(0f)
-                                        val pillHeight = with(density) { 68.dp.toPx() } / state.scale + extraTop
-                                        val pillHalfWidth = with(density) { 140.dp.toPx() } / state.scale
+                                        val pillHeight = with(density) { 76.dp.toPx() } / state.scale + extraTop
+                                        val pillHalfWidth = with(density) { 185.dp.toPx() } / state.scale
                                         val centerX = img.x + img.width / 2f
                                         worldDownX in (centerX - pillHalfWidth)..(centerX + pillHalfWidth) &&
                                             worldDownY in (img.y - pillHeight)..img.y

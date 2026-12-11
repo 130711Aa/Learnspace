@@ -31,6 +31,7 @@ object GeminiApiClient {
     private const val KEY_MODEL_ID = "gemini_model_id"
     private const val KEY_PREFER_ONLINE = "prefer_gemini_online"
     private const val PROXY_ENDPOINT = "https://34-168-192-235.sslip.io/v1/ai"
+    private const val AUDIO_TRANSCRIPT_ENDPOINT = "https://34-168-192-235.sslip.io/v1/audio/transcriptions"
 
     val availableModels = listOf(
         "gemini-3.5-flash-lite" to "Learnspace Cloud AI (Qwen Vision + GPT-OSS 120B · Lite)",
@@ -1449,7 +1450,100 @@ object GeminiApiClient {
         val end = text.lastIndexOf(endChar)
         return if (end > start) text.substring(start, end + 1) else null
     }
+
+    suspend fun transcribeAudio(
+        audioFile: java.io.File,
+        language: String = ""
+    ): Result<AudioTranscriptResult> = withContext(Dispatchers.IO) {
+        if (!audioFile.exists() || audioFile.length() <= 0L) {
+            return@withContext Result.failure(IllegalStateException("File rekaman audio tidak ditemukan."))
+        }
+        var conn: HttpURLConnection? = null
+        try {
+            val bytes = audioFile.readBytes()
+            val base64Audio = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val bodyJson = JSONObject().apply {
+                put("audioBase64", base64Audio)
+                put("mimeType", "audio/mp4")
+                put("fileName", audioFile.name)
+                if (language.isNotBlank()) put("language", language)
+            }
+            conn = (URL(AUDIO_TRANSCRIPT_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            conn.outputStream.use { os ->
+                os.write(bodyJson.toString().toByteArray(Charsets.UTF_8))
+                os.flush()
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val respText = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val errMsg = try {
+                    JSONObject(respText).optJSONObject("error")?.optString("message").orEmpty()
+                } catch (_: Exception) { "" }
+                val message = when {
+                    code == 404 -> "Server proxy belum di-update untuk transkrip audio (404)."
+                    errMsg.isNotBlank() -> errMsg
+                    else -> "Gagal transkrip audio (HTTP $code)."
+                }
+                return@withContext Result.failure(GeminiHttpException(code, message))
+            }
+            val obj = JSONObject(respText)
+            val fullText = obj.optString("text").trim()
+            val lang = obj.optString("language").trim()
+            val durationMs = obj.optLong("durationMs", 0L)
+            val segs = mutableListOf<AudioTranscriptSegment>()
+            obj.optJSONArray("segments")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val s = arr.optJSONObject(i) ?: continue
+                    val t = s.optString("text").trim()
+                    if (t.isNotEmpty()) {
+                        segs.add(
+                            AudioTranscriptSegment(
+                                startMs = s.optLong("startMs", 0L),
+                                endMs = s.optLong("endMs", 0L),
+                                text = t
+                            )
+                        )
+                    }
+                }
+            }
+            if (segs.isEmpty() && fullText.isNotBlank()) {
+                segs.add(AudioTranscriptSegment(startMs = 0L, endMs = durationMs, text = fullText))
+            }
+            Result.success(
+                AudioTranscriptResult(
+                    text = fullText,
+                    language = lang,
+                    durationMs = durationMs,
+                    segments = segs
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
 }
+
+data class AudioTranscriptSegment(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
+data class AudioTranscriptResult(
+    val text: String,
+    val language: String = "",
+    val durationMs: Long = 0L,
+    val segments: List<AudioTranscriptSegment> = emptyList()
+)
 
 data class GeneratedQuizQuestion(
     val question: String,

@@ -414,13 +414,8 @@ fun DraggableTextBox(
                                     if (!currentIsSelected) {
                                         currentOnSelect()
                                         lastTapTimeMs = downTime
-                                    } else if (isStickyNote) {
-                                        isEditingText = true
                                     } else {
-                                        if (downTime - lastTapTimeMs < 380L) {
-                                            isEditingText = true
-                                        }
-                                        lastTapTimeMs = downTime
+                                        isEditingText = true
                                     }
                                 }
                             }
