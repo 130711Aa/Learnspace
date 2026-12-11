@@ -856,7 +856,7 @@ private fun DeckListItem(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "$totalCards kartu â€¢ $masteredCards dikuasai",
+                    text = "$totalCards kartu • $masteredCards dikuasai",
                     fontSize = 11.sp,
                     color = LernspaceTextSecondary
                 )

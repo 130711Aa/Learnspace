@@ -8,11 +8,14 @@ import com.lernspace.app.data.local.LernspaceDatabase
 import com.lernspace.app.data.local.entity.ReminderEntity
 import com.lernspace.app.data.repository.PlannerItemUi
 import com.lernspace.app.data.repository.TaskUiModel
+import com.lernspace.app.data.repository.WeeklyClassUi
 import kotlinx.coroutines.flow.firstOrNull
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.temporal.TemporalAdjusters
 import java.util.UUID
 
 /**
@@ -159,7 +162,66 @@ object ReminderManager {
         active.forEach { scheduler.cancel(it.id) }
         scheduler.cancel("task_$targetId")
         scheduler.cancel("planner_$targetId")
+        scheduler.cancel("weekly_$targetId")
         database.reminderDao().cancelRemindersForTarget(targetId)
+    }
+
+    suspend fun syncAllWeeklyClasses(
+        context: Context,
+        database: LernspaceDatabase,
+        classes: List<WeeklyClassUi>
+    ) {
+        classes.forEach { syncWeeklyClassReminder(context, database, it) }
+    }
+
+    suspend fun syncWeeklyClassReminder(
+        context: Context,
+        database: LernspaceDatabase,
+        wClass: WeeklyClassUi
+    ) {
+        cancelRemindersForTarget(context, database, wClass.id)
+        if (!AppSettingsManager.remindersEnabled) return
+
+        val day = DayOfWeek.of(wClass.dayOfWeek.coerceIn(1, 7))
+        val startMins = ScheduleMathUtils.parseTimeHHmm(wClass.startTime)
+        val classTime = LocalTime.of((startMins / 60).coerceIn(0, 23), (startMins % 60).coerceIn(0, 59))
+        val leadMins = AppSettingsManager.defaultReminderLeadMinutes.coerceIn(5, 60)
+
+        val nowDateTime = LocalDateTime.now()
+        var targetDate = nowDateTime.toLocalDate().with(TemporalAdjusters.nextOrSame(day))
+        var triggerDateTime = LocalDateTime.of(targetDate, classTime).minusMinutes(leadMins.toLong())
+        if (!triggerDateTime.isAfter(nowDateTime)) {
+            targetDate = targetDate.plusWeeks(1)
+            triggerDateTime = LocalDateTime.of(targetDate, classTime).minusMinutes(leadMins.toLong())
+        }
+
+        val triggerAt = triggerDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        val now = System.currentTimeMillis()
+        val reminderId = "weekly_${wClass.id}"
+        val roomSuffix = wClass.room?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+        val title = "Kelas $leadMins menit lagi: ${wClass.subjectName} (${wClass.startTime}$roomSuffix)"
+
+        val entity = ReminderEntity(
+            id = reminderId,
+            title = title,
+            type = "WEEKLY_CLASS",
+            targetType = "WEEKLY_CLASS",
+            targetId = wClass.id,
+            triggerAt = triggerAt,
+            timeZoneId = ZoneId.systemDefault().id,
+            status = "ACTIVE",
+            ruleKey = "CLASS_${leadMins}M",
+            notificationId = reminderId.hashCode(),
+            updatedAt = now
+        )
+        database.reminderDao().insertReminder(entity)
+        ReminderScheduler(context).scheduleExact(
+            reminderId = reminderId,
+            triggerAtMillis = triggerAt,
+            title = entity.title,
+            targetType = entity.targetType,
+            targetId = entity.targetId
+        )
     }
 
     suspend fun scheduleManualReminder(

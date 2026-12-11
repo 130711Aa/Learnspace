@@ -93,8 +93,9 @@ You have direct visual and textual access to the user's active document or noteb
 
 ## Technical & Output Rules (Strict)
 1. LaTeX Math: ALWAYS use standard KaTeX LaTeX for equations, scientific variables, formulas (e.g., ${'$'}x^2 + y^2 = r^2${'$'} or block $${'\\'}int f(x)dx$$).
-2. Clean Markdown: NEVER output raw HTML tags (no <div>, <span>, <p>, <br>, etc.). Use only pure Markdown and KaTeX math.
-3. Flashcards: If the user explicitly asks for Flashcards, append the JSON array ONLY at the very end: [{"front":"...","back":"...","hint":"..."}].
+2. Single-Line Equations: Keep chemical reactions and algebraic equations on ONE single line inside $${'$'}...$${'$'} (do NOT insert `\\` line breaks before arrows like `\longrightarrow` or `=`, and avoid `\underbrace` / `\bigl` / `\bigr` — write clean multipliers like `2(5e^- + ...)`).
+3. Clean Markdown: NEVER output raw HTML tags (no <div>, <span>, <p>, <br>, etc.). Use only pure Markdown and KaTeX math.
+4. Flashcards: If the user explicitly asks for Flashcards, append the JSON array ONLY at the very end: [{"front":"...","back":"...","hint":"..."}].
 
 ## Core Principle
 Be the little companion that makes big ideas easier to understand.
@@ -124,14 +125,19 @@ LearnSpace features Mimo Lab — a dedicated interactive STEM visualization labo
 @Composable
 fun AiAssistantSidePanel(
     messages: androidx.compose.runtime.snapshots.SnapshotStateList<AiChatMessage>,
+    noteId: String = "",
     noteTitle: String,
     subject: String,
     currentPage: Int,
     totalPages: Int,
     canvasTypeTitle: String,
+    isExpanded: Boolean = false,
+    onToggleExpand: () -> Unit = {},
     onClose: () -> Unit,
     onCapturePageSnapshot: suspend () -> Bitmap?,
     onExtractPageText: () -> String,
+    onCaptureAllPageSnapshots: (suspend () -> List<Bitmap>)? = null,
+    onExtractAllPagesText: (() -> String)? = null,
     onInsertToNote: (String) -> Unit,
     onSaveAsNewNote: ((title: String, content: String) -> Unit)? = null,
     onSaveFlashcards: (List<GeneratedFlashcard>) -> Unit,
@@ -140,6 +146,7 @@ fun AiAssistantSidePanel(
     pendingImagePrompt: PendingMimoImagePrompt? = null,
     onImagePromptHandled: (() -> Unit)? = null,
     externalScope: kotlinx.coroutines.CoroutineScope? = null,
+    panelUiState: NoteAiPanelUiState = remember(noteId) { NoteAiPanelUiState() },
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -149,6 +156,12 @@ fun AiAssistantSidePanel(
     val listState = rememberLazyListState()
     val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
 
+    var activePanelTab by remember(panelUiState) { mutableIntStateOf(panelUiState.activePanelTab) }
+    LaunchedEffect(panelUiState.activePanelTab) { activePanelTab = panelUiState.activePanelTab }
+    fun setActiveTab(tab: Int) {
+        panelUiState.activePanelTab = tab
+        activePanelTab = tab
+    }
     var inputText by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
@@ -471,6 +484,7 @@ fun AiAssistantSidePanel(
     // Auto-trigger pending quick action if requested
     LaunchedEffect(pendingQuickAction) {
         pendingQuickAction?.let { action ->
+            setActiveTab(0)
             if (!isGenerating) {
                 sendMessage(action.title, action.defaultPrompt)
                 onQuickActionHandled?.invoke()
@@ -481,18 +495,15 @@ fun AiAssistantSidePanel(
     // Auto-trigger pending Lasso capture sent to Mimo
     LaunchedEffect(pendingImagePrompt?.id) {
         pendingImagePrompt?.let { req ->
+            setActiveTab(0)
             sendImagePrompt(req)
             onImagePromptHandled?.invoke()
         }
     }
 
     Surface(
-        modifier = modifier
-            .width(380.dp)
-            .fillMaxHeight()
-            .shadow(elevation = 12.dp, shape = RoundedCornerShape(0.dp)),
+        modifier = modifier.fillMaxSize(),
         color = LernspaceSurfaceCard,
-        border = BorderStroke(1.dp, LernspaceBorder),
         shape = RoundedCornerShape(0.dp)
     ) {
         Column(
@@ -527,63 +538,109 @@ fun AiAssistantSidePanel(
                     modifier = Modifier.weight(1f)
                 )
 
-                // Toggle Visual Page Snapshot
-                IconButton(
-                    onClick = {
-                        includePageSnapshot = !includePageSnapshot
-                        Toast.makeText(
-                            context,
-                            if (includePageSnapshot) "Snapshot visual aktif" else "Mode teks saja",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    },
-                    modifier = Modifier.size(28.dp)
+                // ── Chat | Learn Mode Switcher ──
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LernspaceSurfaceLow)
+                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                        .padding(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                        contentDescription = "Toggle Snapshot Visual",
-                        tint = if (includePageSnapshot) AccentBlue else LernspaceTextSecondary,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    listOf("Chat", "Learn").forEachIndexed { idx, label ->
+                        val selected = activePanelTab == idx
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (selected) Color.White else Color.Transparent)
+                                .clickable { setActiveTab(idx) }
+                                .padding(horizontal = 10.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) AccentBlue else LernspaceTextSecondary
+                            )
+                        }
+                    }
                 }
 
-                // Refresh Page Snapshot Button
-                IconButton(
-                    onClick = { refreshSnapshot { Toast.makeText(context, "Tangkapan halaman diperbarui", Toast.LENGTH_SHORT).show() } },
-                    modifier = Modifier.size(28.dp),
-                    enabled = !isGenerating && !isCapturingSnapshot
-                ) {
-                    if (isCapturingSnapshot) {
-                        CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
-                    } else {
+                Spacer(modifier = Modifier.weight(1f))
+
+                if (activePanelTab == 0) {
+                    // Toggle Visual Page Snapshot
+                    IconButton(
+                        onClick = {
+                            includePageSnapshot = !includePageSnapshot
+                            Toast.makeText(
+                                context,
+                                if (includePageSnapshot) "Snapshot visual aktif" else "Mode teks saja",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Filled.Sync,
-                            contentDescription = "Perbarui Tangkapan Halaman",
+                            imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                            contentDescription = "Toggle Snapshot Visual",
+                            tint = if (includePageSnapshot) AccentBlue else LernspaceTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    // Refresh Page Snapshot Button
+                    IconButton(
+                        onClick = { refreshSnapshot { Toast.makeText(context, "Tangkapan halaman diperbarui", Toast.LENGTH_SHORT).show() } },
+                        modifier = Modifier.size(28.dp),
+                        enabled = !isGenerating && !isCapturingSnapshot
+                    ) {
+                        if (isCapturingSnapshot) {
+                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Sync,
+                                contentDescription = "Perbarui Tangkapan Halaman",
+                                tint = LernspaceTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+
+                    // Clear Chat History Button
+                    IconButton(
+                        onClick = {
+                            messages.clear()
+                            messages.add(
+                                AiChatMessage(
+                                    role = "model",
+                                    content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
+                                    pageNumber = currentPage
+                                )
+                            )
+                        },
+                        modifier = Modifier.size(28.dp),
+                        enabled = !isGenerating
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Reset Chat",
                             tint = LernspaceTextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                // Clear Chat History Button
+                // Expand / Collapse Fullscreen Button
                 IconButton(
-                    onClick = {
-                        messages.clear()
-                        messages.add(
-                            AiChatMessage(
-                                role = "model",
-                                content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
-                                pageNumber = currentPage
-                            )
-                        )
-                    },
-                    modifier = Modifier.size(28.dp),
-                    enabled = !isGenerating
+                    onClick = onToggleExpand,
+                    modifier = Modifier.size(28.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.DeleteSweep,
-                        contentDescription = "Reset Chat",
-                        tint = LernspaceTextSecondary,
+                        imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                        contentDescription = if (isExpanded) "Perkecil Panel" else "Perbesar Fullscreen",
+                        tint = LernspaceTextPrimary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -603,6 +660,39 @@ fun AiAssistantSidePanel(
             }
 
             HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
+
+            if (activePanelTab == 1) {
+                NoteLearnPanelContent(
+                    noteId = noteId,
+                    noteTitle = noteTitle,
+                    subject = subject,
+                    isExpanded = isExpanded,
+                    onCapturePageSnapshot = onCapturePageSnapshot,
+                    onExtractPageText = onExtractPageText,
+                    onCaptureAllPageSnapshots = onCaptureAllPageSnapshots,
+                    onExtractAllPagesText = onExtractAllPagesText,
+                    onInsertToNote = onInsertToNote,
+                    onSaveFlashcards = onSaveFlashcards,
+                    onExplainQuestion = { question, options, chosenIndex, correctIndex ->
+                        setActiveTab(0)
+                        val chosenLabel = options.getOrNull(chosenIndex) ?: "(belum dijawab)"
+                        val correctLabel = options.getOrNull(correctIndex) ?: ""
+                        val prompt = buildString {
+                            append("Jelaskan soal latihan ini dengan ringkas dan jelas:\n\n")
+                            append("**Soal:** $question\n")
+                            options.forEachIndexed { i, opt -> append("${i + 1}. $opt\n") }
+                            append("\nPilihanku: $chosenLabel")
+                            if (correctLabel.isNotBlank()) {
+                                append("\nKunci jawaban: $correctLabel")
+                            }
+                            append("\nKenapa jawaban benarnya itu dan di mana letak jebakannya?")
+                        }
+                        sendMessage("Explain: ${question.take(40)}...", prompt)
+                    },
+                    panelUiState = panelUiState,
+                    modifier = Modifier.weight(1f)
+                )
+            } else {
 
             // ── 2. QUICK ACTION CHIPS (Neutral, clean palette) ──
             Row(
@@ -772,6 +862,7 @@ fun AiAssistantSidePanel(
                         }
                     }
                 }
+            }
             }
         }
     }

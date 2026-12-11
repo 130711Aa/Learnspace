@@ -67,7 +67,10 @@ object LatexMathFormatter {
 
         // Arrows
         "to" to " → ", "rightarrow" to " → ", "leftarrow" to " ← ", "leftrightarrow" to " ↔ ",
+        "longrightarrow" to " ⟶ ", "longleftarrow" to " ⟵ ", "longleftrightarrow" to " ⟷ ",
         "Rightarrow" to " ⇒ ", "Leftarrow" to " ⇐ ", "Leftrightarrow" to " ⇔ ",
+        "Longrightarrow" to " ⟹ ", "Longleftarrow" to " ⟸ ", "Longleftrightarrow" to " ⟺ ",
+        "rightleftharpoons" to " ⇌ ", "leftharpoons" to " ⇌ ",
         "implies" to " ⇒ ", "iff" to " ⇔ ", "uparrow" to " ↑ ", "downarrow" to " ↓ ",
         "nearrow" to " ↗ ", "searrow" to " ↘ ", "nwarrow" to " ↖ ", "swarrow" to " ↙ ",
 
@@ -238,11 +241,31 @@ object LatexMathFormatter {
                         "displaystyle", "limits", "nolimits" -> {
                             i = j
                         }
-                        "left", "right" -> {
+                        "left", "right", "bigl", "bigr", "Bigl", "Bigr", "biggl", "biggr", "Biggl", "Biggr", "big", "Big", "bigg", "Bigg" -> {
                             var k = j
                             while (k < expr.length && expr[k] == ' ') k++
                             if (k < expr.length && expr[k] == '.') {
                                 i = k + 1
+                            } else {
+                                i = j
+                            }
+                        }
+                        "boxed" -> {
+                            val grp = readBracedGroup(expr, j)
+                            if (grp != null) {
+                                builder.pushStyle(SpanStyle(fontWeight = FontWeight.Bold))
+                                appendLatexInner(builder, grp.first, baseFontSize, scaleFactor)
+                                builder.pop()
+                                i = grp.second
+                            } else {
+                                i = j
+                            }
+                        }
+                        "underbrace", "overbrace" -> {
+                            val grp = readBracedGroup(expr, j)
+                            if (grp != null) {
+                                appendLatexInner(builder, grp.first, baseFontSize, scaleFactor)
+                                i = grp.second
                             } else {
                                 i = j
                             }

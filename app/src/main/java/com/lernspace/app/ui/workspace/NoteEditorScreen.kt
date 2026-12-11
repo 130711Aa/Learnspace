@@ -20,9 +20,11 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -366,6 +368,8 @@ fun NoteEditorScreen(
     var rulerState by remember { mutableStateOf(RulerState()) }
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
+    var aiSplitRatio by remember { mutableFloatStateOf(0.40f) }
+    var isAiPanelExpanded by remember { mutableStateOf(false) }
     var showHandbookWindow by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
     var pendingMimoImagePrompt by remember { mutableStateOf<PendingMimoImagePrompt?>(null) }
@@ -665,93 +669,537 @@ fun NoteEditorScreen(
         val showFloatingToolOverlay = activeState.canvasType != NoteCanvasType.DOC_DOCUMENT && !isReadOnlyMode
         val effectiveToolBarOnRight = showFloatingToolOverlay && isActiveToolBarOnRight
         val effectiveToolBarOnBottom = showFloatingToolOverlay && isActiveToolBarOnBottom
+        val topBarBottomDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 92.dp
+        val aiPanelUiState = remember(activeState.note.id) { com.lernspace.app.ui.workspace.ai.NoteAiPanelUiState() }
+        val isAiDockedSplit = showAiAssistantPanel && !isAiPanelExpanded && (secondaryNote == null || rightState == null)
+        val animatedAiSplitRatio by animateFloatAsState(
+            targetValue = if (isAiDockedSplit) aiSplitRatio.coerceIn(0.28f, 0.58f) else 0f,
+            animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+            label = "aiSplitTransition"
+        )
+        val showAnimatedDockedSplit = isAiDockedSplit || (animatedAiSplitRatio > 0.005f && !isAiPanelExpanded && (secondaryNote == null || rightState == null))
 
-        // ── 1. CANVASES: Full Screen or Dual Split View ──
+        val renderAiPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            AiAssistantSidePanel(
+                messages = activeState.aiChatMessages,
+                noteId = activeState.note.id,
+                noteTitle = activeState.noteTitle,
+                subject = activeState.subject,
+                currentPage = activeState.currentPageIndex + 1,
+                totalPages = activeState.totalPages,
+                canvasTypeTitle = activeState.canvasType.title,
+                isExpanded = isAiPanelExpanded,
+                onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                onClose = {
+                    isAiPanelExpanded = false
+                    showAiAssistantPanel = false
+                },
+                onCapturePageSnapshot = {
+                    withContext(Dispatchers.Default) {
+                        PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
+                    }
+                },
+                onExtractPageText = {
+                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                        DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
+                    } else {
+                        PageCaptureHelper.extractPageText(activeState)
+                    }
+                },
+                onCaptureAllPageSnapshots = {
+                    withContext(Dispatchers.Default) {
+                        PageCaptureHelper.captureAllPagesBitmaps(context, activeState, targetWidth = 560, maxPages = 6)
+                    }
+                },
+                onExtractAllPagesText = {
+                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                        DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
+                    } else {
+                        PageCaptureHelper.extractAllPagesText(activeState)
+                    }
+                },
+                onInsertToNote = { content ->
+                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                        val current = activeState.documentContent
+                        val (setup, cleanBody) = DocPageSetup.extractFromContent(current)
+                        val contentHtml = DocxDocumentCodec.markdownToHtml(content)
+                        val updatedBody = if (cleanBody.isBlank() || cleanBody == "<p><br></p>") {
+                            contentHtml
+                        } else {
+                            "$cleanBody$contentHtml"
+                        }
+                        val packed = DocPageSetup.packWithContent(setup, updatedBody)
+                        activeState.updateDocumentContent(packed)
+                        android.widget.Toast.makeText(context, "Materi AI berhasil dimuat ke Dokumen", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        val screenCenterX = (-activeState.panX + 260f) / activeState.scale
+                        val screenCenterY = (-activeState.panY + 220f) / activeState.scale
+                        activeState.deselectAll()
+                        activeState.pushUndoSnapshot()
+                        val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
+                        val calculatedHeight = (lineCount * 36f + 70f).coerceIn(240f, 650f)
+                        activeState.textBoxes.add(
+                            TextBoxElement(
+                                x = maxOf(40f, screenCenterX),
+                                y = maxOf(80f, screenCenterY),
+                                width = 560f,
+                                height = calculatedHeight,
+                                text = content,
+                                fontSize = 24f,
+                                hasBackground = true,
+                                isSelected = true
+                            )
+                        )
+                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                        activeState.saveActivePageData(immediate = true)
+                        android.widget.Toast.makeText(context, "Materi AI berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onSaveFlashcards = { cards ->
+                    val deck = FlashcardDeckUi(
+                        title = "${activeState.noteTitle} · Flashcards",
+                        description = "Dihasilkan otomatis oleh Mimo dari Halaman ${activeState.currentPageIndex + 1}",
+                        subjectId = activeState.note.subjectId,
+                        subjectName = activeState.subject,
+                        sourceNoteId = activeState.note.id
+                    )
+                    AcademicWorkspaceState.addFlashcardDeck(deck)
+                    for (card in cards) {
+                        AcademicWorkspaceState.addFlashcard(
+                            FlashcardUi(
+                                deckId = deck.id,
+                                front = card.front,
+                                back = card.back,
+                                hint = card.hint
+                            )
+                        )
+                    }
+                },
+                onSaveAsNewNote = { title, content ->
+                    val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
+                    val calculatedHeight = (lineCount * 36f + 80f).coerceIn(320f, 960f)
+                    val newNote = NoteUiModel(
+                        id = UUID.randomUUID().toString(),
+                        title = title,
+                        subject = activeState.subject,
+                        date = "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()),
+                        snippet = content.take(120).replace("\n", " ") + "...",
+                        subjectId = activeState.note.subjectId,
+                        topicId = activeState.note.topicId,
+                        topicName = activeState.note.topicName,
+                        canvasType = NoteCanvasType.PAGED_NOTE,
+                        paperStyle = PaperStyle.BLANK,
+                        isDarkPaper = activeState.isDarkPaper,
+                        isScratchpad = false
+                    )
+                    val firstPage = NotePageData(
+                        pageIndex = 0,
+                        textBoxes = mutableListOf(
+                            TextBoxElement(
+                                x = 60f,
+                                y = 80f,
+                                width = 680f,
+                                height = calculatedHeight,
+                                text = content,
+                                fontSize = 24f,
+                                hasBackground = true,
+                                isSelected = false
+                            )
+                        )
+                    )
+                    newNote.pages.clear()
+                    newNote.pages.add(firstPage)
+                    AcademicWorkspaceState.notes.add(0, newNote)
+                    com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(newNote)
+                    android.widget.Toast.makeText(context, "Dokumen \"$title\" tersimpan di Study Desk", android.widget.Toast.LENGTH_LONG).show()
+                },
+                pendingQuickAction = pendingAiAction,
+                onQuickActionHandled = { pendingAiAction = null },
+                pendingImagePrompt = pendingMimoImagePrompt,
+                onImagePromptHandled = { pendingMimoImagePrompt = null },
+                externalScope = coroutineScope,
+                panelUiState = aiPanelUiState,
+                modifier = panelModifier
+            )
+        }
+
+        val renderEditorChrome: @Composable BoxScope.() -> Unit = {
+            // ── 2. SINGLE UNIFIED TOP APP BAR (Serves both notes seamlessly) ──
+            UnifiedNoteTopBar(
+                isSplitMode = secondaryNote != null && rightState != null,
+                activeNoteId = activeNoteId,
+                leftNoteId = leftState.note.id,
+                leftTitle = leftState.noteTitle,
+                onLeftTitleChange = {
+                    leftState.noteTitle = it
+                    leftState.note.title = it
+                },
+                leftSubject = leftState.subject,
+                leftCanvasType = leftState.canvasType,
+                leftPaperStyle = leftState.paperStyle,
+                leftCurrentPage = leftState.currentPageIndex + 1,
+                leftTotalPages = leftState.totalPages,
+                onLeftChangePaperStyle = { leftState.updatePaperStyle(it) },
+                onLeftEditLink = { showEditNoteLinkDialog = true },
+                rightNoteId = rightState?.note?.id,
+                rightTitle = rightState?.noteTitle,
+                rightSubject = rightState?.subject,
+                rightCurrentPage = (rightState?.currentPageIndex ?: 0) + 1,
+                rightTotalPages = rightState?.totalPages ?: 1,
+                onSelectActiveNote = { activeNoteId = it },
+                onToggleSplitMode = { showSplitNoteDialog = true },
+                onCloseSplit = { handleCloseSplit() },
+                activeTool = activeTool,
+                onSelectTool = { tool ->
+                    AppSettingsManager.updateActiveTool(tool)
+                    if (tool != NoteTool.TEXT) {
+                        activeState.deselectAll()
+                    } else {
+                        activeState.deselectAll()
+                        activeState.pushUndoSnapshot()
+                        val screenCenterX = (-activeState.panX + 260f) / activeState.scale
+                        val screenCenterY = (-activeState.panY + 220f) / activeState.scale
+                        activeState.textBoxes.add(
+                            TextBoxElement(
+                                x = maxOf(40f, screenCenterX),
+                                y = maxOf(80f, screenCenterY),
+                                width = 420f,
+                                height = 140f,
+                                text = "",
+                                isSelected = true
+                            )
+                        )
+                    }
+                },
+                onAddStickyNote = {
+                    AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                    activeState.deselectAll()
+                    activeState.pushUndoSnapshot()
+                    val screenCenterX = (-activeState.panX + 260f) / activeState.scale
+                    val screenCenterY = (-activeState.panY + 220f) / activeState.scale
+                    activeState.textBoxes.add(
+                        TextBoxElement(
+                            x = maxOf(40f, screenCenterX),
+                            y = maxOf(80f, screenCenterY),
+                            width = 300f,
+                            height = 250f,
+                            text = "",
+                            fontSize = 24f,
+                            stickyColorArgb = 0xFFFEF08A.toInt(),
+                            isSelected = true
+                        )
+                    )
+                },
+                selectedShapeType = selectedShapeType,
+                onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
+                penColor = penColor,
+                onSelectPenColor = { AppSettingsManager.updatePenColor(it) },
+                penThickness = penThickness,
+                onSelectPenThickness = { AppSettingsManager.updatePenThickness(it) },
+                highlighterColor = highlighterColor,
+                onSelectHighlighterColor = { AppSettingsManager.updateHighlighterColor(it) },
+                highlighterThickness = highlighterThickness,
+                onSelectHighlighterThickness = { AppSettingsManager.updateHighlighterThickness(it) },
+                onPickImage = {
+                    imagePickerLauncher.launch("image/*")
+                },
+                canUndo = activeState.undoStack.isNotEmpty(),
+                onUndo = { activeState.undo() },
+                canRedo = activeState.redoStack.isNotEmpty(),
+                onRedo = { activeState.redo() },
+                onClearAll = { showClearCanvasDialog = true },
+                onExportPdf = { handleExportPdf() },
+                isExporting = isExporting,
+                isDarkPaper = activeState.isDarkPaper,
+                onToggleDarkPaper = { activeState.toggleDarkPaper() },
+                onOpenGraph = {
+                    showInteractiveGraphDialog = true
+                    interactiveGraphFunction = ""
+                },
+                onOpenElementsLibrary = {
+                    showElementsLibrary = true
+                },
+                isRulerVisible = rulerState.isVisible,
+                onToggleRuler = {
+                    rulerState = rulerState.copy(isVisible = !rulerState.isVisible)
+                },
+                isAiAssistantOpen = showAiAssistantPanel,
+                onToggleAiAssistant = {
+                    showAiAssistantPanel = !showAiAssistantPanel
+                },
+                isHandbookOpen = showHandbookWindow,
+                onToggleHandbook = {
+                    showHandbookWindow = !showHandbookWindow
+                },
+                onTriggerCheatSheet = {
+                    showAiAssistantPanel = true
+                    pendingAiAction = AiQuickAction.CHEAT_SHEET
+                },
+                isDocMode = activeState.canvasType == NoteCanvasType.DOC_DOCUMENT,
+                hasAudioRecording = audioController.hasExistingRecording,
+                isAudioBarOpen = showAudioBar,
+                onToggleAudioBar = {
+                    showAudioBar = !showAudioBar
+                },
+                isPageSidebarOpen = isPageSidebarOpen,
+                onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                isReadOnlyMode = isReadOnlyMode,
+                onToggleReadOnlyMode = { isReadOnlyMode = !isReadOnlyMode },
+                canAddPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE,
+                onAddPage = { activeState.addNewPage() },
+                onAddPageAt = { pos -> activeState.addNewPage(pos) },
+                currentPage = activeState.currentPageIndex + 1,
+                totalPages = activeState.totalPages,
+                isCurrentPageBookmarked = activeState.isPageBookmarked(activeState.currentPageIndex),
+                onToggleBookmark = { activeState.togglePageBookmark() },
+                onDuplicatePage = { activeState.duplicatePage(activeState.currentPageIndex) },
+                canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
+                onDeletePage = { activeState.deleteCurrentPage() },
+                onToggleZoomBox = { zoomBoxToggleCount++ },
+                openTabs = openTabs,
+                activeTabNoteId = activeTabNoteId,
+                tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
+                isSaving = isSavingCurrentTab,
+                onSelectTab = { tabNote ->
+                    primaryState.saveActivePageData(immediate = false)
+                    secondaryState?.saveActivePageData(immediate = false)
+                    activeTabNoteId = tabNote.id
+                    activeNoteId = tabNote.id
+                },
+                onCloseTab = { tabNote ->
+                    if (openTabs.size <= 1) {
+                        handleBack()
+                    } else {
+                        if (tabNote.id == currentTabNote.id) {
+                            primaryState.saveActivePageData(immediate = true)
+                            secondaryState?.saveActivePageData(immediate = true)
+                        }
+                        tabSecondaryNotes.remove(tabNote.id)?.let { sec ->
+                            AcademicDatabaseManager.persistNote(sec, immediate = true)
+                        }
+                        tabSwapped.remove(tabNote.id)
+                        val idx = openTabs.indexOfFirst { it.id == tabNote.id }
+                        openTabs.removeAll { it.id == tabNote.id }
+                        if (activeTabNoteId == tabNote.id) {
+                            val nextTab = openTabs.getOrElse((idx - 1).coerceAtLeast(0)) { openTabs.first() }
+                            activeTabNoteId = nextTab.id
+                            activeNoteId = nextTab.id
+                        }
+                    }
+                },
+                onAddTab = { showNewTabDialog = true },
+                onBack = { handleBack() },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { topBarHeightPx = it.height }
+                    .zIndex(10f)
+            )
+
+            // ── 2b. GOODNOTES FLOATING UNDO/REDO + DRAGGABLE ACTIVE TOOL MENU ──
+            if (showFloatingToolOverlay) {
+                GoodnotesFloatingToolOverlay(
+                    activeTool = activeTool,
+                    onSelectTool = { tool ->
+                        AppSettingsManager.updateActiveTool(tool)
+                        if (tool != NoteTool.TEXT) {
+                            activeState.deselectAll()
+                        }
+                    },
+                    selectedShapeType = selectedShapeType,
+                    onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
+                    penColor = penColor,
+                    onSelectPenColor = { AppSettingsManager.updatePenColor(it) },
+                    penThickness = penThickness,
+                    onSelectPenThickness = { AppSettingsManager.updatePenThickness(it) },
+                    penBrushType = AppSettingsManager.penBrushType,
+                    onSelectPenBrushType = { AppSettingsManager.updatePenBrushType(it) },
+                    highlighterColor = highlighterColor,
+                    onSelectHighlighterColor = { AppSettingsManager.updateHighlighterColor(it) },
+                    highlighterThickness = highlighterThickness,
+                    onSelectHighlighterThickness = { AppSettingsManager.updateHighlighterThickness(it) },
+                    eraserRadius = AppSettingsManager.eraserRadius,
+                    onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
+                    eraserMode = AppSettingsManager.eraserMode,
+                    onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
+                    autoSelectPenAfterErase = AppSettingsManager.autoSelectPenAfterErase,
+                    onToggleAutoSelectPenAfterErase = { AppSettingsManager.updateAutoSelectPenAfterErase(it) },
+                    lassoMode = AppSettingsManager.lassoMode,
+                    onSelectLassoMode = { AppSettingsManager.updateLassoMode(it) },
+                    canUndo = activeState.undoStack.isNotEmpty(),
+                    onUndo = { activeState.undo() },
+                    canRedo = activeState.redoStack.isNotEmpty(),
+                    onRedo = { activeState.redo() },
+                    isPageSidebarOpen = isPageSidebarOpen,
+                    onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
+                    onBottomDockOccupiedChange = { isActiveToolBarOnBottom = it },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .padding(top = 86.dp)
+                        .zIndex(9f)
+                )
+            }
+        }
+
+        // ── 1. CANVASES: Full Screen, AI Split Screen, or Dual-Note Split View ──
         if (secondaryNote == null || rightState == null) {
-            // SINGLE NOTE MODE (Full Width)
-            key(primaryState.note.id) {
-                if (primaryState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                    DocumentEditorViewport(
-                        title = primaryState.noteTitle,
-                        onTitleChange = { newTitle ->
-                            primaryState.noteTitle = newTitle
-                            primaryState.note.title = newTitle
-                            AcademicDatabaseManager.persistNote(primaryState.note)
-                        },
-                        subject = primaryState.subject,
-                        content = primaryState.documentContent,
-                        onContentChange = { newContent ->
-                            primaryState.updateDocumentContent(newContent)
-                        },
-                        isDarkTheme = primaryState.isDarkPaper,
-                        onTriggerCheatSheet = {
-                            showAiAssistantPanel = true
-                            pendingAiAction = AiQuickAction.CHEAT_SHEET
-                        },
-                        onTriggerSummary = {
-                            showAiAssistantPanel = true
-                            pendingAiAction = AiQuickAction.SUMMARIZE
-                        },
-                        onExportPdf = { handleExportPdf() },
-                        onOpenGraph = {
-                            activeNoteId = primaryState.note.id
-                            showInteractiveGraphDialog = true
-                            interactiveGraphFunction = ""
-                        },
-                        onRegisterInsertImage = { handler ->
-                            primaryState.onInsertImageToDocument = handler
-                        },
-                        onRegisterExportPdf = { handler ->
-                            primaryState.onExportDocumentPdf = handler
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .padding(top = 64.dp)
-                    )
-                } else {
-                    NotePaneViewport(
-                        state = primaryState,
-                        isActive = true,
-                        activeTool = activeTool,
-                        currentBrush = currentBrush,
-                        selectedColor = activeColor,
-                        selectedThickness = activeThickness,
-                        selectedShapeType = selectedShapeType,
-                        isPageSidebarOpen = isPageSidebarOpen,
-                        onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
-                        isRightToolBarOccupied = effectiveToolBarOnRight,
-                        zoomBoxToggleCount = zoomBoxToggleCount,
-                        isReadOnlyMode = isReadOnlyMode,
-                        onActivate = { activeNoteId = primaryState.note.id },
-                        onOpenGraph = { eq ->
-                            interactiveGraphFunction = eq
-                            showInteractiveGraphDialog = true
-                        },
-                        onOpen3DLab = { eq ->
-                            math3DInitialEquation = eq
-                            showMath3DDialog = true
-                        },
-                        rulerState = rulerState,
-                        onUpdateRulerState = { rulerState = it },
-                        audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
-                        isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
-                        isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
-                        audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
-                        onSeekAudioToTimestamp = { tsMs ->
-                            audioController.seekAndPlay(tsMs.toInt())
-                        },
-                        onSendLassoToMimo = { req ->
-                            activeNoteId = primaryState.note.id
-                            pendingMimoImagePrompt = req
-                            showAiAssistantPanel = true
-                            bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                    )
+            // SINGLE NOTE MODE (Full Width or Docked Resizable AI Split Screen)
+            val renderPrimaryPane: @Composable (Modifier) -> Unit = { paneModifier ->
+                Box(modifier = paneModifier) {
+                    key(primaryState.note.id) {
+                        if (primaryState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                            DocumentEditorViewport(
+                                title = primaryState.noteTitle,
+                                onTitleChange = { newTitle ->
+                                    primaryState.noteTitle = newTitle
+                                    primaryState.note.title = newTitle
+                                    AcademicDatabaseManager.persistNote(primaryState.note)
+                                },
+                                subject = primaryState.subject,
+                                content = primaryState.documentContent,
+                                onContentChange = { newContent ->
+                                    primaryState.updateDocumentContent(newContent)
+                                },
+                                isDarkTheme = primaryState.isDarkPaper,
+                                onTriggerCheatSheet = {
+                                    showAiAssistantPanel = true
+                                    pendingAiAction = AiQuickAction.CHEAT_SHEET
+                                },
+                                onTriggerSummary = {
+                                    showAiAssistantPanel = true
+                                    pendingAiAction = AiQuickAction.SUMMARIZE
+                                },
+                                onExportPdf = { handleExportPdf() },
+                                onOpenGraph = {
+                                    activeNoteId = primaryState.note.id
+                                    showInteractiveGraphDialog = true
+                                    interactiveGraphFunction = ""
+                                },
+                                onRegisterInsertImage = { handler ->
+                                    primaryState.onInsertImageToDocument = handler
+                                },
+                                onRegisterExportPdf = { handler ->
+                                    primaryState.onExportDocumentPdf = handler
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .statusBarsPadding()
+                                    .padding(top = 64.dp)
+                            )
+                        } else {
+                            NotePaneViewport(
+                                state = primaryState,
+                                isActive = true,
+                                activeTool = activeTool,
+                                currentBrush = currentBrush,
+                                selectedColor = activeColor,
+                                selectedThickness = activeThickness,
+                                selectedShapeType = selectedShapeType,
+                                isPageSidebarOpen = isPageSidebarOpen,
+                                onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                                isRightToolBarOccupied = effectiveToolBarOnRight,
+                                zoomBoxToggleCount = zoomBoxToggleCount,
+                                isReadOnlyMode = isReadOnlyMode,
+                                onActivate = { activeNoteId = primaryState.note.id },
+                                onOpenGraph = { eq ->
+                                    interactiveGraphFunction = eq
+                                    showInteractiveGraphDialog = true
+                                },
+                                onOpen3DLab = { eq ->
+                                    math3DInitialEquation = eq
+                                    showMath3DDialog = true
+                                },
+                                rulerState = rulerState,
+                                onUpdateRulerState = { rulerState = it },
+                                audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
+                                isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
+                                isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
+                                audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                onSeekAudioToTimestamp = { tsMs ->
+                                    audioController.seekAndPlay(tsMs.toInt())
+                                },
+                                onSendLassoToMimo = { req ->
+                                    activeNoteId = primaryState.note.id
+                                    pendingMimoImagePrompt = req
+                                    showAiAssistantPanel = true
+                                    bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .clipToBounds()
+                            )
+                        }
+                    }
                 }
+            }
+
+            if (showAnimatedDockedSplit) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                    val totalWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+                    val safeAiWeight = animatedAiSplitRatio.coerceIn(0.001f, 0.58f)
+                    val safeLeftWeight = (1f - safeAiWeight).coerceIn(0.42f, 0.999f)
+                    val panelProgress = (animatedAiSplitRatio / aiSplitRatio.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+                    Row(modifier = Modifier.fillMaxSize().clipToBounds()) {
+                        Box(
+                            modifier = Modifier
+                                .weight(safeLeftWeight)
+                                .fillMaxHeight()
+                                .clipToBounds()
+                        ) {
+                            renderPrimaryPane(Modifier.fillMaxSize())
+                            renderEditorChrome()
+                        }
+                        // Draggable Split Divider (Full-height Notability-style)
+                        if (animatedAiSplitRatio > 0.05f) {
+                            Box(
+                                modifier = Modifier
+                                    .width(10.dp)
+                                    .fillMaxHeight()
+                                    .background(LernspaceSurfaceCard)
+                                    .pointerInput(totalWidthPx) {
+                                        detectDragGestures { change, dragAmount ->
+                                            change.consume()
+                                            aiSplitRatio = (aiSplitRatio - dragAmount.x / totalWidthPx)
+                                                .coerceIn(0.28f, 0.58f)
+                                        }
+                                    }
+                                    .pointerInput(Unit) {
+                                        detectTapGestures(onDoubleTap = { aiSplitRatio = 0.40f })
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(1.dp)
+                                        .fillMaxHeight()
+                                        .background(LernspaceBorder)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(4.dp)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(2.dp))
+                                        .background(Color(0xFFCBD5E1))
+                                )
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(safeAiWeight)
+                                .fillMaxHeight()
+                                .graphicsLayer { alpha = panelProgress }
+                                .background(LernspaceSurfaceCard)
+                                .statusBarsPadding()
+                                .navigationBarsPadding()
+                                .imePadding()
+                        ) {
+                            renderAiPanel(Modifier.fillMaxSize())
+                        }
+                    }
+                }
+            } else {
+                renderPrimaryPane(Modifier.fillMaxSize())
             }
         } else {
             // DUAL-NOTE SPLIT SCREEN MODE (Clean canvas, double-tap divider to swap!)
@@ -965,221 +1413,9 @@ fun NoteEditorScreen(
             }
         }
 
-        // ── 2. SINGLE UNIFIED TOP APP BAR (Serves both notes seamlessly) ──
-        UnifiedNoteTopBar(
-            isSplitMode = secondaryNote != null && rightState != null,
-            activeNoteId = activeNoteId,
-            leftNoteId = leftState.note.id,
-            leftTitle = leftState.noteTitle,
-            onLeftTitleChange = {
-                leftState.noteTitle = it
-                leftState.note.title = it
-            },
-            leftSubject = leftState.subject,
-            leftCanvasType = leftState.canvasType,
-            leftPaperStyle = leftState.paperStyle,
-            leftCurrentPage = leftState.currentPageIndex + 1,
-            leftTotalPages = leftState.totalPages,
-            onLeftChangePaperStyle = { leftState.updatePaperStyle(it) },
-            onLeftEditLink = { showEditNoteLinkDialog = true },
-            rightNoteId = rightState?.note?.id,
-            rightTitle = rightState?.noteTitle,
-            rightSubject = rightState?.subject,
-            rightCurrentPage = (rightState?.currentPageIndex ?: 0) + 1,
-            rightTotalPages = rightState?.totalPages ?: 1,
-            onSelectActiveNote = { activeNoteId = it },
-            onToggleSplitMode = { showSplitNoteDialog = true },
-            onCloseSplit = { handleCloseSplit() },
-            activeTool = activeTool,
-            onSelectTool = { tool ->
-                AppSettingsManager.updateActiveTool(tool)
-                if (tool != NoteTool.TEXT) {
-                    activeState.deselectAll()
-                } else {
-                    activeState.deselectAll()
-                    activeState.pushUndoSnapshot()
-                    val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                    val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                    activeState.textBoxes.add(
-                        TextBoxElement(
-                            x = maxOf(40f, screenCenterX),
-                            y = maxOf(80f, screenCenterY),
-                            width = 420f,
-                            height = 140f,
-                            text = "",
-                            isSelected = true
-                        )
-                    )
-                }
-            },
-            onAddStickyNote = {
-                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                activeState.deselectAll()
-                activeState.pushUndoSnapshot()
-                val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                activeState.textBoxes.add(
-                    TextBoxElement(
-                        x = maxOf(40f, screenCenterX),
-                        y = maxOf(80f, screenCenterY),
-                        width = 300f,
-                        height = 250f,
-                        text = "",
-                        fontSize = 24f,
-                        stickyColorArgb = 0xFFFEF08A.toInt(),
-                        isSelected = true
-                    )
-                )
-            },
-            selectedShapeType = selectedShapeType,
-            onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
-            penColor = penColor,
-            onSelectPenColor = { AppSettingsManager.updatePenColor(it) },
-            penThickness = penThickness,
-            onSelectPenThickness = { AppSettingsManager.updatePenThickness(it) },
-            highlighterColor = highlighterColor,
-            onSelectHighlighterColor = { AppSettingsManager.updateHighlighterColor(it) },
-            highlighterThickness = highlighterThickness,
-            onSelectHighlighterThickness = { AppSettingsManager.updateHighlighterThickness(it) },
-            onPickImage = {
-                imagePickerLauncher.launch("image/*")
-            },
-            canUndo = activeState.undoStack.isNotEmpty(),
-            onUndo = { activeState.undo() },
-            canRedo = activeState.redoStack.isNotEmpty(),
-            onRedo = { activeState.redo() },
-            onClearAll = { showClearCanvasDialog = true },
-            onExportPdf = { handleExportPdf() },
-            isExporting = isExporting,
-            isDarkPaper = activeState.isDarkPaper,
-            onToggleDarkPaper = { activeState.toggleDarkPaper() },
-            onOpenGraph = {
-                showInteractiveGraphDialog = true
-                interactiveGraphFunction = ""
-            },
-            onOpenElementsLibrary = {
-                showElementsLibrary = true
-            },
-            isRulerVisible = rulerState.isVisible,
-            onToggleRuler = {
-                rulerState = rulerState.copy(isVisible = !rulerState.isVisible)
-            },
-            isAiAssistantOpen = showAiAssistantPanel,
-            onToggleAiAssistant = {
-                showAiAssistantPanel = !showAiAssistantPanel
-            },
-            isHandbookOpen = showHandbookWindow,
-            onToggleHandbook = {
-                showHandbookWindow = !showHandbookWindow
-            },
-            onTriggerCheatSheet = {
-                showAiAssistantPanel = true
-                pendingAiAction = AiQuickAction.CHEAT_SHEET
-            },
-            isDocMode = activeState.canvasType == NoteCanvasType.DOC_DOCUMENT,
-            hasAudioRecording = audioController.hasExistingRecording,
-            isAudioBarOpen = showAudioBar,
-            onToggleAudioBar = {
-                showAudioBar = !showAudioBar
-            },
-            isPageSidebarOpen = isPageSidebarOpen,
-            onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
-            isReadOnlyMode = isReadOnlyMode,
-            onToggleReadOnlyMode = { isReadOnlyMode = !isReadOnlyMode },
-            canAddPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE,
-            onAddPage = { activeState.addNewPage() },
-            onAddPageAt = { pos -> activeState.addNewPage(pos) },
-            currentPage = activeState.currentPageIndex + 1,
-            totalPages = activeState.totalPages,
-            isCurrentPageBookmarked = activeState.isPageBookmarked(activeState.currentPageIndex),
-            onToggleBookmark = { activeState.togglePageBookmark() },
-            onDuplicatePage = { activeState.duplicatePage(activeState.currentPageIndex) },
-            canDeletePage = activeState.canvasType == NoteCanvasType.PAGED_NOTE && activeState.totalPages > 1,
-            onDeletePage = { activeState.deleteCurrentPage() },
-            onToggleZoomBox = { zoomBoxToggleCount++ },
-            openTabs = openTabs,
-            activeTabNoteId = activeTabNoteId,
-            tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
-            isSaving = isSavingCurrentTab,
-            onSelectTab = { tabNote ->
-                primaryState.saveActivePageData(immediate = false)
-                secondaryState?.saveActivePageData(immediate = false)
-                activeTabNoteId = tabNote.id
-                activeNoteId = tabNote.id
-            },
-            onCloseTab = { tabNote ->
-                if (openTabs.size <= 1) {
-                    handleBack()
-                } else {
-                    if (tabNote.id == currentTabNote.id) {
-                        primaryState.saveActivePageData(immediate = true)
-                        secondaryState?.saveActivePageData(immediate = true)
-                    }
-                    tabSecondaryNotes.remove(tabNote.id)?.let { sec ->
-                        AcademicDatabaseManager.persistNote(sec, immediate = true)
-                    }
-                    tabSwapped.remove(tabNote.id)
-                    val idx = openTabs.indexOfFirst { it.id == tabNote.id }
-                    openTabs.removeAll { it.id == tabNote.id }
-                    if (activeTabNoteId == tabNote.id) {
-                        val nextTab = openTabs.getOrElse((idx - 1).coerceAtLeast(0)) { openTabs.first() }
-                        activeTabNoteId = nextTab.id
-                        activeNoteId = nextTab.id
-                    }
-                }
-            },
-            onAddTab = { showNewTabDialog = true },
-            onBack = { handleBack() },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .onSizeChanged { topBarHeightPx = it.height }
-                .zIndex(10f)
-        )
-
-        // ── 2b. GOODNOTES FLOATING UNDO/REDO + DRAGGABLE ACTIVE TOOL MENU ──
-        if (showFloatingToolOverlay) {
-            GoodnotesFloatingToolOverlay(
-                activeTool = activeTool,
-                onSelectTool = { tool ->
-                    AppSettingsManager.updateActiveTool(tool)
-                    if (tool != NoteTool.TEXT) {
-                        activeState.deselectAll()
-                    }
-                },
-                selectedShapeType = selectedShapeType,
-                onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
-                penColor = penColor,
-                onSelectPenColor = { AppSettingsManager.updatePenColor(it) },
-                penThickness = penThickness,
-                onSelectPenThickness = { AppSettingsManager.updatePenThickness(it) },
-                penBrushType = AppSettingsManager.penBrushType,
-                onSelectPenBrushType = { AppSettingsManager.updatePenBrushType(it) },
-                highlighterColor = highlighterColor,
-                onSelectHighlighterColor = { AppSettingsManager.updateHighlighterColor(it) },
-                highlighterThickness = highlighterThickness,
-                onSelectHighlighterThickness = { AppSettingsManager.updateHighlighterThickness(it) },
-                eraserRadius = AppSettingsManager.eraserRadius,
-                onSelectEraserRadius = { AppSettingsManager.updateEraserRadius(it) },
-                eraserMode = AppSettingsManager.eraserMode,
-                onSelectEraserMode = { AppSettingsManager.updateEraserMode(it) },
-                autoSelectPenAfterErase = AppSettingsManager.autoSelectPenAfterErase,
-                onToggleAutoSelectPenAfterErase = { AppSettingsManager.updateAutoSelectPenAfterErase(it) },
-                lassoMode = AppSettingsManager.lassoMode,
-                onSelectLassoMode = { AppSettingsManager.updateLassoMode(it) },
-                canUndo = activeState.undoStack.isNotEmpty(),
-                onUndo = { activeState.undo() },
-                canRedo = activeState.redoStack.isNotEmpty(),
-                onRedo = { activeState.redo() },
-                isPageSidebarOpen = isPageSidebarOpen,
-                onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
-                onBottomDockOccupiedChange = { isActiveToolBarOnBottom = it },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .statusBarsPadding()
-                    .padding(top = 86.dp)
-                    .zIndex(9f)
-            )
+        // ── 2. SINGLE UNIFIED TOP APP BAR + FLOATING TOOLS (when not docked-split) ──
+        if (!showAnimatedDockedSplit) {
+            renderEditorChrome()
         }
 
         // Floating Audio Lecture Bar (Bottom-center by default, auto-dodges bottom-docked Active Tool Bar & freely draggable)
@@ -1706,16 +1942,26 @@ fun NoteEditorScreen(
             }
         }
 
-        // ── Tablet-First AI Study Assistant Side Panel (Below Top Toolbar, Slides from Right) ──
-        val topBarBottomDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 92.dp
+        // ── Expanded Fullscreen / Dual-Note Fallback AI & Learn Panel ──
         AnimatedVisibility(
-            visible = showAiAssistantPanel,
+            visible = showAiAssistantPanel && !isAiDockedSplit,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .fillMaxHeight()
-                .padding(top = topBarBottomDp)
+                .then(
+                    if (isAiPanelExpanded) {
+                        Modifier
+                            .fillMaxSize()
+                            .background(LernspaceSurfaceCard)
+                            .statusBarsPadding()
+                    } else {
+                        Modifier
+                            .width(380.dp)
+                            .fillMaxHeight()
+                            .padding(top = topBarBottomDp)
+                    }
+                )
                 .navigationBarsPadding()
                 .imePadding()
                 .zIndex(floatingWindowZ[NoteFloatingWindowId.AI_PANEL] ?: 23f)
@@ -1726,127 +1972,7 @@ fun NoteEditorScreen(
                     }
                 }
         ) {
-            AiAssistantSidePanel(
-                messages = activeState.aiChatMessages,
-                noteTitle = activeState.noteTitle,
-                subject = activeState.subject,
-                currentPage = activeState.currentPageIndex + 1,
-                totalPages = activeState.totalPages,
-                canvasTypeTitle = activeState.canvasType.title,
-                onClose = { showAiAssistantPanel = false },
-                onCapturePageSnapshot = {
-                    withContext(Dispatchers.Default) {
-                        PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
-                    }
-                },
-                onExtractPageText = {
-                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                        DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
-                    } else {
-                        PageCaptureHelper.extractPageText(activeState)
-                    }
-                },
-                onInsertToNote = { content ->
-                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                        val current = activeState.documentContent
-                        val (setup, cleanBody) = DocPageSetup.extractFromContent(current)
-                        val contentHtml = DocxDocumentCodec.markdownToHtml(content)
-                        val updatedBody = if (cleanBody.isBlank() || cleanBody == "<p><br></p>") {
-                            contentHtml
-                        } else {
-                            "$cleanBody$contentHtml"
-                        }
-                        val packed = DocPageSetup.packWithContent(setup, updatedBody)
-                        activeState.updateDocumentContent(packed)
-                        android.widget.Toast.makeText(context, "Materi AI berhasil dimuat ke Dokumen", android.widget.Toast.LENGTH_SHORT).show()
-                    } else {
-                        val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                        val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                        activeState.deselectAll()
-                        activeState.pushUndoSnapshot()
-                        val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
-                        val calculatedHeight = (lineCount * 36f + 70f).coerceIn(240f, 650f)
-                        activeState.textBoxes.add(
-                            TextBoxElement(
-                                x = maxOf(40f, screenCenterX),
-                                y = maxOf(80f, screenCenterY),
-                                width = 560f,
-                                height = calculatedHeight,
-                                text = content,
-                                fontSize = 24f,
-                                hasBackground = true,
-                                isSelected = true
-                            )
-                        )
-                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                        activeState.saveActivePageData(immediate = true)
-                        android.widget.Toast.makeText(context, "Materi AI berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onSaveFlashcards = { cards ->
-                    val deck = FlashcardDeckUi(
-                        title = "${activeState.noteTitle} · Flashcards",
-                        description = "Dihasilkan otomatis oleh Mimo dari Halaman ${activeState.currentPageIndex + 1}",
-                        subjectId = activeState.note.subjectId,
-                        subjectName = activeState.subject,
-                        sourceNoteId = activeState.note.id
-                    )
-                    AcademicWorkspaceState.addFlashcardDeck(deck)
-                    for (card in cards) {
-                        AcademicWorkspaceState.addFlashcard(
-                            FlashcardUi(
-                                deckId = deck.id,
-                                front = card.front,
-                                back = card.back,
-                                hint = card.hint
-                            )
-                        )
-                    }
-                },
-                onSaveAsNewNote = { title, content ->
-                    val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
-                    val calculatedHeight = (lineCount * 36f + 80f).coerceIn(320f, 960f)
-                    val newNote = NoteUiModel(
-                        id = UUID.randomUUID().toString(),
-                        title = title,
-                        subject = activeState.subject,
-                        date = "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()),
-                        snippet = content.take(120).replace("\n", " ") + "...",
-                        subjectId = activeState.note.subjectId,
-                        topicId = activeState.note.topicId,
-                        topicName = activeState.note.topicName,
-                        canvasType = NoteCanvasType.PAGED_NOTE,
-                        paperStyle = PaperStyle.BLANK,
-                        isDarkPaper = activeState.isDarkPaper,
-                        isScratchpad = false
-                    )
-                    val firstPage = NotePageData(
-                        pageIndex = 0,
-                        textBoxes = mutableListOf(
-                            TextBoxElement(
-                                x = 60f,
-                                y = 80f,
-                                width = 680f,
-                                height = calculatedHeight,
-                                text = content,
-                                fontSize = 24f,
-                                hasBackground = true,
-                                isSelected = false
-                            )
-                        )
-                    )
-                    newNote.pages.clear()
-                    newNote.pages.add(firstPage)
-                    AcademicWorkspaceState.notes.add(0, newNote)
-                    com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(newNote)
-                    android.widget.Toast.makeText(context, "Dokumen \"$title\" tersimpan di Study Desk", android.widget.Toast.LENGTH_LONG).show()
-                },
-                pendingQuickAction = pendingAiAction,
-                onQuickActionHandled = { pendingAiAction = null },
-                pendingImagePrompt = pendingMimoImagePrompt,
-                onImagePromptHandled = { pendingMimoImagePrompt = null },
-                externalScope = coroutineScope
-            )
+            renderAiPanel(Modifier.fillMaxSize())
         }
     }
 }

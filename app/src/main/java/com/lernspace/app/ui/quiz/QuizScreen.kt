@@ -43,7 +43,12 @@ fun QuizScreen() {
     val coroutineScope = rememberCoroutineScope()
 
     var sourceMode by remember { mutableIntStateOf(if (notes.isNotEmpty()) 0 else 2) } // 0=Note, 1=Topic, 2=Manual/Doc
-    var selectedNote by remember(notes) { mutableStateOf(notes.firstOrNull()) }
+    val selectedNoteIds = remember(notes) {
+        mutableStateListOf<String>().apply {
+            notes.firstOrNull()?.id?.let { add(it) }
+        }
+    }
+    val selectedNotes = notes.filter { it.id in selectedNoteIds }
     var selectedTopic by remember(topics) { mutableStateOf(topics.firstOrNull()) }
     var manualMaterialText by remember { mutableStateOf("") }
     var questionCount by remember { mutableIntStateOf(5) }
@@ -105,11 +110,13 @@ fun QuizScreen() {
 
     var noteReloadTick by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(sourceMode, selectedNote?.id, selectedTopic?.id) {
+    val selectedNotesKey = selectedNoteIds.joinToString(",")
+    LaunchedEffect(sourceMode, selectedNotesKey, selectedTopic?.id) {
         when (sourceMode) {
-            0 -> selectedNote?.let { n ->
-                if (!n.isContentLoaded) {
-                    AcademicDatabaseManager.ensureNoteLoaded(n)
+            0 -> {
+                val unloaded = selectedNotes.filter { !it.isContentLoaded }
+                if (unloaded.isNotEmpty()) {
+                    unloaded.forEach { AcademicDatabaseManager.ensureNoteLoaded(it) }
                     noteReloadTick++
                 }
             }
@@ -123,9 +130,9 @@ fun QuizScreen() {
         }
     }
 
-    val activeSourcePages = remember(sourceMode, selectedNote, selectedTopic, notes, noteReloadTick) {
+    val activeSourcePages = remember(sourceMode, selectedNotesKey, selectedTopic, notes, noteReloadTick) {
         when (sourceMode) {
-            0 -> selectedNote?.pages ?: emptyList()
+            0 -> selectedNotes.flatMap { it.pages }
             1 -> notes.filter { it.topicId == selectedTopic?.id }.flatMap { it.pages }
             else -> emptyList()
         }
@@ -134,66 +141,72 @@ fun QuizScreen() {
         HandwrittenNoteRecognizer.countHandwrittenStrokes(activeSourcePages)
     }
 
-    // Auto-extract note text if not already cached in NoteStorageManager
-    LaunchedEffect(selectedNote?.id, selectedNote?.pdfUri, noteReloadTick) {
-        val note = selectedNote ?: run {
+    // Auto-extract note text across ALL selected notes if not already cached in NoteStorageManager
+    LaunchedEffect(selectedNotesKey, noteReloadTick) {
+        if (selectedNotes.isEmpty()) {
             noteExtractedText = ""
             return@LaunchedEffect
         }
-        if (!note.isContentLoaded) {
-            AcademicDatabaseManager.ensureNoteLoaded(note)
-        }
-        val tbText = note.pages
-            .flatMap { it.textBoxes }
-            .map { it.text.trim() }
-            .filter { it.isNotBlank() }
-            .joinToString("\n")
-        if (tbText.isNotBlank()) {
-            noteExtractedText = tbText
-            return@LaunchedEffect
-        }
-
-        val cached = NoteStorageManager.getExtractedText(context, note.id)
-        if (!cached.isNullOrBlank()) {
-            noteExtractedText = cached
-            return@LaunchedEffect
-        }
-
-        val pdfUriStr = note.pdfUri
-        if (!pdfUriStr.isNullOrBlank()) {
-            isExtractingNoteText = true
-            docExtractionStatus = "Mengekstrak teks dokumen catatan..."
-            try {
-                val uri = Uri.parse(pdfUriStr)
-                val res = DocumentTextExtractor.extractTextFromUri(
-                    context = context,
-                    uri = uri,
-                    onProgress = { cur, tot ->
-                        docExtractionStatus = "Membaca catatan (hal $cur/$tot)..."
-                    }
-                )
-                res.onSuccess { doc ->
-                    if (doc.text.isNotBlank()) {
-                        noteExtractedText = doc.text
-                        NoteStorageManager.saveExtractedText(context, note.id, doc.text)
-                    }
-                }
-            } catch (_: Exception) {} finally {
-                isExtractingNoteText = false
+        val combinedParts = mutableListOf<String>()
+        for (note in selectedNotes) {
+            if (!note.isContentLoaded) {
+                AcademicDatabaseManager.ensureNoteLoaded(note)
             }
-        } else {
-            noteExtractedText = ""
+            val tbText = note.pages
+                .flatMap { it.textBoxes }
+                .map { it.text.trim() }
+                .filter { it.isNotBlank() }
+                .joinToString("\n")
+            if (tbText.isNotBlank()) {
+                combinedParts.add("${note.title}\n$tbText")
+                continue
+            }
+
+            val cached = NoteStorageManager.getExtractedText(context, note.id)
+            if (!cached.isNullOrBlank()) {
+                combinedParts.add("${note.title}\n$cached")
+                continue
+            }
+
+            val pdfUriStr = note.pdfUri
+            if (!pdfUriStr.isNullOrBlank()) {
+                isExtractingNoteText = true
+                docExtractionStatus = "Mengekstrak teks ${note.title}..."
+                try {
+                    val uri = Uri.parse(pdfUriStr)
+                    val res = DocumentTextExtractor.extractTextFromUri(
+                        context = context,
+                        uri = uri,
+                        onProgress = { cur, tot ->
+                            docExtractionStatus = "Membaca ${note.title} (hal $cur/$tot)..."
+                        }
+                    )
+                    res.onSuccess { doc ->
+                        if (doc.text.isNotBlank()) {
+                            NoteStorageManager.saveExtractedText(context, note.id, doc.text)
+                            combinedParts.add("${note.title}\n${doc.text}")
+                        }
+                    }
+                } catch (_: Exception) {} finally {
+                    isExtractingNoteText = false
+                }
+            }
         }
+        noteExtractedText = combinedParts.joinToString("\n\n")
     }
 
     // 0-Token Offline Preview: Hanya membaca offline lokal (ML Kit / Cache) untuk cek kesiapan bahan,
     // TIDAK memanggil Gemini Vision di latar belakang agar hemat token dan bebas rate limit.
-    LaunchedEffect(sourceMode, selectedNote?.id, selectedTopic?.id) {
+    LaunchedEffect(sourceMode, selectedNotesKey, selectedTopic?.id) {
         recognizedHandwritingText = ""
         errorMsg = null
         if (sourceMode != 2 && activeStrokeCount > 0) {
             isRecognizingInk = true
-            val cacheId = if (sourceMode == 0) selectedNote?.id ?: "note" else "topic_${selectedTopic?.id ?: ""}"
+            val cacheId = if (sourceMode == 0) {
+                if (selectedNotes.isEmpty()) "note" else selectedNotes.joinToString("_") { it.id }
+            } else {
+                "topic_${selectedTopic?.id ?: ""}"
+            }
             try {
                 val offlineRes = HandwrittenNoteRecognizer.recognizePagesOffline(cacheId, activeSourcePages)
                 recognizedHandwritingText = offlineRes.text
@@ -210,7 +223,10 @@ fun QuizScreen() {
     val effectiveSourceText = when (sourceMode) {
         0 -> {
             val base = noteExtractedText.ifBlank {
-                selectedNote?.let { NoteStorageManager.getExtractedText(context, it.id).orEmpty() } ?: ""
+                selectedNotes.mapNotNull { n ->
+                    val txt = NoteStorageManager.getExtractedText(context, n.id).orEmpty()
+                    if (txt.isNotBlank()) "${n.title}\n$txt" else null
+                }.joinToString("\n\n")
             }
             listOf(base, recognizedHandwritingText).filter { it.isNotBlank() }.joinToString("\n\n")
         }
@@ -236,7 +252,11 @@ fun QuizScreen() {
     }
 
     val effectiveTopicTitle = when (sourceMode) {
-        0 -> selectedNote?.title ?: "Catatan"
+        0 -> when {
+            selectedNotes.isEmpty() -> "Catatan"
+            selectedNotes.size == 1 -> selectedNotes.first().title
+            else -> "${selectedNotes.first().title} +${selectedNotes.size - 1} lainnya"
+        }
         1 -> selectedTopic?.title ?: "Sub-bab"
         else -> attachedDocument?.fileName?.substringBeforeLast('.')?.takeIf { it.isNotBlank() } ?: "Materi Kuis"
     }
@@ -292,6 +312,11 @@ fun QuizScreen() {
                     when (sourceMode) {
                         0 -> {
                             var expanded by remember { mutableStateOf(false) }
+                            val buttonLabel = when {
+                                selectedNotes.isEmpty() -> "Pilih catatan (bisa lebih dari 1)..."
+                                selectedNotes.size == 1 -> selectedNotes.first().title
+                                else -> "${selectedNotes.size} catatan dipilih: ${selectedNotes.joinToString(", ") { it.title }}"
+                            }
                             Box {
                                 OutlinedButton(
                                     onClick = { expanded = true },
@@ -300,7 +325,9 @@ fun QuizScreen() {
                                     border = BorderStroke(1.dp, LernspaceBorder)
                                 ) {
                                     Text(
-                                        text = selectedNote?.title ?: "Pilih catatan...",
+                                        text = buttonLabel,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         modifier = Modifier.weight(1f),
                                         color = LernspaceTextPrimary
                                     )
@@ -308,9 +335,22 @@ fun QuizScreen() {
                                 }
                                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                                     notes.forEach { n ->
+                                        val isChecked = n.id in selectedNoteIds
                                         DropdownMenuItem(
+                                            leadingIcon = {
+                                                Checkbox(
+                                                    checked = isChecked,
+                                                    onCheckedChange = null
+                                                )
+                                            },
                                             text = { Text("${n.title} (${n.subject})") },
-                                            onClick = { selectedNote = n; expanded = false }
+                                            onClick = {
+                                                if (isChecked) {
+                                                    selectedNoteIds.remove(n.id)
+                                                } else {
+                                                    selectedNoteIds.add(n.id)
+                                                }
+                                            }
                                         )
                                     }
                                 }
@@ -593,8 +633,12 @@ fun QuizScreen() {
                                     // panggil Gemini Vision secara on-demand HANYA saat tombol ini diklik!
                                     if (sourceMode != 2 && activeStrokeCount > 0 && recognizedHandwritingText.isBlank()) {
                                         generationStatusText = "AI membaca coretan catatan..."
-                                        val cacheId = if (sourceMode == 0) selectedNote?.id ?: "note" else "topic_${selectedTopic?.id ?: ""}"
-                                        val titleForVision = if (sourceMode == 0) selectedNote?.title ?: "Catatan" else selectedTopic?.title ?: "Sub-bab"
+                                        val cacheId = if (sourceMode == 0) {
+                                            if (selectedNotes.isEmpty()) "note" else selectedNotes.joinToString("_") { it.id }
+                                        } else {
+                                            "topic_${selectedTopic?.id ?: ""}"
+                                        }
+                                        val titleForVision = effectiveTopicTitle
                                         val visionRes = HandwrittenNoteRecognizer.recognizePagesWithGeminiVision(
                                             cacheKeyId = cacheId,
                                             pages = activeSourcePages,

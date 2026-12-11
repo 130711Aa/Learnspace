@@ -32,9 +32,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Path
@@ -75,8 +78,14 @@ import com.lernspace.app.ui.workspace.model.PenBrushType
 import kotlin.math.roundToInt
 
 
-val GoodnotesTabBarBlue = Color(0xFF274D7D)
-val GoodnotesNavBarBlue = Color(0xFF3463A3)
+val GoodnotesTabBarBlue = Color(0xFFF3F4F6)
+val GoodnotesNavBarBlue = Color(0xFFFFFFFF)
+private val NotabilityBarOutline = Color(0xFFE2E8F0)
+private val NotabilityBarIcon = Color(0xFF334155)
+private val NotabilityBarText = Color(0xFF0F172A)
+private val NotabilityBarMuted = Color(0xFF64748B)
+private val NotabilityActivePillBg = Color(0xFFEFF6FF)
+private val NotabilityActivePillBorder = Color(0xFFBFDBFE)
 
 enum class ActiveToolDockPosition {
     TOP,
@@ -131,7 +140,7 @@ fun GoodnotesDocumentTabsBar(
                 Icon(
                     painter = painterResource(R.drawable.ic_fn_home),
                     contentDescription = "Kembali ke Library",
-                    tint = Color.White.copy(alpha = 0.92f),
+                    tint = NotabilityBarIcon,
                     modifier = Modifier.size(18.dp)
                 )
             }
@@ -182,7 +191,7 @@ fun GoodnotesDocumentTabsBar(
                     Icon(
                         imageVector = Icons.Filled.Add,
                         contentDescription = "Buka / Buat Tab Catatan Baru",
-                        tint = Color.White.copy(alpha = 0.85f),
+                        tint = NotabilityBarIcon,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -197,13 +206,13 @@ fun GoodnotesDocumentTabsBar(
             ) {
                 if (isSaving) {
                     CircularProgressIndicator(
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = AccentBlue,
                         strokeWidth = 1.5.dp,
                         modifier = Modifier.size(11.dp)
                     )
                     Text(
                         text = "Menyimpan...",
-                        color = Color.White.copy(alpha = 0.82f),
+                        color = NotabilityBarIcon,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -211,12 +220,12 @@ fun GoodnotesDocumentTabsBar(
                     Icon(
                         imageVector = Icons.Filled.CloudDone,
                         contentDescription = "Tersimpan",
-                        tint = Color.White.copy(alpha = 0.62f),
+                        tint = NotabilityBarMuted,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
                         text = "Tersimpan",
-                        color = Color.White.copy(alpha = 0.62f),
+                        color = NotabilityBarMuted,
                         fontSize = 10.5.sp,
                         fontWeight = FontWeight.Normal
                     )
@@ -236,13 +245,48 @@ private fun DocumentTabItem(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tabShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
     Surface(
         color = if (isActive) GoodnotesNavBarBlue else Color.Transparent,
-        shape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp),
+        shape = tabShape,
         shadowElevation = 0.dp,
         modifier = modifier
             .height(34.dp)
-            .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp))
+            .clip(tabShape)
+            .then(
+                if (isActive) {
+                    Modifier.drawBehind {
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx / 2f
+                        val r = 8.dp.toPx()
+                        val borderPath = Path().apply {
+                            moveTo(half, size.height)
+                            lineTo(half, r)
+                            arcTo(
+                                rect = Rect(half, half, r * 2f - half, r * 2f - half),
+                                startAngleDegrees = 180f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                            lineTo(size.width - r, half)
+                            arcTo(
+                                rect = Rect(size.width - r * 2f + half, half, size.width - half, r * 2f - half),
+                                startAngleDegrees = 270f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                            lineTo(size.width - half, size.height)
+                        }
+                        drawPath(
+                            path = borderPath,
+                            color = NotabilityBarOutline,
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
             .clickable(onClick = onClick)
     ) {
         Row(
@@ -261,13 +305,13 @@ private fun DocumentTabItem(
                     Icon(
                         imageVector = Icons.Filled.VerticalSplit,
                         contentDescription = "Split Screen Tab",
-                        tint = Color.White.copy(alpha = if (isActive) 0.9f else 0.65f),
+                        tint = if (isActive) NotabilityBarIcon else NotabilityBarMuted,
                         modifier = Modifier.size(13.dp)
                     )
                 }
                 Text(
                     text = title,
-                    color = if (isActive) Color.White else Color.White.copy(alpha = 0.72f),
+                    color = if (isActive) NotabilityBarText else NotabilityBarMuted,
                     fontSize = 12.5.sp,
                     fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
                     maxLines = 1,
@@ -278,7 +322,7 @@ private fun DocumentTabItem(
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowDown,
                         contentDescription = "Info Dokumen",
-                        tint = Color.White.copy(alpha = 0.85f),
+                        tint = NotabilityBarIcon,
                         modifier = Modifier.size(14.dp)
                     )
                 }
@@ -293,7 +337,7 @@ private fun DocumentTabItem(
                 Icon(
                     imageVector = Icons.Filled.Close,
                     contentDescription = "Tutup Tab",
-                    tint = Color.White.copy(alpha = if (isActive) 0.78f else 0.55f),
+                    tint = if (isActive) NotabilityBarIcon else NotabilityBarMuted,
                     modifier = Modifier.size(12.dp)
                 )
             }
@@ -371,15 +415,17 @@ fun GoodnotesNavigationBar(
         shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
     ) {
-        Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .padding(horizontal = 10.dp)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ── LEFT SECTION: Sidebar, Search ──
+            // ── LEFT SECTION: Sidebar ──
             Row(
-                modifier = Modifier.align(Alignment.CenterStart),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -391,13 +437,19 @@ fun GoodnotesNavigationBar(
                 )
             }
 
-            // ── MIDDLE SECTION: The New Toolbar ──
-            if (!isDocMode && !isReadOnlyMode) {
-                Row(
-                    modifier = Modifier.align(Alignment.Center),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            // ── MIDDLE SECTION: Scrollable Tool Strip (never overlaps when split-screened) ──
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!isDocMode && !isReadOnlyMode) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                     // 1. Lasso Selection
                     NavBarToolButton(
                         isSelected = activeTool == NoteTool.LASSO,
@@ -411,7 +463,7 @@ fun GoodnotesNavigationBar(
                         modifier = Modifier
                             .width(1.dp)
                             .height(22.dp)
-                            .background(Color.White.copy(alpha = 0.22f))
+                            .background(NotabilityBarOutline)
                     )
 
                     // 2. General Writing Tool (Fountain Pen, Ballpoint, Highlighter details in Active Tool Bar)
@@ -427,7 +479,7 @@ fun GoodnotesNavigationBar(
                         Icon(
                             painter = painterResource(R.drawable.ic_fn_pencil_ruler),
                             contentDescription = "Alat Tulis",
-                            tint = if (isWritingToolActive) Color(0xFF0F172A) else tint,
+                            tint = if (isWritingToolActive) AccentBlue else tint,
                             modifier = Modifier.size(19.dp)
                         )
                     }
@@ -544,7 +596,7 @@ fun GoodnotesNavigationBar(
                         modifier = Modifier
                             .width(1.dp)
                             .height(22.dp)
-                            .background(Color.White.copy(alpha = 0.22f))
+                            .background(NotabilityBarOutline)
                     )
 
                     // 9. Audio Lecture Toggle
@@ -585,12 +637,12 @@ fun GoodnotesNavigationBar(
                             modifier = Modifier.size(18.dp)
                         )
                     }
+                    }
                 }
             }
 
             // ── RIGHT SECTION: Mimo AI, Share & Export, More (...) ──
             Row(
-                modifier = Modifier.align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
@@ -601,14 +653,18 @@ fun GoodnotesNavigationBar(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(if (showAddPageMenu) Color.White.copy(alpha = 0.2f) else Color.Transparent)
+                                .background(if (showAddPageMenu) NotabilityActivePillBg else Color.Transparent)
+                                .then(
+                                    if (showAddPageMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
+                                    else Modifier
+                                )
                                 .clickable { showAddPageMenu = true },
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 painter = painterResource(R.drawable.ic_fn_add_document),
                                 contentDescription = "Tambah Halaman",
-                                tint = Color.White,
+                                tint = if (showAddPageMenu) AccentBlue else NotabilityBarIcon,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -684,12 +740,12 @@ fun GoodnotesNavigationBar(
                     contentAlignment = Alignment.Center
                 ) {
                     if (isExporting) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = AccentBlue)
                     } else {
                         Icon(
                             painter = painterResource(R.drawable.ic_fn_export),
                             contentDescription = "Share & Export PDF",
-                            tint = Color.White,
+                            tint = NotabilityBarIcon,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -701,14 +757,18 @@ fun GoodnotesNavigationBar(
                         modifier = Modifier
                             .size(34.dp)
                             .clip(CircleShape)
-                            .background(if (showMoreMenu) Color.White.copy(alpha = 0.2f) else Color.Transparent)
+                            .background(if (showMoreMenu) NotabilityActivePillBg else Color.Transparent)
+                            .then(
+                                if (showMoreMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
+                                else Modifier
+                            )
                             .clickable { showMoreMenu = true },
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             painter = painterResource(R.drawable.ic_fn_more),
                             contentDescription = "Menu Lainnya",
-                            tint = Color.White,
+                            tint = if (showMoreMenu) AccentBlue else NotabilityBarIcon,
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -892,6 +952,8 @@ fun GoodnotesNavigationBar(
                 }
             }
         }
+        HorizontalDivider(thickness = 1.dp, color = NotabilityBarOutline)
+        }
     }
 }
 
@@ -905,15 +967,19 @@ private fun NavBarIconButton(
     Box(
         modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (isActive) Color.White else Color.Transparent)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isActive) NotabilityActivePillBg else Color.Transparent)
+            .then(
+                if (isActive) Modifier.border(1.dp, NotabilityActivePillBorder, RoundedCornerShape(8.dp))
+                else Modifier
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
-            tint = if (isActive) GoodnotesNavBarBlue else Color.White,
+            tint = if (isActive) AccentBlue else NotabilityBarIcon,
             modifier = Modifier.size(19.dp)
         )
     }
@@ -929,15 +995,19 @@ private fun NavBarIconButton(
     Box(
         modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (isActive) Color.White else Color.Transparent)
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (isActive) NotabilityActivePillBg else Color.Transparent)
+            .then(
+                if (isActive) Modifier.border(1.dp, NotabilityActivePillBorder, RoundedCornerShape(8.dp))
+                else Modifier
+            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Icon(
             painter = painter,
             contentDescription = contentDescription,
-            tint = if (isActive) GoodnotesNavBarBlue else Color.White,
+            tint = if (isActive) AccentBlue else NotabilityBarIcon,
             modifier = Modifier.size(19.dp)
         )
     }
@@ -951,15 +1021,16 @@ private fun NavBarToolButton(
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (isSelected) Color.White else Color.Transparent,
-        shadowElevation = if (isSelected) 1.dp else 0.dp,
+        color = if (isSelected) NotabilityActivePillBg else Color.Transparent,
+        border = if (isSelected) BorderStroke(1.dp, NotabilityActivePillBorder) else null,
+        shadowElevation = 0.dp,
         modifier = Modifier
             .size(36.dp)
             .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            content(if (isSelected) GoodnotesNavBarBlue else Color.White)
+            content(if (isSelected) AccentBlue else NotabilityBarIcon)
         }
     }
 }

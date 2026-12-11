@@ -254,8 +254,8 @@ private fun renderPageThumbnailBitmap(
     paperStyle: PaperStyle,
     isDarkPaper: Boolean,
     pdfUri: String?,
-    targetWidth: Int = 164,
-    targetHeight: Int = 232,
+    targetWidth: Int = 360,
+    targetHeight: Int = 508,
     transparentBackground: Boolean = false
 ): ImageBitmap {
     val strokeCount = pageData?.strokes?.size ?: 0
@@ -492,16 +492,16 @@ private fun NeboPageThumbnailCard(
     ) {
         // Thumbnail Sheet Container (Proportional Mini A4 Paper)
         Surface(
-            shape = RoundedCornerShape(8.dp),
+            shape = RoundedCornerShape(10.dp),
             color = if (isDarkPaper) Color(0xFF0F172A) else Color.White,
             border = BorderStroke(
-                width = if (isCurrent) 2.dp else 1.dp,
+                width = if (isCurrent) 2.2.dp else 1.dp,
                 color = if (isCurrent) AccentBlue else Color(0xFFE2E8F0)
             ),
             shadowElevation = if (isCurrent) 4.dp else 1.dp,
             modifier = Modifier
-                .width(82.dp)
-                .height(116.dp)
+                .fillMaxWidth()
+                .aspectRatio(0.71f)
                 .clickable(onClick = onSelect)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -542,7 +542,7 @@ private fun NeboPageThumbnailCard(
                 )
                 if (isBookmarked) {
                     Surface(
-                        shape = RoundedCornerShape(bottomStart = 6.dp),
+                        shape = RoundedCornerShape(bottomStart = 8.dp),
                         color = AccentBlue,
                         shadowElevation = 2.dp,
                         modifier = Modifier.align(Alignment.TopEnd)
@@ -552,19 +552,19 @@ private fun NeboPageThumbnailCard(
                             contentDescription = "Bookmarked",
                             tint = Color.White,
                             modifier = Modifier
-                                .padding(horizontal = 4.dp, vertical = 3.dp)
-                                .size(11.dp)
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .size(14.dp)
                         )
                     }
                 }
             }
         }
 
-        // Bottom Page Indicator & Action Menu
+        // Bottom Page Indicator, Direct Bookmark Toggle & Action Menu
         Row(
             modifier = Modifier
-                .width(82.dp)
-                .padding(top = 4.dp),
+                .fillMaxWidth()
+                .padding(top = 6.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -575,24 +575,41 @@ private fun NeboPageThumbnailCard(
                     hasCoverNote -> "$pageIndex"
                     else -> "${pageIndex + 1}"
                 },
-                fontSize = 11.sp,
-                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                fontSize = 12.sp,
+                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
                 color = if (isCurrent) AccentBlue else LernspaceDark
             )
 
-            if (onToggleBookmark != null || onEditLabel != null || onDuplicate != null || onDelete != null) {
-                Box {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                if (onToggleBookmark != null) {
                     IconButton(
-                        onClick = { showOptionsMenu = true },
-                        modifier = Modifier.size(20.dp)
+                        onClick = onToggleBookmark,
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "Opsi Halaman",
-                            tint = LernspaceTextSecondary,
-                            modifier = Modifier.size(13.dp)
+                            painter = painterResource(R.drawable.ic_fn_bookmark),
+                            contentDescription = if (isBookmarked) "Hapus Bookmark" else "Bookmark",
+                            tint = if (isBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+                if (onToggleBookmark != null || onEditLabel != null || onDuplicate != null || onDelete != null) {
+                    Box {
+                        IconButton(
+                            onClick = { showOptionsMenu = true },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.MoreVert,
+                                contentDescription = "Opsi Halaman",
+                                tint = LernspaceTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
 
                     DropdownMenu(
                         expanded = showOptionsMenu,
@@ -678,18 +695,19 @@ private fun NeboPageThumbnailCard(
                     }
                 }
             }
+            }
         }
         if (pageLabel.isNotBlank()) {
             Text(
                 text = pageLabel,
-                fontSize = 9.5.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Medium,
                 color = if (isCurrent) AccentBlue else LernspaceTextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .width(82.dp)
-                    .padding(top = 1.dp)
+                    .fillMaxWidth()
+                    .padding(top = 2.dp)
             )
         }
     }
@@ -792,6 +810,10 @@ internal fun NeboPageSidebar(
             }
         )
     }
+    var sidebarWidthDp by remember { mutableStateOf(168.dp) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val isTwoColumn = sidebarWidthDp >= 245.dp
+
     AnimatedVisibility(
         visible = isOpen,
         enter = slideInHorizontally(initialOffsetX = { -it }) + fadeIn(),
@@ -804,57 +826,45 @@ internal fun NeboPageSidebar(
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, LernspaceBorder),
             modifier = Modifier
-                .width(114.dp)
+                .width(sidebarWidthDp)
                 .fillMaxHeight()
         ) {
+            Row(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(vertical = 8.dp),
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(vertical = 10.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Header (Tutup & Tambah)
+                // Header (Tutup, Jumlah Halaman, & Tambah)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(
                         onClick = onClose,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(34.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Tutup Sidebar",
                             tint = LernspaceDark,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(19.dp)
                         )
                     }
 
                     Text(
                         text = "$totalPages Hal",
-                        fontSize = 11.sp,
+                        fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
-                        color = LernspaceTextSecondary
+                        color = LernspaceTextPrimary
                     )
 
-                    if (canAddPage) {
-                        IconButton(
-                            onClick = onAddPage,
-                            modifier = Modifier.size(28.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Add,
-                                contentDescription = "Tambah Halaman",
-                                tint = AccentBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.size(28.dp))
-                    }
+                    Spacer(modifier = Modifier.size(34.dp))
                 }
 
                 HorizontalDivider(
@@ -866,21 +876,21 @@ internal fun NeboPageSidebar(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 6.dp)
-                        .padding(bottom = 6.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp)
+                        .padding(bottom = 8.dp)
+                        .clip(RoundedCornerShape(10.dp))
                         .background(LernspaceSurfaceLow)
-                        .padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = if (activeSidebarTab == 0) Color.White else Color.Transparent,
                         shadowElevation = if (activeSidebarTab == 0) 1.dp else 0.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp)
+                            .height(32.dp)
                             .clickable { activeSidebarTab = 0 }
                     ) {
                         Box(
@@ -888,8 +898,8 @@ internal fun NeboPageSidebar(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Semua",
-                                fontSize = 9.5.sp,
+                                text = "All",
+                                fontSize = 11.sp,
                                 fontWeight = if (activeSidebarTab == 0) FontWeight.Bold else FontWeight.Medium,
                                 color = if (activeSidebarTab == 0) LernspaceDark else LernspaceTextSecondary,
                                 textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -897,12 +907,12 @@ internal fun NeboPageSidebar(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = if (activeSidebarTab == 1) Color.White else Color.Transparent,
                         shadowElevation = if (activeSidebarTab == 1) 1.dp else 0.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp)
+                            .height(32.dp)
                             .clickable { activeSidebarTab = 1 }
                     ) {
                         Box(
@@ -917,13 +927,13 @@ internal fun NeboPageSidebar(
                                     painter = painterResource(R.drawable.ic_fn_bookmark),
                                     contentDescription = "Filter Bookmark",
                                     tint = if (activeSidebarTab == 1 || bookmarkedCount > 0) AccentBlue else LernspaceTextSecondary,
-                                    modifier = Modifier.size(11.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
                                 if (bookmarkedCount > 0) {
-                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "$bookmarkedCount",
-                                        fontSize = 9.5.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = if (activeSidebarTab == 1) AccentBlue else LernspaceTextSecondary
                                     )
@@ -932,12 +942,12 @@ internal fun NeboPageSidebar(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
+                        shape = RoundedCornerShape(7.dp),
                         color = if (activeSidebarTab == 2) Color.White else Color.Transparent,
                         shadowElevation = if (activeSidebarTab == 2) 1.dp else 0.dp,
                         modifier = Modifier
                             .weight(1f)
-                            .height(26.dp)
+                            .height(32.dp)
                             .clickable { activeSidebarTab = 2 }
                     ) {
                         Box(
@@ -952,10 +962,10 @@ internal fun NeboPageSidebar(
                                     imageVector = Icons.AutoMirrored.Filled.FormatListBulleted,
                                     contentDescription = "Outline Halaman",
                                     tint = if (activeSidebarTab == 2 || labeledPageIndices.isNotEmpty()) AccentBlue else LernspaceTextSecondary,
-                                    modifier = Modifier.size(12.dp)
+                                    modifier = Modifier.size(15.dp)
                                 )
                                 if (labeledPageIndices.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.width(2.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = "${labeledPageIndices.size}",
                                         fontSize = 9.5.sp,
@@ -1113,65 +1123,106 @@ internal fun NeboPageSidebar(
                         }
                     }
                 } else {
+                    val rows = remember(visiblePageIndices, isTwoColumn) {
+                        if (isTwoColumn) visiblePageIndices.chunked(2) else visiblePageIndices.map { listOf(it) }
+                    }
                     LazyColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        items(visiblePageIndices, key = { it }) { idx ->
-                            val isBookmarked = remember(bookmarkVersion, pages.size, idx) {
-                                pages.getOrNull(idx)?.isBookmarked == true
-                            }
-                            val existingLabel = remember(bookmarkVersion, pages.size, idx) {
-                                pages.getOrNull(idx)?.label.orEmpty()
-                            }
-                            val pageData = if (idx == currentPageIndex) {
-                                NotePageData(
-                                    pageIndex = idx,
-                                    strokes = ArrayList(currentStrokes),
-                                    isBookmarked = isBookmarked,
-                                    label = existingLabel
-                                )
-                            } else if (idx < pages.size) {
-                                pages[idx]
-                            } else null
-
-                            NeboPageThumbnailCard(
-                                noteId = noteId,
-                                pageIndex = idx,
-                                pageData = pageData,
-                                isCurrent = idx == currentPageIndex,
-                                canvasType = canvasType,
-                                paperStyle = paperStyle,
-                                isDarkPaper = isDarkPaper,
-                                pdfUri = pdfUri,
-                                noteTitle = noteTitle,
-                                noteSubject = noteSubject,
-                                coverStyle = coverStyle,
-                                coverColorArgb = coverColorArgb,
-                                onSelect = { onSelectPage(idx) },
-                                onToggleBookmark = if (onToggleBookmark != null) {
-                                    { onToggleBookmark(idx) }
-                                } else null,
-                                onEditLabel = if (onSetPageLabel != null) {
-                                    {
-                                        labelDraft = existingLabel
-                                        editingLabelPageIndex = idx
+                        items(rows, key = { it.joinToString("-") }) { rowIndices ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                rowIndices.forEach { idx ->
+                                    val isBookmarked = remember(bookmarkVersion, pages.size, idx) {
+                                        pages.getOrNull(idx)?.isBookmarked == true
                                     }
-                                } else null,
-                                onDuplicate = if (canAddPage && onDuplicatePage != null) {
-                                    { onDuplicatePage(idx) }
-                                } else null,
-                                onDelete = if (canDeletePage && onDeletePage != null) {
-                                    { onDeletePage(idx) }
-                                } else null
-                            )
+                                    val existingLabel = remember(bookmarkVersion, pages.size, idx) {
+                                        pages.getOrNull(idx)?.label.orEmpty()
+                                    }
+                                    val pageData = if (idx == currentPageIndex) {
+                                        NotePageData(
+                                            pageIndex = idx,
+                                            strokes = ArrayList(currentStrokes),
+                                            isBookmarked = isBookmarked,
+                                            label = existingLabel
+                                        )
+                                    } else if (idx < pages.size) {
+                                        pages[idx]
+                                    } else null
+
+                                    NeboPageThumbnailCard(
+                                        noteId = noteId,
+                                        pageIndex = idx,
+                                        pageData = pageData,
+                                        isCurrent = idx == currentPageIndex,
+                                        canvasType = canvasType,
+                                        paperStyle = paperStyle,
+                                        isDarkPaper = isDarkPaper,
+                                        pdfUri = pdfUri,
+                                        noteTitle = noteTitle,
+                                        noteSubject = noteSubject,
+                                        coverStyle = coverStyle,
+                                        coverColorArgb = coverColorArgb,
+                                        onSelect = { onSelectPage(idx) },
+                                        onToggleBookmark = if (onToggleBookmark != null) {
+                                            { onToggleBookmark(idx) }
+                                        } else null,
+                                        onEditLabel = if (onSetPageLabel != null) {
+                                            {
+                                                labelDraft = existingLabel
+                                                editingLabelPageIndex = idx
+                                            }
+                                        } else null,
+                                        onDuplicate = if (canAddPage && onDuplicatePage != null) {
+                                            { onDuplicatePage(idx) }
+                                        } else null,
+                                        onDelete = if (canDeletePage && onDeletePage != null) {
+                                            { onDeletePage(idx) }
+                                        } else null,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (isTwoColumn && rowIndices.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
                         }
                     }
                 }
+            }
+            // Right-edge Drag Handle for Resizing (1 col <-> 2 col)
+            Box(
+                modifier = Modifier
+                    .width(10.dp)
+                    .fillMaxHeight()
+                    .pointerInput(Unit) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaDp = with(density) { dragAmount.x.toDp() }
+                            sidebarWidthDp = (sidebarWidthDp + deltaDp).coerceIn(138.dp, 340.dp)
+                        }
+                    }
+                    .pointerInput(Unit) {
+                        detectTapGestures(onDoubleTap = {
+                            sidebarWidthDp = if (sidebarWidthDp >= 245.dp) 168.dp else 280.dp
+                        })
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(3.5.dp)
+                        .height(36.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(Color(0xFFCBD5E1))
+                )
+            }
             }
         }
     }

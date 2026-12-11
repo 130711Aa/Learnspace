@@ -8,4 +8,14 @@
     <string name="quick_add">Quick Add</string>
     <string name="widget_study_hub_name">Learnspace Study Hub</string>
     <string name="widget_study_hub_desc">Today\'s schedule, due flashcards, pending tasks, and quick actions</string>
+    <string name="widget_folder_name">Learnspace Folder</string>
+    <string name="widget_folder_desc">Quick access to notes inside your folder</string>
+    <string name="widget_recent_notes_name">Learnspace Recent Notes</string>
+    <string name="widget_recent_notes_desc">Jump straight into your latest notes or create a new one</string>
+    <string name="widget_create_note_name">Create a New Note</string>
+    <string name="widget_create_note_desc">Instantly create a new note in Learnspace</string>
+    <string name="widget_single_note_name">Learnspace Note</string>
+    <string name="widget_single_note_desc">Quick shortcut to your latest note</string>
+    <string name="widget_timetable_name">Learnspace Daily Timetable</string>
+    <string name="widget_timetable_desc">Today\'s class &amp; study timetable with live active highlight</string>
 </resources>

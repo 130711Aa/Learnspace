@@ -161,6 +161,18 @@ class MainActivity : ComponentActivity() {
                             AcademicDatabaseManager.persistNote(newNote)
                             AcademicWorkspaceState.openNoteEditor(newNote)
                         }
+                        com.lernspace.app.widget.ACTION_WIDGET_OPEN_NOTE -> {
+                            val noteId = incoming.getStringExtra(com.lernspace.app.widget.EXTRA_WIDGET_NOTE_ID)
+                            navigateTo(Screen.Workspace.route)
+                            val targetNote = if (!noteId.isNullOrBlank()) {
+                                AcademicWorkspaceState.notes.firstOrNull { it.id == noteId }
+                            } else {
+                                AcademicWorkspaceState.notes.firstOrNull()
+                            }
+                            if (targetNote != null) {
+                                AcademicWorkspaceState.openNoteEditor(targetNote)
+                            }
+                        }
                     }
                 }
 
@@ -297,7 +309,8 @@ class MainActivity : ComponentActivity() {
             ReminderScheduler.ACTION_OPEN_REMINDER,
             LearnspaceStudyWidgetProvider.ACTION_WIDGET_OPEN_ROUTE,
             LearnspaceStudyWidgetProvider.ACTION_WIDGET_NEW_NOTE,
-            LearnspaceStudyWidgetProvider.ACTION_WIDGET_START_FOCUS -> {
+            LearnspaceStudyWidgetProvider.ACTION_WIDGET_START_FOCUS,
+            com.lernspace.app.widget.ACTION_WIDGET_OPEN_NOTE -> {
                 pendingWidgetIntent.value = Intent(incomingIntent)
             }
         }

@@ -80,6 +80,76 @@
                 android:resource="@xml/learnspace_study_widget_info" />
         </receiver>
 
+        <!-- Folder Widget -->
+        <receiver
+            android:name=".widget.LearnspaceFolderWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_folder_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_folder_widget_info" />
+        </receiver>
+
+        <!-- Recent Notes Widget -->
+        <receiver
+            android:name=".widget.LearnspaceRecentNotesWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_recent_notes_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_recent_notes_widget_info" />
+        </receiver>
+
+        <!-- Create New Note Widget -->
+        <receiver
+            android:name=".widget.LearnspaceCreateNoteWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_create_note_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_create_note_widget_info" />
+        </receiver>
+
+        <!-- Single Note Widget -->
+        <receiver
+            android:name=".widget.LearnspaceSingleNoteWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_single_note_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_single_note_widget_info" />
+        </receiver>
+
+        <!-- Daily Timetable Widget -->
+        <receiver
+            android:name=".widget.LearnspaceDailyTimetableWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_timetable_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_timetable_widget_info" />
+        </receiver>
+
         <!-- FileProvider for Sharing Exported Notes & PDFs -->
         <provider
             android:name="androidx.core.content.FileProvider"

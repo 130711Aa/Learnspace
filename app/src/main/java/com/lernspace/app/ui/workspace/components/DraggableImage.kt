@@ -126,19 +126,12 @@ fun DraggableImage(
                     transformOrigin = TransformOrigin.Center
                 }
         ) {
-            // Image Body
+            // Image Body (Flat, no drop shadow so transparent crops & stickers blend cleanly)
             Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (image.isSelected) {
-                            Modifier.shadow(6.dp, RoundedCornerShape(0.dp))
-                        } else {
-                            Modifier.shadow(2.dp, RoundedCornerShape(8.dp))
-                        }
-                    ),
+                modifier = Modifier.fillMaxSize(),
                 shape = RoundedCornerShape(if (image.isSelected) 0.dp else 8.dp),
-                color = Color.Transparent
+                color = Color.Transparent,
+                shadowElevation = 0.dp
             ) {
                 Image(
                     bitmap = image.bitmap,

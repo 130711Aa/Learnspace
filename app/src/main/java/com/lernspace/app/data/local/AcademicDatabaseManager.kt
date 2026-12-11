@@ -57,7 +57,10 @@ object AcademicDatabaseManager {
 
         scope.launch {
             loadAllFromDatabase()
-            appContext?.let { ReminderManager.reconcileAllActiveReminders(it, database) }
+            appContext?.let { ctx ->
+                ReminderManager.reconcileAllActiveReminders(ctx, database)
+                ReminderManager.syncAllWeeklyClasses(ctx, database, AcademicWorkspaceState.weeklyClasses.toList())
+            }
             notifyWidgetRefresh()
         }
     }
@@ -874,6 +877,7 @@ object AcademicDatabaseManager {
                     isWeeklyClass = true
                 )
                 database.calendarEventDao().insertEvent(entity)
+                appContext?.let { ReminderManager.syncWeeklyClassReminder(it, database, wClass) }
             } catch (e: Exception) {
                 android.util.Log.e("AcademicDbManager", "Error persisting weekly class: ${e.message}", e)
             }
@@ -923,6 +927,7 @@ object AcademicDatabaseManager {
                         )
                     }
                     database.calendarEventDao().insertEvents(classEntities)
+                    appContext?.let { ReminderManager.syncAllWeeklyClasses(it, database, newClasses) }
                 }
             } catch (e: Exception) {
                 android.util.Log.e("AcademicDbManager", "Failed to import weekly classes batch: ${e.message}", e)

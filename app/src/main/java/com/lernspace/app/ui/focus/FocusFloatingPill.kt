@@ -136,25 +136,6 @@ fun FocusFloatingPill(
                         modifier = Modifier.size(18.dp)
                     )
 
-                    // Pulsing status dot with halo
-                    Box(
-                        modifier = Modifier.size(14.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(badgeColor.copy(alpha = 0.2f))
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(8.dp)
-                                .clip(CircleShape)
-                                .background(badgeColor)
-                        )
-                    }
-
                     // Monospace formatted timer
                     Text(
                         text = timeFormatted,

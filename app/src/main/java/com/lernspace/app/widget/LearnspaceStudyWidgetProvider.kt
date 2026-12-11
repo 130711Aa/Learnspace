@@ -34,9 +34,30 @@ class LearnspaceStudyWidgetProvider : AppWidgetProvider() {
             try {
                 val snapshot = WidgetUpdateHelper.loadSnapshot(context.applicationContext)
                 appWidgetIds.forEach { widgetId ->
-                    val views = WidgetUpdateHelper.buildRemoteViews(context.applicationContext, snapshot)
+                    val maxHeightDp = appWidgetManager.getAppWidgetOptions(widgetId)
+                        .getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+                    val views = WidgetUpdateHelper.buildRemoteViews(context.applicationContext, snapshot, maxHeightDp)
                     appWidgetManager.updateAppWidget(widgetId, views)
                 }
+            } finally {
+                pendingResult.finish()
+            }
+        }
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: android.os.Bundle
+    ) {
+        val pendingResult = goAsync()
+        val maxHeightDp = newOptions.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                val snapshot = WidgetUpdateHelper.loadSnapshot(context.applicationContext)
+                val views = WidgetUpdateHelper.buildRemoteViews(context.applicationContext, snapshot, maxHeightDp)
+                appWidgetManager.updateAppWidget(appWidgetId, views)
             } finally {
                 pendingResult.finish()
             }
@@ -81,13 +102,16 @@ object WidgetUpdateHelper {
         val manager = AppWidgetManager.getInstance(context)
         val component = ComponentName(context, LearnspaceStudyWidgetProvider::class.java)
         val ids = manager.getAppWidgetIds(component)
-        if (ids.isEmpty()) return
-
-        val snapshot = loadSnapshot(context)
-        val views = buildRemoteViews(context, snapshot)
-        ids.forEach { id ->
-            manager.updateAppWidget(id, views)
+        if (ids.isNotEmpty()) {
+            val snapshot = loadSnapshot(context)
+            ids.forEach { id ->
+                val maxHeightDp = manager.getAppWidgetOptions(id)
+                    .getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+                val views = buildRemoteViews(context, snapshot, maxHeightDp)
+                manager.updateAppWidget(id, views)
+            }
         }
+        updateAllExtraWidgets(context)
     }
 
     suspend fun loadSnapshot(context: Context): WidgetSnapshot {
@@ -112,7 +136,11 @@ object WidgetUpdateHelper {
         }
     }
 
-    fun buildRemoteViews(context: Context, snapshot: WidgetSnapshot): RemoteViews {
+    fun buildRemoteViews(
+        context: Context,
+        snapshot: WidgetSnapshot,
+        maxHeightDp: Int = 0
+    ): RemoteViews {
         val views = RemoteViews(context.packageName, R.layout.widget_study_hub)
 
         val dateLabel = SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
@@ -130,13 +158,22 @@ object WidgetUpdateHelper {
             Triple(R.id.widget_event_row_6, R.id.widget_event_time_6, R.id.widget_event_title_6)
         )
 
+        val maxVisibleRows = when {
+            maxHeightDp == 0 -> 2
+            maxHeightDp <= 295 -> 2
+            maxHeightDp <= 330 -> 3
+            maxHeightDp <= 365 -> 4
+            maxHeightDp <= 400 -> 5
+            else -> 6
+        }
+
         if (snapshot.todaySchedule.isEmpty()) {
             views.setViewVisibility(R.id.widget_schedule_empty, View.VISIBLE)
             rowIds.forEach { (rowId, _, _) -> views.setViewVisibility(rowId, View.GONE) }
         } else {
             views.setViewVisibility(R.id.widget_schedule_empty, View.GONE)
             rowIds.forEachIndexed { index, (rowId, timeId, titleId) ->
-                val item = snapshot.todaySchedule.getOrNull(index)
+                val item = if (index < maxVisibleRows) snapshot.todaySchedule.getOrNull(index) else null
                 if (item != null) {
                     views.setViewVisibility(rowId, View.VISIBLE)
                     views.setTextViewText(timeId, item.time)

@@ -194,14 +194,14 @@ fun InteractiveGraphModule(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .shadow(if (module.isSelected) 10.dp else 4.dp, RoundedCornerShape(14.dp))
                 .border(
                     width = if (module.isSelected) 2.dp else 1.2.dp,
                     color = borderColor,
                     shape = RoundedCornerShape(14.dp)
                 ),
             shape = RoundedCornerShape(14.dp),
-            color = bgColor
+            color = bgColor,
+            shadowElevation = 0.dp
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // ── Top Drag & Action Header ──

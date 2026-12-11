@@ -24,6 +24,186 @@ import kotlin.math.roundToInt
  */
 object PageCaptureHelper {
 
+    /**
+     * Captures software-backed bitmaps for all non-empty pages (or PDF pages) in the note,
+     * up to [maxPages], so AI Learn can summarize & quiz the entire notebook.
+     */
+    fun captureAllPagesBitmaps(
+        context: Context,
+        state: NotePaneState,
+        targetWidth: Int = 900,
+        maxPages: Int = 8
+    ): List<Bitmap> {
+        val total = state.totalPages.coerceAtLeast(1).coerceAtMost(maxPages)
+        val result = mutableListOf<Bitmap>()
+        for (pageIdx in 0 until total) {
+            val isCurrent = pageIdx == state.currentPageIndex
+            val pageData = state.note.pages.getOrNull(pageIdx)
+            val strokes = if (isCurrent) state.strokes.toList() else pageData?.strokes.orEmpty()
+            val textBoxes = if (isCurrent) state.textBoxes.toList() else pageData?.textBoxes.orEmpty()
+            val images = if (isCurrent) state.imageElements.toList() else pageData?.imageElements.orEmpty()
+
+            if (state.canvasType != NoteCanvasType.PDF_DOCUMENT &&
+                strokes.isEmpty() && images.isEmpty()
+            ) {
+                // Text-only pages are already covered by extractAllPagesText()
+                continue
+            }
+
+            val bmp = try {
+                if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) {
+                    capturePdfPageForIndex(context, state, pageIdx, strokes, textBoxes, images, targetWidth)
+                } else {
+                    captureInkingPageForData(state, strokes, textBoxes, images, targetWidth)
+                }
+            } catch (_: Exception) {
+                null
+            }
+            if (bmp != null) result.add(bmp)
+        }
+        return result
+    }
+
+    private fun capturePdfPageForIndex(
+        context: Context,
+        state: NotePaneState,
+        pageIdx: Int,
+        strokes: List<androidx.ink.strokes.Stroke>,
+        textBoxes: List<com.lernspace.app.ui.workspace.model.TextBoxElement>,
+        images: List<com.lernspace.app.ui.workspace.model.ImageElement>,
+        targetWidth: Int
+    ): Bitmap? {
+        val pdfUriStr = state.note.pdfUri ?: return null
+        val pdfUri = Uri.parse(pdfUriStr)
+        val baseResult = PdfNoteHelper.renderPdfPageWithBounds(
+            context = context,
+            uri = pdfUri,
+            pageIndex = pageIdx,
+            targetWidth = targetWidth
+        )
+        val baseBmp: Bitmap = if (baseResult != null) {
+            baseResult.bitmap.copy(Bitmap.Config.ARGB_8888, true)
+        } else if (pageIdx == state.currentPageIndex) {
+            val stateBmp = state.pdfPageBitmap?.asAndroidBitmap() ?: return null
+            stateBmp.copy(Bitmap.Config.ARGB_8888, true)
+        } else {
+            return null
+        }
+
+        val worldW = if (baseResult != null) baseResult.worldWidth.coerceAtLeast(1f) else state.pdfPageWorldWidth.coerceAtLeast(1f)
+        val worldH = if (baseResult != null) baseResult.worldHeight.coerceAtLeast(1f) else state.pdfPageWorldHeight.coerceAtLeast(1f)
+        val scaleX = baseBmp.width.toFloat() / worldW
+        val scaleY = baseBmp.height.toFloat() / worldH
+
+        val canvas = Canvas(baseBmp)
+        val matrix = Matrix().apply { postScale(scaleX, scaleY) }
+
+        for (img in images) {
+            var tempSafeImg: Bitmap? = null
+            try {
+                val raw = img.bitmap.asAndroidBitmap()
+                val safeImg = if (raw.config == Bitmap.Config.HARDWARE) {
+                    raw.copy(Bitmap.Config.ARGB_8888, false).also { tempSafeImg = it }
+                } else raw
+                val dstRect = RectF(img.x * scaleX, img.y * scaleY, (img.x + img.width) * scaleX, (img.y + img.height) * scaleY)
+                canvas.drawBitmap(safeImg, null, dstRect, null)
+            } catch (_: Exception) {
+            } finally {
+                tempSafeImg?.recycle()
+            }
+        }
+
+        val strokeRenderer = state.canvasStrokeRenderer
+        if (strokeRenderer != null) {
+            for (st in strokes) {
+                if (st.brush.family == androidx.ink.brush.StockBrushes.highlighter()) {
+                    strokeRenderer.draw(canvas, st, matrix)
+                }
+            }
+            for (st in strokes) {
+                if (st.brush.family != androidx.ink.brush.StockBrushes.highlighter()) {
+                    strokeRenderer.draw(canvas, st, matrix)
+                }
+            }
+        }
+        drawTextBoxesOnCanvas(canvas, textBoxes, scaleX, scaleY, isDarkPaper = state.isDarkPaper)
+        return baseBmp
+    }
+
+    private fun captureInkingPageForData(
+        state: NotePaneState,
+        strokes: List<androidx.ink.strokes.Stroke>,
+        textBoxes: List<com.lernspace.app.ui.workspace.model.TextBoxElement>,
+        images: List<com.lernspace.app.ui.workspace.model.ImageElement>,
+        targetWidth: Int
+    ): Bitmap {
+        var maxX = CanvasConstants.PAGE_WIDTH
+        var maxY = CanvasConstants.PAGE_HEIGHT
+        for (st in strokes) {
+            val inputs = st.inputs
+            for (i in 0 until inputs.size) {
+                val pt = inputs.get(i)
+                if (pt.x > maxX) maxX = pt.x
+                if (pt.y > maxY) maxY = pt.y
+            }
+        }
+        for (img in images) {
+            if (img.x + img.width > maxX) maxX = img.x + img.width
+            if (img.y + img.height > maxY) maxY = img.y + img.height
+        }
+        for (tb in textBoxes) {
+            if (tb.x + tb.width > maxX) maxX = tb.x + tb.width
+            if (tb.y + tb.height > maxY) maxY = tb.y + tb.height
+        }
+
+        val worldW = (maxX + 60f).coerceAtLeast(CanvasConstants.PAGE_WIDTH)
+        val worldH = (maxY + 60f).coerceAtLeast(CanvasConstants.PAGE_HEIGHT)
+        val scale = targetWidth.toFloat() / worldW
+        val targetH = (worldH * scale).roundToInt().coerceIn(400, 2400)
+
+        val bmp = Bitmap.createBitmap(targetWidth, targetH, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val bgColor = if (state.isDarkPaper) android.graphics.Color.rgb(30, 30, 38) else android.graphics.Color.WHITE
+        canvas.drawColor(bgColor)
+
+        canvas.save()
+        canvas.scale(scale, scale)
+        PdfNoteHelper.drawPaperLinesOnCanvas(canvas, state.paperStyle, worldW.toInt(), worldH.toInt())
+        canvas.restore()
+
+        for (img in images) {
+            var tempSafeImg: Bitmap? = null
+            try {
+                val raw = img.bitmap.asAndroidBitmap()
+                val safeImg = if (raw.config == Bitmap.Config.HARDWARE) {
+                    raw.copy(Bitmap.Config.ARGB_8888, false).also { tempSafeImg = it }
+                } else raw
+                val dstRect = RectF(img.x * scale, img.y * scale, (img.x + img.width) * scale, (img.y + img.height) * scale)
+                canvas.drawBitmap(safeImg, null, dstRect, null)
+            } catch (_: Exception) {
+            } finally {
+                tempSafeImg?.recycle()
+            }
+        }
+
+        val strokeRenderer = state.canvasStrokeRenderer
+        if (strokeRenderer != null) {
+            val matrix = Matrix().apply { postScale(scale, scale) }
+            for (st in strokes) {
+                if (st.brush.family == androidx.ink.brush.StockBrushes.highlighter()) {
+                    strokeRenderer.draw(canvas, st, matrix)
+                }
+            }
+            for (st in strokes) {
+                if (st.brush.family != androidx.ink.brush.StockBrushes.highlighter()) {
+                    strokeRenderer.draw(canvas, st, matrix)
+                }
+            }
+        }
+        drawTextBoxesOnCanvas(canvas, textBoxes, scale, scale, isDarkPaper = state.isDarkPaper)
+        return bmp
+    }
+
     fun capturePageBitmap(
         context: Context,
         state: NotePaneState,
@@ -295,6 +475,28 @@ object PageCaptureHelper {
                 append("Teks terpasang pada halaman:\n")
                 for ((idx, t) in textList.withIndex()) {
                     append("[Teks ${idx + 1}]: $t\n")
+                }
+            }
+        }
+    }
+
+    /**
+     * Extracts text snippets across ALL pages of the note so AI Learn covers the entire notebook.
+     */
+    fun extractAllPagesText(state: NotePaneState): String {
+        val total = state.totalPages.coerceAtLeast(1)
+        return buildString {
+            append("Catatan: \"${state.noteTitle}\" (${state.subject})\n")
+            append("Total Halaman: $total (${state.canvasType.title})\n")
+            for (pageIdx in 0 until total) {
+                val isCurrent = pageIdx == state.currentPageIndex
+                val boxes = if (isCurrent) state.textBoxes else state.note.pages.getOrNull(pageIdx)?.textBoxes.orEmpty()
+                val textList = boxes.mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }
+                if (textList.isNotEmpty()) {
+                    append("\n--- Halaman ${pageIdx + 1} ---\n")
+                    for ((idx, t) in textList.withIndex()) {
+                        append("[Teks ${idx + 1}]: $t\n")
+                    }
                 }
             }
         }

@@ -726,9 +726,9 @@ internal fun PlannerAndRemindersSection() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text("Pengingat Deadline & Sesi Belajar", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
+                        Text("Pengingat Deadline, Kelas & Sesi Belajar", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
                         Text(
-                            text = "Otomatis pasang notifikasi saat membuat atau mengubah tugas & jadwal belajar",
+                            text = "Otomatis pasang notifikasi untuk tugas, jadwal kelas mingguan, & sesi belajar",
                             fontSize = 12.sp,
                             color = LernspaceTextSecondary
                         )
@@ -738,13 +738,19 @@ internal fun PlannerAndRemindersSection() {
                         onCheckedChange = { enabled ->
                             AppSettingsManager.updateRemindersEnabled(enabled)
                             coroutineScope.launch(Dispatchers.IO) {
-                                ReminderManager.reconcileAllActiveReminders(context, LernspaceDatabase.getInstance(context))
+                                val db = LernspaceDatabase.getInstance(context)
+                                ReminderManager.reconcileAllActiveReminders(context, db)
+                                ReminderManager.syncAllWeeklyClasses(
+                                    context,
+                                    db,
+                                    com.lernspace.app.data.repository.AcademicWorkspaceState.weeklyClasses.toList()
+                                )
                             }
                         }
                     )
                 }
 
-                Text("Waktu Pengingat Default Sebelum Tenggat", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                Text("Waktu Pengingat Default Sebelum Tenggat / Kelas", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         15 to "15 Menit",
@@ -755,11 +761,43 @@ internal fun PlannerAndRemindersSection() {
                     ).forEach { (mins, label) ->
                         FilterChip(
                             selected = leadMins == mins,
-                            onClick = { AppSettingsManager.updateDefaultReminderLeadMinutes(mins) },
+                            onClick = {
+                                AppSettingsManager.updateDefaultReminderLeadMinutes(mins)
+                                coroutineScope.launch(Dispatchers.IO) {
+                                    ReminderManager.syncAllWeeklyClasses(
+                                        context,
+                                        LernspaceDatabase.getInstance(context),
+                                        com.lernspace.app.data.repository.AcademicWorkspaceState.weeklyClasses.toList()
+                                    )
+                                }
+                            },
                             label = { Text(label, fontSize = 11.5.sp) },
                             shape = RoundedCornerShape(8.dp)
                         )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val triggerAt = System.currentTimeMillis() + 5_000L
+                        val isExact = scheduler.scheduleExact(
+                            reminderId = "test_notif_${triggerAt}",
+                            triggerAtMillis = triggerAt,
+                            title = "Test Notifikasi Learnspace berhasil muncul!"
+                        )
+                        val modeLabel = if (isExact) "Exact Alarm" else "Inexact Fallback"
+                        android.widget.Toast.makeText(
+                            context,
+                            "Test notifikasi dijadwalkan dalam 5 detik ($modeLabel)",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Kirim Test Notifikasi (5 detik)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
                 }
 
                 HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))

@@ -1,13 +1,15 @@
 package com.lernspace.app.ui.focus
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -21,14 +23,19 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.data.repository.FocusSessionPhase
 import com.lernspace.app.data.repository.FocusTimerPreset
 import com.lernspace.app.ui.theme.*
+import java.util.Locale
 
 @Composable
 fun FocusFullscreenImmersion(
@@ -46,7 +53,6 @@ fun FocusFullscreenImmersion(
 
     val isBreak = phase == FocusSessionPhase.BREAK
 
-    // Calculate progress ratio
     val totalSeconds = if (isBreak) {
         preset.breakMinutes * 60
     } else {
@@ -65,129 +71,119 @@ fun FocusFullscreenImmersion(
         label = "FocusProgress"
     )
 
-    // Format clock: MM:SS
     val displayMinutes = if (preset == FocusTimerPreset.STOPWATCH) elapsedSeconds / 60 else remainingSeconds / 60
     val displaySeconds = if (preset == FocusTimerPreset.STOPWATCH) elapsedSeconds % 60 else remainingSeconds % 60
-    val timeFormatted = String.format("%02d:%02d", displayMinutes, displaySeconds)
+    val timeFormatted = String.format(Locale.US, "%02d:%02d", displayMinutes, displaySeconds)
 
-    val ringColor = if (isBreak) Color(0xFF10B981) else (subject?.color ?: AccentBlue)
-    val bgColor = if (isBreak) Color(0xFF064E3B) else Color(0xFF090D16)
+    val ringColor = if (isBreak) AccentTeal else (subject?.color ?: AccentBlue)
+    val trackColor = LernspaceBorder
+
+    // True immersive fullscreen: hide status bar (clock, battery) & nav bar while in Focus Session
+    val view = LocalView.current
+    DisposableEffect(view) {
+        var ctx: Context = view.context
+        while (ctx is ContextWrapper && ctx !is Activity) {
+            ctx = ctx.baseContext
+        }
+        val window = (ctx as? Activity)?.window
+        val controller = if (window != null) WindowCompat.getInsetsController(window, view) else null
+        controller?.apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bgColor)
+            .background(LernspaceSurface)
     ) {
-        // ── Top Navigation Bar ────────────────────────────────────────────────
+        // ── Top Navigation Bar (Right-aligned clean actions only) ────────────
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 32.dp, vertical = 24.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
+                .padding(horizontal = 24.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.End,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Phase indicator badge
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = if (isBreak) Color(0x3310B981) else Color(0x333B82F6),
-                border = androidx.compose.foundation.BorderStroke(
-                    1.dp,
-                    if (isBreak) Color(0xFF10B981) else Color(0xFF3B82F6)
-                )
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (isBreak) Color(0xFF10B981) else Color(0xFF3B82F6))
-                    )
-                    Text(
-                        text = if (isBreak) "☕ WAKTU ISTIRAHAT (BREAK)" else "🎯 SESI FOKUS INTENSIF",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                }
-            }
-
-            // Top-right actions: Minimize to pill & Finish session
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Minimize to Floating Pill button
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0x22FFFFFF),
-                    modifier = Modifier.clickable(onClick = onMinimize)
+                    shape = RoundedCornerShape(10.dp),
+                    color = LernspaceSurfaceCard,
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onMinimize)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.OpenInNew,
                             contentDescription = "Minimize",
-                            tint = Color.White,
+                            tint = LernspaceTextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Buka Bersama Catatan (Minimize)",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = Color.White
+                            text = "Minimize",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextPrimary
                         )
                     }
                 }
 
-                // Stop / Finish Session button
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0x33EF4444),
-                    modifier = Modifier.clickable(onClick = onFinishEarly)
+                    shape = RoundedCornerShape(10.dp),
+                    color = AccentRedContainer,
+                    border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.25f)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onFinishEarly)
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Stop,
                             contentDescription = "Akhiri",
-                            tint = Color(0xFFF87171),
+                            tint = AccentRed,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Selesai Sesi",
-                            fontSize = 12.sp,
+                            text = "Selesai",
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFFF87171)
+                            color = AccentRed
                         )
                     }
                 }
             }
         }
 
-        // ── Center Content: Timer Ring, Clock & Target Topic ──────────────────
+        // ── Center Content: Subject Pill + Clean Timer Ring ──────────────────
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
-                .padding(bottom = 30.dp),
+                .padding(bottom = 28.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(24.dp)
         ) {
-            // Subject & Topic Badge
             if (subject != null || topic != null) {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0x1AFFFFFF),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x22FFFFFF))
+                    shape = RoundedCornerShape(12.dp),
+                    color = LernspaceSurfaceCard,
+                    border = BorderStroke(1.dp, LernspaceBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -195,50 +191,45 @@ fun FocusFullscreenImmersion(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (subject != null) {
-                            Box(
-                                modifier = Modifier
-                                    .size(10.dp)
-                                    .clip(CircleShape)
-                                    .background(subject.color)
-                            )
                             Text(
                                 text = subject.name,
-                                fontSize = 13.sp,
+                                fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = subject.color
+                                color = ringColor
+                            )
+                        }
+                        if (subject != null && topic != null) {
+                            Text(
+                                text = "•",
+                                fontSize = 13.sp,
+                                color = LernspaceTextSecondary
                             )
                         }
                         if (topic != null) {
                             Text(
-                                text = "•",
-                                fontSize = 13.sp,
-                                color = Color(0xFF64748B)
-                            )
-                            Text(
                                 text = topic.title,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = Color.White
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceTextPrimary
                             )
                         }
                     }
                 }
             }
 
-            // Big Circular Countdown Progress Ring
+            // Clean Circular Countdown Progress Ring
             Box(
-                modifier = Modifier.size(320.dp),
+                modifier = Modifier.size(310.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val strokeW = 16.dp.toPx()
+                    val strokeW = 14.dp.toPx()
                     val diameter = size.minDimension - strokeW
                     val topLeft = Offset(strokeW / 2f, strokeW / 2f)
                     val arcSize = Size(diameter, diameter)
 
-                    // Track Background
                     drawArc(
-                        color = Color(0x1FFFFFFF),
+                        color = trackColor,
                         startAngle = -90f,
                         sweepAngle = 360f,
                         useCenter = false,
@@ -247,7 +238,6 @@ fun FocusFullscreenImmersion(
                         style = Stroke(width = strokeW, cap = StrokeCap.Round)
                     )
 
-                    // Active Glowing Progress Ring
                     val sweep = if (preset == FocusTimerPreset.STOPWATCH) 360f else (animatedProgress * 360f)
                     drawArc(
                         color = ringColor,
@@ -266,44 +256,32 @@ fun FocusFullscreenImmersion(
                 ) {
                     Text(
                         text = timeFormatted,
-                        fontSize = 72.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace,
-                        color = Color.White,
-                        letterSpacing = 2.sp
+                        style = TextStyle(
+                            fontFamily = LernspaceRoundedFontFamily,
+                            fontSize = 74.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            color = LernspaceTextPrimary,
+                            fontFeatureSettings = "tnum"
+                        )
                     )
                     Text(
-                        text = if (isBreak) "Tarik napas & regangkan badan" else preset.title,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = Color(0xFF94A3B8)
+                        text = if (isBreak) "Istirahat" else preset.title,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LernspaceTextSecondary
                     )
                 }
             }
-
-            // Motivational quote / advice
-            Text(
-                text = if (isBreak) {
-                    "Istirahatkan mata dari layar sejenak. Minum air dan persiapkan pikiran untuk sesi berikutnya."
-                } else {
-                    "Satu konsep dalam satu waktu. Otakmu sedang mengonsolidasikan memori jangka panjang."
-                },
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Normal,
-                color = Color(0xFF94A3B8),
-                modifier = Modifier.padding(horizontal = 48.dp)
-            )
         }
 
-        // ── Bottom Control Deck ───────────────────────────────────────────────
+        // ── Bottom Control Deck ──────────────────────────────────────────────
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 36.dp),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(bottom = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Play / Pause Toggle Button
             Button(
                 onClick = {
                     if (isRunning) {
@@ -313,27 +291,25 @@ fun FocusFullscreenImmersion(
                     }
                 },
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = if (isRunning) Color(0xFF334155) else ringColor
+                    containerColor = if (isRunning) LernspaceDark else ringColor,
+                    contentColor = LernspaceSurfaceCard
                 ),
-                shape = RoundedCornerShape(16.dp),
-                contentPadding = PaddingValues(horizontal = 32.dp, vertical = 16.dp)
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 28.dp, vertical = 14.dp)
             ) {
                 Icon(
                     imageVector = if (isRunning) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                     contentDescription = if (isRunning) "Jeda" else "Lanjut",
-                    tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = if (isRunning) "Jeda Timer" else "Lanjutkan",
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    text = if (isRunning) "Jeda" else "Lanjutkan",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold
                 )
             }
 
-            // Skip to Break / Skip Break Button
             OutlinedButton(
                 onClick = {
                     if (!isBreak) {
@@ -344,21 +320,24 @@ fun FocusFullscreenImmersion(
                         AcademicWorkspaceState.focusTimeRemainingSeconds = preset.focusMinutes * 60
                     }
                 },
-                shape = RoundedCornerShape(16.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x44FFFFFF)),
-                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp)
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, LernspaceBorder),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = LernspaceSurfaceCard,
+                    contentColor = LernspaceTextPrimary
+                ),
+                contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp)
             ) {
                 Icon(
                     imageVector = Icons.Filled.SkipNext,
                     contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = if (isBreak) "Lewati Istirahat" else "Mulai Istirahat",
+                    text = if (isBreak) "Lewati Istirahat" else "Istirahat",
                     fontSize = 14.sp,
-                    color = Color.White
+                    fontWeight = FontWeight.Bold
                 )
             }
         }

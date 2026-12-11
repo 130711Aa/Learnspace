@@ -967,58 +967,77 @@ fun GoodnotesFloatingToolOverlay(
                         }
                     }
 
-                    // PEN THICKNESS (mm + tapered slider)
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(
-                            text = "PEN THICKNESS",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF94A3B8),
-                            letterSpacing = 0.5.sp
-                        )
+                    // PEN THICKNESS (Learnspace clean pill badge + quick dot presets + rounded slider)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${String.format(java.util.Locale.US, "%.1f", penThickness * 0.25f)} mm",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LernspaceDark,
-                                modifier = Modifier.width(48.dp)
+                                text = "PEN THICKNESS",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF94A3B8),
+                                letterSpacing = 0.5.sp
                             )
                             Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.Center
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(Color(0xFFEFF6FF))
+                                    .border(1.dp, Color(0xFFBFDBFE), RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
-                                // Tapered stroke track behind slider
-                                Canvas(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(14.dp)
-                                        .padding(horizontal = 10.dp)
-                                ) {
-                                    val path = Path().apply {
-                                        moveTo(0f, size.height / 2f)
-                                        lineTo(size.width, size.height * 0.15f)
-                                        lineTo(size.width, size.height * 0.85f)
-                                        close()
-                                    }
-                                    drawPath(path = path, color = Color(0xFF1E293B))
-                                }
-                                Slider(
-                                    value = penThickness,
-                                    onValueChange = onSelectPenThickness,
-                                    valueRange = 1.5f..18f,
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFF1E293B),
-                                        activeTrackColor = Color.Transparent,
-                                        inactiveTrackColor = Color.Transparent
-                                    )
+                                Text(
+                                    text = "${String.format(java.util.Locale.US, "%.1f", penThickness * 0.25f)} mm",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = AccentBlue
                                 )
                             }
                         }
+
+                        // Quick thickness dot presets (Learnspace style)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(2.4f, 4.4f, 7.2f, 12.0f).forEach { preset ->
+                                val isPresetActive = kotlin.math.abs(penThickness - preset) < 0.9f
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(32.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isPresetActive) Color(0xFFEFF6FF) else Color(0xFFF8FAFC))
+                                        .border(
+                                            width = 1.dp,
+                                            color = if (isPresetActive) Color(0xFFBFDBFE) else Color(0xFFE2E8F0),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { onSelectPenThickness(preset) },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size((preset * 1.1f).coerceIn(4f, 14f).dp)
+                                            .clip(CircleShape)
+                                            .background(if (isPresetActive) AccentBlue else Color(0xFF334155))
+                                    )
+                                }
+                            }
+                        }
+
+                        Slider(
+                            value = penThickness,
+                            onValueChange = onSelectPenThickness,
+                            valueRange = 1.5f..18f,
+                            colors = SliderDefaults.colors(
+                                thumbColor = AccentBlue,
+                                activeTrackColor = AccentBlue,
+                                inactiveTrackColor = Color(0xFFE2E8F0)
+                            )
+                        )
                     }
                 }
             }

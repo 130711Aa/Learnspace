@@ -168,7 +168,7 @@ internal fun FlashcardStudyDialog(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "$goodCount kartu diingat dengan baik â€¢ $againCount perlu diulang",
+                            text = "$goodCount kartu diingat dengan baik • $againCount perlu diulang",
                             style = MaterialTheme.typography.bodyMedium,
                             color = LernspaceTextSecondary
                         )
@@ -346,25 +346,30 @@ internal fun FlashcardStudyDialog(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val ratings = listOf(
-                                Triple(FlashcardRating.AGAIN, "Lupa", AccentRed),
-                                Triple(FlashcardRating.HARD, "Sulit", AccentAmber),
-                                Triple(FlashcardRating.GOOD, "Bagus", AccentBlue),
-                                Triple(FlashcardRating.EASY, "Mudah", AccentTeal)
+                            data class RatingOption(
+                                val rating: FlashcardRating,
+                                val label: String,
+                                val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                                val tint: Color
                             )
-                            ratings.forEach { (rating, label, accentColor) ->
-                                val intervalText = previewIntervalLabel(currentCard, rating)
-                                val isSelectedAction = rating == FlashcardRating.GOOD
+                            val ratings = listOf(
+                                RatingOption(FlashcardRating.AGAIN, "Again", Icons.Filled.Refresh, LernspaceTextPrimary),
+                                RatingOption(FlashcardRating.HARD, "Hard", Icons.Filled.QuestionMark, Color(0xFFEC4899)),
+                                RatingOption(FlashcardRating.GOOD, "Good", Icons.Filled.Check, Color(0xFFF59E0B)),
+                                RatingOption(FlashcardRating.EASY, "Easy", Icons.Filled.DoneAll, Color(0xFF10B981))
+                            )
+                            ratings.forEach { opt ->
+                                val intervalText = previewIntervalLabel(currentCard, opt.rating)
                                 Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = if (isSelectedAction) LernspaceDark else LernspaceSurfaceLow,
-                                    border = BorderStroke(1.dp, if (isSelectedAction) LernspaceDark else LernspaceBorder),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = LernspaceSurfaceCard,
+                                    border = BorderStroke(1.dp, LernspaceBorder),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(10.dp))
                                         .clickable {
-                                            onReviewCard(currentCard.id, rating)
-                                            if (rating == FlashcardRating.AGAIN) {
+                                            onReviewCard(currentCard.id, opt.rating)
+                                            if (opt.rating == FlashcardRating.AGAIN) {
                                                 againCount++
                                             } else {
                                                 goodCount++
@@ -379,17 +384,28 @@ internal fun FlashcardStudyDialog(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = opt.icon,
+                                                contentDescription = null,
+                                                tint = opt.tint,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = opt.label,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = LernspaceTextPrimary
+                                            )
+                                        }
                                         Text(
                                             text = intervalText,
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = if (isSelectedAction) Color(0xFF93C5FD) else accentColor
-                                        )
-                                        Text(
-                                            text = label,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (isSelectedAction) Color.White else LernspaceTextPrimary
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = LernspaceTextSecondary
                                         )
                                     }
                                 }

@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -106,54 +107,75 @@ fun FreehandImageCropDialog(
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Surface(
-            shape = RoundedCornerShape(18.dp),
-            color = Color(0xFF0F172A),
+            shape = RoundedCornerShape(20.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+            shadowElevation = 12.dp,
             modifier = Modifier
-                .fillMaxSize(0.9f)
+                .fillMaxSize(0.88f)
                 .padding(12.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                modifier = Modifier.fillMaxSize()
             ) {
-                // Header Bar
+                // Clean Single-Line Header Bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column {
-                        Text(
-                            text = "Crop Image",
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
-                        Text(
-                            text = if (isRectMode) "Drag a rectangle over the area to keep" else "Draw a freehand loop around the subject to cut out",
-                            fontSize = 12.sp,
-                            color = Color(0xFF94A3B8)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xFFF1F5F9))
+                                .clickable(onClick = onDismiss),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Icons.Filled.Close, "Tutup", tint = Color(0xFF334155), modifier = Modifier.size(18.dp))
+                        }
+                        Column {
+                            Text(
+                                text = "Crop Gambar",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF0F172A)
+                            )
+                            Text(
+                                text = if (isRectMode) "Tarik kotak pada area yang ingin diambil" else "Lingkari bagian gambar yang ingin dipotong",
+                                fontSize = 11.5.sp,
+                                color = Color(0xFF64748B)
+                            )
+                        }
                     }
 
-                    // Mode Toggle Pills
+                    // Segmented Mode Toggle (Freehand | Rectangle)
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF1F5F9))
+                            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         listOf(
                             Triple(false, Icons.Filled.Gesture, "Freehand"),
-                            Triple(true, Icons.Filled.Crop, "Rectangle")
+                            Triple(true, Icons.Filled.Crop, "Kotak")
                         ).forEach { (rectFlag, icon, label) ->
                             val selected = isRectMode == rectFlag
                             Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) AccentBlue else Color(0xFF1E293B),
-                                border = BorderStroke(1.dp, if (selected) AccentBlue else Color(0xFF334155)),
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (selected) Color.White else Color.Transparent,
+                                shadowElevation = if (selected) 1.dp else 0.dp,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         isRectMode = rectFlag
                                         freehandPoints.clear()
@@ -162,38 +184,42 @@ fun FreehandImageCropDialog(
                                     }
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Icon(icon, null, tint = Color.White, modifier = Modifier.size(16.dp))
-                                    Text(label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+                                    Icon(
+                                        icon,
+                                        null,
+                                        tint = if (selected) AccentBlue else Color(0xFF64748B),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        label,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (selected) AccentBlue else Color(0xFF475569)
+                                    )
                                 }
-                            }
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = Color(0xFF1E293B),
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onDismiss)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Close, "Close", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
                 }
 
-                // Crop Workspace Canvas
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0xFFE2E8F0))
+                )
+
+                // Crop Workspace Canvas (Clean Light Neutral)
                 BoxWithConstraints(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF020617)),
+                        .background(Color(0xFFF8FAFC))
+                        .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     val density = LocalDensity.current
@@ -205,10 +231,10 @@ fun FreehandImageCropDialog(
                     val fitW: Float
                     val fitH: Float
                     if (imgRatio > boxRatio) {
-                        fitW = maxW * 0.94f
+                        fitW = maxW * 0.96f
                         fitH = fitW / imgRatio
                     } else {
-                        fitH = maxH * 0.94f
+                        fitH = maxH * 0.96f
                         fitW = fitH * imgRatio
                     }
 
@@ -218,6 +244,8 @@ fun FreehandImageCropDialog(
                     Box(
                         modifier = Modifier
                             .size(fitWDp, fitHDp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
                             .pointerInput(isRectMode) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = true)
@@ -267,20 +295,31 @@ fun FreehandImageCropDialog(
                                     val right = maxOf(s.x, e.x) * size.width
                                     val bottom = maxOf(s.y, e.y) * size.height
                                     drawRect(
-                                        color = AccentBlue.copy(alpha = 0.24f),
+                                        color = AccentBlue.copy(alpha = 0.16f),
                                         topLeft = Offset(left, top),
                                         size = Size(right - left, bottom - top),
                                         style = Fill
                                     )
                                     drawRect(
-                                        color = Color.White,
+                                        color = AccentBlue,
                                         topLeft = Offset(left, top),
                                         size = Size(right - left, bottom - top),
                                         style = Stroke(
-                                            width = 2.5.dp.toPx(),
+                                            width = 2.dp.toPx(),
                                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
                                         )
                                     )
+                                    // Corner handles
+                                    val handleR = 5.dp.toPx()
+                                    listOf(
+                                        Offset(left, top),
+                                        Offset(right, top),
+                                        Offset(left, bottom),
+                                        Offset(right, bottom)
+                                    ).forEach { corner ->
+                                        drawCircle(color = Color.White, radius = handleR, center = corner)
+                                        drawCircle(color = AccentBlue, radius = handleR, center = corner, style = Stroke(width = 2.dp.toPx()))
+                                    }
                                 }
                             } else if (freehandPoints.size >= 2) {
                                 val path = Path().apply {
@@ -290,10 +329,10 @@ fun FreehandImageCropDialog(
                                     }
                                     close()
                                 }
-                                drawPath(path = path, color = AccentBlue.copy(alpha = 0.24f), style = Fill)
+                                drawPath(path = path, color = AccentBlue.copy(alpha = 0.16f), style = Fill)
                                 drawPath(
                                     path = path,
-                                    color = Color.White,
+                                    color = AccentBlue,
                                     style = Stroke(
                                         width = 2.5.dp.toPx(),
                                         cap = StrokeCap.Round,
@@ -306,9 +345,18 @@ fun FreehandImageCropDialog(
                     }
                 }
 
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(Color(0xFFE2E8F0))
+                )
+
                 // Bottom Action Bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -318,21 +366,21 @@ fun FreehandImageCropDialog(
                             rectStart = null
                             rectEnd = null
                         },
-                        border = BorderStroke(1.dp, Color(0xFF475569)),
+                        border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                         shape = RoundedCornerShape(10.dp)
                     ) {
-                        Icon(Icons.Filled.Refresh, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Refresh, null, tint = Color(0xFF475569), modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Reset", color = Color.White)
+                        Text("Reset", color = Color(0xFF334155), fontWeight = FontWeight.SemiBold)
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         OutlinedButton(
                             onClick = onDismiss,
-                            border = BorderStroke(1.dp, Color(0xFF475569)),
+                            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
                             shape = RoundedCornerShape(10.dp)
                         ) {
-                            Text("Cancel", color = Color(0xFFCBD5E1))
+                            Text("Batal", color = Color(0xFF475569), fontWeight = FontWeight.SemiBold)
                         }
 
                         Button(
@@ -361,7 +409,7 @@ fun FreehandImageCropDialog(
                         ) {
                             Icon(Icons.Filled.Check, null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Apply Crop", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Terapkan", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

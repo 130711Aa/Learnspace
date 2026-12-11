@@ -215,12 +215,10 @@ fun DraggableTextBox(
                 else -> Color.Transparent
             }
             val boxBorderModifier = when {
-                box.isSelected -> Modifier.shadow(if (isStickyNote) 6.dp else 2.dp, RoundedCornerShape(6.dp))
+                box.isSelected -> Modifier
                 stickyBgColor != null -> Modifier
-                    .shadow(5.dp, RoundedCornerShape(8.dp))
                     .border(1.dp, lerp(stickyBgColor, Color.Black, 0.14f), RoundedCornerShape(8.dp))
                 box.hasBackground -> Modifier
-                    .shadow(1.dp, RoundedCornerShape(8.dp))
                     .border(1.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
                 textContent.isEmpty() -> Modifier
                     .border(1.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFCBD5E1), RoundedCornerShape(6.dp))
@@ -232,6 +230,7 @@ fun DraggableTextBox(
                     .fillMaxSize()
                     .then(boxBorderModifier),
                 color = boxBgColor,
+                shadowElevation = 0.dp,
                 shape = RoundedCornerShape(if ((box.hasBackground || isStickyNote) && !box.isSelected) 8.dp else 6.dp)
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
@@ -624,7 +623,7 @@ fun DraggableTextBox(
                             scaleX = inv
                             scaleY = inv
                             transformOrigin = TransformOrigin(0.5f, 0f)
-                            translationY = -(extraTop + 48.dp.toPx() * inv)
+                            translationY = -(extraTop + 62.dp.toPx() * inv)
                         }
                 ) {
                     Row(
@@ -783,7 +782,7 @@ fun DraggableTextBox(
                         // Bring Forward / Bring Backward (icon only)
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .clickable { currentOnBringForward() },
                             contentAlignment = Alignment.Center
@@ -792,12 +791,12 @@ fun DraggableTextBox(
                                 imageVector = BringForwardIcon,
                                 contentDescription = "Bring Forward",
                                 tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(32.dp)
                                 .clip(CircleShape)
                                 .clickable { currentOnBringBackward() },
                             contentAlignment = Alignment.Center
@@ -806,22 +805,23 @@ fun DraggableTextBox(
                                 imageVector = BringBackwardIcon,
                                 contentDescription = "Bring Backward",
                                 tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
-                                modifier = Modifier.size(16.dp)
+                                modifier = Modifier.size(17.dp)
                             )
                         }
 
                         Box(
                             modifier = Modifier
                                 .width(1.dp)
-                                .height(15.dp)
+                                .height(16.dp)
                                 .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
                         )
 
-                        // Red Trash Delete Button
+                        // Red Trash Delete Button (larger 36dp hit target)
                         Box(
                             modifier = Modifier
-                                .size(26.dp)
+                                .size(36.dp)
                                 .clip(CircleShape)
+                                .background(if (isDarkPaper) Color(0xFF450A0A) else Color(0xFFFEF2F2))
                                 .clickable { currentOnDelete() },
                             contentAlignment = Alignment.Center
                         ) {
@@ -829,7 +829,7 @@ fun DraggableTextBox(
                                 imageVector = Icons.Filled.DeleteOutline,
                                 contentDescription = "Hapus TextBox",
                                 tint = Color(0xFFEF4444),
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
                     }

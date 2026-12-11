@@ -175,6 +175,28 @@ class ReminderReceiver : BroadcastReceiver() {
                         } catch (_: SecurityException) {
                             // Notification permission revoked at runtime
                         }
+
+                        // Automatically schedule next week's occurrence for repeating weekly classes
+                        if (targetType == "WEEKLY_CLASS" && AppSettingsManager.remindersEnabled) {
+                            val existing = reminderDao.getReminderById(reminderId)
+                            val nextWeekMillis = (existing?.triggerAt ?: System.currentTimeMillis()) + 7L * 24 * 60 * 60_000L
+                            if (existing != null) {
+                                reminderDao.updateReminder(
+                                    existing.copy(
+                                        status = "ACTIVE",
+                                        triggerAt = nextWeekMillis,
+                                        updatedAt = System.currentTimeMillis()
+                                    )
+                                )
+                            }
+                            scheduler.scheduleExact(
+                                reminderId = reminderId,
+                                triggerAtMillis = nextWeekMillis,
+                                title = existing?.title ?: title,
+                                targetType = targetType,
+                                targetId = targetId
+                            )
+                        }
                     }
                 }
             } finally {

@@ -230,6 +230,336 @@ object GeminiApiClient {
         )
     }
 
+    data class GeneratedNoteLearnSuite(
+        val summaryTitle: String,
+        val summaryBullets: List<String>,
+        val summaryFullMarkdown: String,
+        val questions: List<GeneratedQuizQuestion>,
+        val cards: List<GeneratedFlashcard>
+    )
+
+    suspend fun streamNoteLearnSuite(
+        topicTitle: String,
+        sourceText: String,
+        imageBitmaps: List<Bitmap>,
+        maxQuestions: Int = 8,
+        maxCards: Int = 8,
+        onProgress: suspend (GeneratedNoteLearnSuite) -> Unit
+    ): Result<GeneratedNoteLearnSuite> = withContext(Dispatchers.IO) {
+        val trimmed = sourceText.trim().take(5_000)
+        if (trimmed.length < 15 && imageBitmaps.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Catatan masih terlalu sedikit untuk dibuatkan Summary & Practice."))
+        }
+
+        val systemPrompt = """
+            Kamu adalah asisten belajar LearnSpace AI dalam Bahasa Indonesia.
+            Baca SELURUH materi dari teks dan semua gambar halaman catatan, lalu hasilkan paket belajar lengkap dengan format TAG BERURUTAN PERSIS seperti di bawah ini (JANGAN bungkus dengan ```markdown atau JSON besar):
+
+            [TITLE]
+            <Judul singkat topik>
+
+            [BULLETS]
+            - <Poin inti 1 yang padat & jelas>
+            - <Poin inti 2 yang padat & jelas>
+            - <Poin inti 3 yang padat & jelas>
+            - <Poin inti 4 yang padat & jelas>
+
+            [SUMMARY]
+            <Ringkasan KOMPREHENSIF, MENDALAM, dan RINCI dalam Markdown + KaTeX (${'$'}...${'$'}).
+            Jelaskan seluruh sub-bab, definisi, aturan, rumus, langkah penyelesaian, dan contoh kasus/reaksi yang ada di semua halaman catatan secara terstruktur dengan heading `##` dan bullet points.
+            Untuk persamaan reaksi atau aljabar, tulis dalam satu baris lurus tanpa `\\`.>
+
+            [QUIZ]
+            <Tepat $maxQuestions baris JSON terpisah (1 baris = 1 objek JSON valid, TANPA array `[` `]` atau koma di akhir baris). Acak posisi `correctIndex` merata di 0..3:>
+            {"question":"...","options":["...","...","...","..."],"correctIndex":0,"explanation":"..."}
+
+            [CARDS]
+            <Tepat $maxCards baris JSON terpisah (1 baris = 1 objek JSON valid, TANPA array `[` `]` atau koma di akhir baris):>
+            {"front":"...","back":"...","hint":"..."}
+        """.trimIndent()
+
+        val userPrompt = buildString {
+            append("Topik: $topicTitle\n")
+            if (imageBitmaps.isNotEmpty()) {
+                append("Jumlah halaman gambar terlampir: ${imageBitmaps.size} halaman. Baca seluruh halaman.\n")
+            }
+            if (trimmed.isNotBlank()) {
+                append("\nTeks catatan:\n$trimmed")
+            }
+        }
+
+        val res = streamGenerateTextFromImages(
+            systemPrompt = systemPrompt,
+            userPrompt = userPrompt,
+            imageBitmaps = imageBitmaps,
+            thinkingBudget = 0,
+            maxOutputTokens = 8192
+        ) { partialText ->
+            onProgress(parseProgressiveLearnStream(partialText, topicTitle, maxQuestions, maxCards))
+        }
+
+        res.map { finalText ->
+            parseProgressiveLearnStream(finalText, topicTitle, maxQuestions, maxCards)
+        }
+    }
+
+    private fun parseProgressiveLearnStream(
+        raw: String,
+        fallbackTitle: String,
+        maxQuestions: Int,
+        maxCards: Int
+    ): GeneratedNoteLearnSuite {
+        fun extractSection(tag: String, nextTags: List<String>): String {
+            val startIdx = raw.indexOf(tag)
+            if (startIdx == -1) return ""
+            val contentStart = startIdx + tag.length
+            val endIdx = nextTags
+                .map { raw.indexOf(it, contentStart) }
+                .filter { it != -1 }
+                .minOrNull() ?: raw.length
+            return raw.substring(contentStart, endIdx).trim()
+        }
+
+        val allTags = listOf("[TITLE]", "[BULLETS]", "[SUMMARY]", "[QUIZ]", "[CARDS]")
+        val titleSec = extractSection("[TITLE]", allTags.drop(1))
+        val title = titleSec.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+            .ifBlank { fallbackTitle }
+
+        val bulletsSec = extractSection("[BULLETS]", allTags.drop(2))
+        val bullets = bulletsSec.lineSequence()
+            .map { it.trim() }
+            .filter { it.startsWith("-") || it.startsWith("•") || it.startsWith("*") }
+            .map { it.removePrefix("-").removePrefix("•").removePrefix("*").trim() }
+            .filter { it.isNotBlank() }
+            .take(5)
+            .toList()
+
+        val summaryMd = extractSection("[SUMMARY]", listOf("[QUIZ]", "[CARDS]"))
+            .ifBlank { bullets.joinToString("\n") { "- $it" } }
+
+        val quizSec = extractSection("[QUIZ]", listOf("[CARDS]"))
+        val questions = mutableListOf<GeneratedQuizQuestion>()
+        if (quizSec.isNotBlank()) {
+            quizSec.lineSequence().forEach { line ->
+                val clean = line.trim().removeSuffix(",")
+                if (clean.startsWith("{") && clean.endsWith("}")) {
+                    try {
+                        val qObj = JSONObject(clean)
+                        val opts = mutableListOf<String>()
+                        qObj.optJSONArray("options")?.let { oArr ->
+                            for (j in 0 until oArr.length()) opts.add(oArr.optString(j))
+                        }
+                        if (opts.size >= 2) {
+                            questions.add(
+                                GeneratedQuizQuestion(
+                                    question = qObj.optString("question"),
+                                    options = opts,
+                                    correctIndex = qObj.optInt("correctIndex", 0).coerceIn(0, opts.lastIndex),
+                                    explanation = qObj.optString("explanation")
+                                )
+                            )
+                        }
+                    } catch (_: Exception) {
+                        // Partial/incomplete JSON line while streaming — skip until complete
+                    }
+                }
+            }
+        }
+
+        val cardsSec = extractSection("[CARDS]", emptyList())
+        val cards = mutableListOf<GeneratedFlashcard>()
+        if (cardsSec.isNotBlank()) {
+            cardsSec.lineSequence().forEach { line ->
+                val clean = line.trim().removeSuffix(",")
+                if (clean.startsWith("{") && clean.endsWith("}")) {
+                    try {
+                        val cObj = JSONObject(clean)
+                        val front = cObj.optString("front").trim()
+                        val back = cObj.optString("back").trim()
+                        if (front.isNotEmpty() && back.isNotEmpty()) {
+                            cards.add(
+                                GeneratedFlashcard(
+                                    front = front,
+                                    back = back,
+                                    hint = cObj.optString("hint").trim()
+                                )
+                            )
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        }
+
+        return GeneratedNoteLearnSuite(
+            summaryTitle = title,
+            summaryBullets = bullets,
+            summaryFullMarkdown = summaryMd,
+            questions = questions.take(maxQuestions),
+            cards = cards.take(maxCards)
+        )
+    }
+
+    suspend fun generateNoteLearnSuite(
+        topicTitle: String,
+        sourceText: String,
+        imageBitmaps: List<Bitmap>,
+        maxQuestions: Int = 8,
+        maxCards: Int = 8
+    ): Result<GeneratedNoteLearnSuite> = withContext(Dispatchers.IO) {
+        val trimmed = sourceText.trim().take(4_500)
+        if (trimmed.length < 15 && imageBitmaps.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Catatan masih terlalu sedikit untuk dibuatkan Summary & Practice."))
+        }
+
+        val systemPrompt = """
+            Kamu adalah asisten belajar LearnSpace AI dalam Bahasa Indonesia.
+            Berdasarkan SELURUH materi dari teks dan semua gambar halaman catatan yang diberikan, hasilkan satu paket belajar lengkap dalam JSON valid:
+            1. summaryTitle: judul topik yang singkat & jelas.
+            2. summaryBullets: tepat 4 poin ringkasan inti (masing-masing 1 kalimat padat).
+            3. summaryFullMarkdown: ringkasan lengkap terstruktur dalam Markdown + KaTeX (${'$'}...${'$'}). Untuk persamaan reaksi/aljabar, tulis dalam satu baris tanpa `\\`.
+            4. questions: tepat $maxQuestions soal pilihan ganda (4 opsi: index 0..3) yang relevan dengan materi catatan. Acak posisi `correctIndex` secara merata (0..3) dan sertakan `explanation` singkat.
+            5. cards: tepat $maxCards kartu flashcard (`front`, `back`, `hint`) untuk active recall.
+        """.trimIndent()
+
+        val userPrompt = buildString {
+            append("Topik: $topicTitle\n")
+            if (imageBitmaps.isNotEmpty()) {
+                append("Jumlah halaman gambar terlampir: ${imageBitmaps.size} halaman. Baca seluruh halaman.\n")
+            }
+            if (trimmed.isNotBlank()) {
+                append("\nTeks catatan:\n$trimmed")
+            }
+        }
+
+        val suiteSchema = JSONObject().apply {
+            put("type", "OBJECT")
+            put(
+                "properties",
+                JSONObject().apply {
+                    put("summaryTitle", JSONObject().put("type", "STRING"))
+                    put(
+                        "summaryBullets",
+                        JSONObject().apply {
+                            put("type", "ARRAY")
+                            put("items", JSONObject().put("type", "STRING"))
+                        }
+                    )
+                    put("summaryFullMarkdown", JSONObject().put("type", "STRING"))
+                    put(
+                        "questions",
+                        JSONObject().apply {
+                            put("type", "ARRAY")
+                            put(
+                                "items",
+                                JSONObject().apply {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("question", JSONObject().put("type", "STRING"))
+                                            .put(
+                                                "options",
+                                                JSONObject().apply {
+                                                    put("type", "ARRAY")
+                                                    put("items", JSONObject().put("type", "STRING"))
+                                                }
+                                            )
+                                            .put("correctIndex", JSONObject().put("type", "INTEGER"))
+                                            .put("explanation", JSONObject().put("type", "STRING"))
+                                    )
+                                    put("required", JSONArray().put("question").put("options").put("correctIndex"))
+                                }
+                            )
+                        }
+                    )
+                    put(
+                        "cards",
+                        JSONObject().apply {
+                            put("type", "ARRAY")
+                            put(
+                                "items",
+                                JSONObject().apply {
+                                    put("type", "OBJECT")
+                                    put(
+                                        "properties",
+                                        JSONObject()
+                                            .put("front", JSONObject().put("type", "STRING"))
+                                            .put("back", JSONObject().put("type", "STRING"))
+                                            .put("hint", JSONObject().put("type", "STRING"))
+                                    )
+                                    put("required", JSONArray().put("front").put("back"))
+                                }
+                            )
+                        }
+                    )
+                }
+            )
+            put("required", JSONArray().put("summaryTitle").put("summaryBullets").put("summaryFullMarkdown").put("questions").put("cards"))
+        }
+
+        val parts = buildPartsWithImages(userPrompt, imageBitmaps, jpegQuality = 68)
+        val res = callGenerateContent(
+            systemPrompt = systemPrompt,
+            parts = parts,
+            expectJson = true,
+            temperature = 0.25,
+            customSchema = suiteSchema
+        )
+
+        res.fold(
+            onSuccess = { jsonText ->
+                try {
+                    val obj = JSONObject(jsonText)
+                    val title = obj.optString("summaryTitle").ifBlank { topicTitle }
+                    val bullets = mutableListOf<String>()
+                    obj.optJSONArray("summaryBullets")?.let { arr ->
+                        for (i in 0 until arr.length()) {
+                            arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { bullets.add(it) }
+                        }
+                    }
+                    val fullMd = obj.optString("summaryFullMarkdown").trim()
+                        .ifBlank { bullets.joinToString("\n") { "- $it" } }
+
+                    val questions = mutableListOf<GeneratedQuizQuestion>()
+                    obj.optJSONArray("questions")?.let { qArr ->
+                        for (i in 0 until qArr.length()) {
+                            val qObj = qArr.optJSONObject(i) ?: continue
+                            val opts = mutableListOf<String>()
+                            qObj.optJSONArray("options")?.let { oArr ->
+                                for (j in 0 until oArr.length()) opts.add(oArr.optString(j))
+                            }
+                            if (opts.size >= 2) {
+                                questions.add(
+                                    GeneratedQuizQuestion(
+                                        question = qObj.optString("question"),
+                                        options = opts,
+                                        correctIndex = qObj.optInt("correctIndex", 0).coerceIn(0, opts.lastIndex),
+                                        explanation = qObj.optString("explanation")
+                                    )
+                                )
+                            }
+                        }
+                    }
+
+                    val cards = parseCardsJson(jsonText)
+                    Result.success(
+                        GeneratedNoteLearnSuite(
+                            summaryTitle = title,
+                            summaryBullets = bullets.take(5),
+                            summaryFullMarkdown = fullMd,
+                            questions = questions.take(maxQuestions),
+                            cards = cards.take(maxCards)
+                        )
+                    )
+                } catch (e: Exception) {
+                    Result.failure(IllegalStateException("Gagal memparsing hasil Learn AI: ${e.message}"))
+                }
+            },
+            onFailure = { Result.failure(it) }
+        )
+    }
+
     suspend fun generateText(
         systemPrompt: String,
         userPrompt: String,
