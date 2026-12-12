@@ -504,7 +504,7 @@ fun WorkspaceScreen(
             subjects = subjects,
             topics = topics,
             onDismiss = { showNewNoteDialog = false },
-            onConfirm = { title, subject, topic, canvasType, paperStyle, pdfUri, pdfPages, coverStyle, coverColorArgb, customCoverUri ->
+            onConfirm = { title, subject, topic, canvasType, paperStyle, paperColor, pdfUri, pdfPages, coverStyle, coverColorArgb, customCoverUri ->
                 showNewNoteDialog = false
                 coroutineScope.launch {
                     val noteId = UUID.randomUUID().toString()
@@ -574,6 +574,7 @@ fun WorkspaceScreen(
                         topicName = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) null else topic?.title,
                         canvasType = canvasType,
                         paperStyle = paperStyle,
+                        paperColor = paperColor,
                         coverStyle = coverStyle.name,
                         coverColorArgb = coverColorArgb,
                         pdfUri = finalPdfUri,
@@ -1036,6 +1037,7 @@ private fun CreateNoteDialog(
         topic: com.lernspace.app.ui.learning.TopicUi?,
         canvasType: NoteCanvasType,
         paperStyle: PaperStyle,
+        paperColor: PaperColor,
         pdfUri: String?,
         pdfPages: Int,
         coverStyle: CoverStyle,
@@ -1047,6 +1049,7 @@ private fun CreateNoteDialog(
     var title by remember { mutableStateOf("") }
     var selectedCanvasType by remember { mutableStateOf(NoteCanvasType.PAGED_NOTE) }
     var selectedPaperStyle by remember { mutableStateOf(AppSettingsManager.defaultPaperStyle) }
+    var selectedPaperColor by remember { mutableStateOf(AppSettingsManager.defaultPaperColor) }
     var selectedCoverStyle by remember { mutableStateOf(CoverStyle.MINIMAL_SPINE) }
     var selectedCoverColorArgb by remember { mutableStateOf<Long?>(CoverPalette.swatches.first()) }
     var selectedCustomCoverUri by remember { mutableStateOf<Uri?>(null) }
@@ -1241,29 +1244,80 @@ private fun CreateNoteDialog(
                 }
 
                 // 2. SUB-SELECTOR BASED ON TYPE
-                if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) {
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text("Template Kertas (Terkunci Permanen):", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
-                        @OptIn(ExperimentalLayoutApi::class)
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            PaperStyle.values().forEach { style ->
-                                FilterChip(
-                                    selected = selectedPaperStyle == style,
-                                    onClick = { selectedPaperStyle = style },
-                                    label = {
-                                        Text(
-                                            text = style.displayName,
-                                            fontSize = 11.sp,
-                                            maxLines = 1,
-                                            softWrap = false
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(8.dp)
-                                )
+                if (selectedCanvasType == NoteCanvasType.PAGED_NOTE || selectedCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = if (selectedCanvasType == NoteCanvasType.PAGED_NOTE) {
+                                    "Jenis Kertas (Terkunci Permanen):"
+                                } else {
+                                    "Jenis Kertas Scratchpad (Bisa diubah nanti):"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceTextSecondary
+                            )
+                            @OptIn(ExperimentalLayoutApi::class)
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                PaperStyle.values().forEach { style ->
+                                    FilterChip(
+                                        selected = selectedPaperStyle == style,
+                                        onClick = { selectedPaperStyle = style },
+                                        label = {
+                                            Text(
+                                                text = style.displayName,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(
+                                text = "Warna Kertas:",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceTextSecondary
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                PaperColor.values().forEach { colorOption ->
+                                    val isSelected = selectedPaperColor == colorOption
+                                    val swatchColor = if (colorOption == PaperColor.WARM_CREAM) Color(0xFFFDF8EC) else Color(0xFFFCFCFD)
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { selectedPaperColor = colorOption },
+                                        leadingIcon = {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatchColor)
+                                                    .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+                                            )
+                                        },
+                                        label = {
+                                            Text(
+                                                text = colorOption.displayName,
+                                                fontSize = 11.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        },
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1333,6 +1387,24 @@ private fun CreateNoteDialog(
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text("Hubungkan ke Mata Kuliah:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item {
+                                FilterChip(
+                                    selected = selectedSubject == null,
+                                    onClick = {
+                                        selectedSubject = null
+                                        selectedTopic = null
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Filled.LinkOff,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    },
+                                    label = { Text("Tanpa Subjek", fontSize = 11.sp) },
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                            }
                             items(subjects) { subj ->
                                 FilterChip(
                                     selected = selectedSubject == subj,
@@ -1424,6 +1496,7 @@ private fun CreateNoteDialog(
                                 selectedTopic,
                                 selectedCanvasType,
                                 selectedPaperStyle,
+                                selectedPaperColor,
                                 selectedPdfUri,
                                 selectedPdfPages,
                                 effectiveCoverStyle,

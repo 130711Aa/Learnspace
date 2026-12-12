@@ -7,6 +7,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -17,7 +18,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -25,6 +28,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -611,6 +615,62 @@ object LatexMathFormatter {
                         i = end
                         continue
                     }
+                }
+            }
+
+            // 5b) Markdown link [label](url)
+            if (raw[i] == '[') {
+                val closeBracket = raw.indexOf(']', i + 1)
+                if (closeBracket > i + 1 && closeBracket + 1 < raw.length && raw[closeBracket + 1] == '(') {
+                    val closeParen = raw.indexOf(')', closeBracket + 2)
+                    if (closeParen > closeBracket + 2) {
+                        val label = raw.substring(i + 1, closeBracket)
+                        val url = raw.substring(closeBracket + 2, closeParen).trim()
+                        if (url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)) {
+                            pushLink(
+                                LinkAnnotation.Url(
+                                    url = url,
+                                    styles = TextLinkStyles(
+                                        style = SpanStyle(
+                                            color = AccentBlue,
+                                            textDecoration = TextDecoration.Underline,
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    )
+                                )
+                            )
+                            append(label)
+                            pop()
+                            i = closeParen + 1
+                            continue
+                        }
+                    }
+                }
+            }
+
+            // 5c) Bare URL https://... or http://...
+            if (raw.startsWith("https://", i) || raw.startsWith("http://", i)) {
+                var end = i
+                while (end < raw.length && !raw[end].isWhitespace() && raw[end] != ')' && raw[end] != ']' && raw[end] != '>') {
+                    end++
+                }
+                val url = raw.substring(i, end).trimEnd('.', ',', ';', ':', '!')
+                if (url.length > 10) {
+                    pushLink(
+                        LinkAnnotation.Url(
+                            url = url,
+                            styles = TextLinkStyles(
+                                style = SpanStyle(
+                                    color = AccentBlue,
+                                    textDecoration = TextDecoration.Underline
+                                )
+                            )
+                        )
+                    )
+                    append(url)
+                    pop()
+                    i += url.length
+                    continue
                 }
             }
 

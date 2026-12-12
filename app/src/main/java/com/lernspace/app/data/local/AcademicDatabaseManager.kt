@@ -16,6 +16,7 @@ import com.lernspace.app.ui.workspace.document.DocxDocumentCodec
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.widget.WidgetUpdateHelper
 import kotlinx.coroutines.*
@@ -155,11 +156,17 @@ object AcademicDatabaseManager {
 
                 val notesDeferred = async {
                     (database.noteDao().getAllActiveNotes().firstOrNull() ?: emptyList()).map { entity ->
-                        val paperStyle = try {
-                            PaperStyle.valueOf(entity.paperStyle)
-                        } catch (_: Exception) {
+                        val wasLegacyWarmCream = entity.paperStyle == "WARM_CREAM"
+                        val paperStyle = if (wasLegacyWarmCream) {
                             PaperStyle.RULED
+                        } else {
+                            try {
+                                PaperStyle.valueOf(entity.paperStyle)
+                            } catch (_: Exception) {
+                                PaperStyle.RULED
+                            }
                         }
+                        val initialPaperColor = if (wasLegacyWarmCream) PaperColor.WARM_CREAM else PaperColor.SOFT_WHITE
                         val dateFormatted = dateFormat.format(Date(entity.updatedAt))
                         val isDoc = entity.paperStyle == "DOC_DOCUMENT"
                         val cleanSnippet = if (entity.snippet.contains('<') || entity.snippet.contains("<!--LSPAGE")) {
@@ -187,6 +194,7 @@ object AcademicDatabaseManager {
                                 else -> NoteCanvasType.PAGED_NOTE
                             },
                             paperStyle = paperStyle,
+                            paperColor = initialPaperColor,
                             isDarkPaper = false,
                             coverStyle = entity.coverStyle,
                             coverColorArgb = entity.coverColorArgb,
@@ -453,7 +461,10 @@ object AcademicDatabaseManager {
                             isDark,
                             note.lastOpenedPageIndex,
                             canvasType = note.canvasType.name,
-                            documentContent = note.documentContent
+                            documentContent = note.documentContent,
+                            paperLineSpacing = note.paperLineSpacing,
+                            paperColor = note.paperColor.name,
+                            sortOrder = note.sortOrder
                         )
                     }
                 }
@@ -566,6 +577,13 @@ object AcademicDatabaseManager {
         withContext(Dispatchers.Main) {
             if (!note.isContentLoaded && diskContent != null) {
                 note.isDarkPaper = diskContent.isDarkPaper
+                note.paperLineSpacing = diskContent.paperLineSpacing
+                note.sortOrder = diskContent.sortOrder
+                diskContent.paperColor?.let { rawColor ->
+                    try {
+                        note.paperColor = PaperColor.valueOf(rawColor)
+                    } catch (_: Exception) {}
+                }
                 if (diskContent.documentContent != null) {
                     note.documentContent = diskContent.documentContent
                 }

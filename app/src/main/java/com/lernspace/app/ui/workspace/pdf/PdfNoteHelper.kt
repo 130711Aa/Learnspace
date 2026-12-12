@@ -23,6 +23,7 @@ import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import com.lernspace.app.ui.workspace.model.CanvasConstants
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NoteUiModel
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import java.io.File
 import java.io.FileOutputStream
@@ -406,7 +407,7 @@ object PdfNoteHelper {
                     }
                 } else {
                     canvas.drawColor(android.graphics.Color.WHITE)
-                    drawPaperLinesOnCanvas(canvas, note.paperStyle, exportWidth, exportHeight)
+                    drawPaperLinesOnCanvas(canvas, note.paperStyle, exportWidth, exportHeight, note.paperColor)
                 }
 
                 // 2. Draw Images for this page
@@ -514,8 +515,12 @@ object PdfNoteHelper {
         canvas: Canvas,
         style: PaperStyle,
         width: Int,
-        height: Int
+        height: Int,
+        paperColor: PaperColor = PaperColor.SOFT_WHITE
     ) {
+        if (paperColor == PaperColor.WARM_CREAM) {
+            canvas.drawColor(android.graphics.Color.rgb(253, 248, 236))
+        }
         when (style) {
             PaperStyle.RULED -> {
                 // Red vertical notebook margin line (exact CanvasConstants.RULED_MARGIN_X)
@@ -599,21 +604,8 @@ object PdfNoteHelper {
                     y += CanvasConstants.RULED_LINE_SPACING
                 }
             }
-            PaperStyle.WARM_CREAM -> {
-                canvas.drawColor(android.graphics.Color.rgb(253, 248, 236))
-                val linePaint = Paint().apply {
-                    color = android.graphics.Color.parseColor("#EFE6D2")
-                    strokeWidth = 1.8f
-                    isAntiAlias = true
-                }
-                var y = CanvasConstants.RULED_FIRST_LINE_Y
-                while (y < height - 40f) {
-                    canvas.drawLine(0f, y, width.toFloat(), y, linePaint)
-                    y += CanvasConstants.RULED_LINE_SPACING
-                }
-            }
             PaperStyle.BLANK -> {
-                // Pure clean white canvas
+                // Pure clean canvas
             }
         }
     }

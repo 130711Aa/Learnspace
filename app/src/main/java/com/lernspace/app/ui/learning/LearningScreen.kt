@@ -302,7 +302,7 @@ fun LearningScreen(
 
     val isDifferentUnifiedSlot: (String, String?, Int) -> Boolean = { dragKey, parentFolderId, targetIndex ->
         val folderIdsSet = folders.mapTo(HashSet()) { it.id }
-        val siblings = getUnifiedSiblings(parentFolderId, folderIdsSet, folders, subjects)
+        val siblings = getUnifiedSiblings(parentFolderId, folderIdsSet, folders, subjects, notes)
         val oldIdx = siblings.indexOfFirst { it.key == dragKey }
         oldIdx == -1 || (targetIndex != oldIdx && targetIndex != oldIdx + 1)
     }
@@ -341,12 +341,17 @@ fun LearningScreen(
                     val oldIdx = siblings.indexOfFirst { it.id == payload.topic.id }
                     oldIdx == -1 || (target.targetIndex != oldIdx && target.targetIndex != oldIdx + 1)
                 }
+            payload is DragPayload.Note && target is DropTarget.Root ->
+                payload.note.subjectId != null || payload.note.topicId != null || payload.note.folderId != null
             payload is DragPayload.Note && target is DropTarget.Folder ->
-                target.folder.subjectId != null && payload.note.folderId != target.folder.id
+                payload.note.folderId != target.folder.id
             payload is DragPayload.Note && target is DropTarget.Subject ->
                 payload.note.subjectId != target.subject.id || payload.note.topicId != null || payload.note.folderId != null
             payload is DragPayload.Note && target is DropTarget.Topic ->
                 payload.note.topicId != target.topic.id
+            payload is DragPayload.Note && target is DropTarget.ReorderUnified ->
+                target.anchorKey != "n_${payload.note.id}" &&
+                    isDifferentUnifiedSlot("n_${payload.note.id}", target.parentFolderId, target.targetIndex)
             else -> false
         }
     }
@@ -359,7 +364,7 @@ fun LearningScreen(
         val savedOffset = treeListState.firstVisibleItemScrollOffset
         when {
             payload is DragPayload.Folder && target is DropTarget.Root -> {
-                val maxOrder = maxUnifiedSortOrder(null, folders, subjects) + 1
+                val maxOrder = maxUnifiedSortOrder(null, folders, subjects, notes) + 1
                 val idx = folders.indexOfFirst { it.id == payload.folder.id }
                 if (idx != -1) {
                     val updated = folders[idx].copy(parentFolderId = null, sortOrder = maxOrder)
@@ -368,7 +373,7 @@ fun LearningScreen(
                 }
             }
             payload is DragPayload.Folder && target is DropTarget.Folder -> {
-                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects) + 1
+                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects, notes) + 1
                 val idx = folders.indexOfFirst { it.id == payload.folder.id }
                 if (idx != -1) {
                     val updated = folders[idx].copy(parentFolderId = target.folder.id, sortOrder = maxOrder)
@@ -388,7 +393,7 @@ fun LearningScreen(
                 }
             }
             payload is DragPayload.Subject && target is DropTarget.Root -> {
-                val maxOrder = maxUnifiedSortOrder(null, folders, subjects) + 1
+                val maxOrder = maxUnifiedSortOrder(null, folders, subjects, notes) + 1
                 val idx = subjects.indexOfFirst { it.id == payload.subject.id }
                 if (idx != -1) {
                     val updated = subjects[idx].copy(folderId = null, sortOrder = maxOrder)
@@ -397,7 +402,7 @@ fun LearningScreen(
                 }
             }
             payload is DragPayload.Subject && target is DropTarget.Folder -> {
-                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects) + 1
+                val maxOrder = maxUnifiedSortOrder(target.folder.id, folders, subjects, notes) + 1
                 val idx = subjects.indexOfFirst { it.id == payload.subject.id }
                 if (idx != -1) {
                     val updated = subjects[idx].copy(folderId = target.folder.id, sortOrder = maxOrder)
@@ -406,12 +411,13 @@ fun LearningScreen(
                     collapsedFolderIds[target.folder.id] = false
                 }
             }
-            (payload is DragPayload.Folder || payload is DragPayload.Subject) && target is DropTarget.ReorderUnified -> {
+            (payload is DragPayload.Folder || payload is DragPayload.Subject || payload is DragPayload.Note) && target is DropTarget.ReorderUnified -> {
                 val folderIdsSet = folders.mapTo(HashSet()) { it.id }
-                val siblings = getUnifiedSiblings(target.parentFolderId, folderIdsSet, folders, subjects).toMutableList()
+                val siblings = getUnifiedSiblings(target.parentFolderId, folderIdsSet, folders, subjects, notes).toMutableList()
                 val draggedKey = when (payload) {
                     is DragPayload.Folder -> "f_${payload.folder.id}"
                     is DragPayload.Subject -> "s_${payload.subject.id}"
+                    is DragPayload.Note -> "n_${payload.note.id}"
                     else -> ""
                 }
                 val oldIdx = siblings.indexOfFirst { it.key == draggedKey }
@@ -421,6 +427,16 @@ fun LearningScreen(
                 val inserted: UnifiedTreeSibling? = when (payload) {
                     is DragPayload.Folder -> UnifiedTreeSibling.FolderItem(payload.folder.copy(parentFolderId = target.parentFolderId))
                     is DragPayload.Subject -> UnifiedTreeSibling.SubjectItem(payload.subject.copy(folderId = target.parentFolderId))
+                    is DragPayload.Note -> {
+                        val movedNote = AcademicWorkspaceState.updateNoteLinkAndTitle(
+                            noteId = payload.note.id,
+                            newTitle = payload.note.title,
+                            subject = null,
+                            topic = null,
+                            folderId = target.parentFolderId
+                        ) ?: payload.note.copy(subjectId = null, topicId = null, topicName = null, folderId = target.parentFolderId)
+                        UnifiedTreeSibling.NoteItem(movedNote)
+                    }
                     else -> null
                 }
                 if (inserted != null) {
@@ -442,6 +458,14 @@ fun LearningScreen(
                             val gi = subjects.indexOfFirst { it.id == us.id }
                             if (gi != -1) subjects[gi] = us
                             changedSubjects.add(us)
+                        }
+                        is UnifiedTreeSibling.NoteItem -> {
+                            val ni = notes.indexOfFirst { it.id == sib.note.id }
+                            if (ni != -1 && notes[ni].sortOrder != idx) {
+                                val un = notes[ni].copy(sortOrder = idx)
+                                notes[ni] = un
+                                com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(un)
+                            }
                         }
                     }
                 }
@@ -513,19 +537,28 @@ fun LearningScreen(
                 }
                 expandedSubjectIds[target.subjectId] = true
             }
+            payload is DragPayload.Note && target is DropTarget.Root -> {
+                AcademicWorkspaceState.updateNoteLinkAndTitle(
+                    noteId = payload.note.id,
+                    newTitle = payload.note.title,
+                    subject = null,
+                    topic = null,
+                    folderId = null
+                )
+            }
             payload is DragPayload.Note && target is DropTarget.Folder -> {
-                val targetSubject = subjects.find { it.id == target.folder.subjectId }
+                val targetSubject = target.folder.subjectId?.let { sid -> subjects.find { it.id == sid } }
+                AcademicWorkspaceState.updateNoteLinkAndTitle(
+                    noteId = payload.note.id,
+                    newTitle = payload.note.title,
+                    subject = targetSubject,
+                    topic = null,
+                    folderId = target.folder.id
+                )
                 if (targetSubject != null) {
-                    AcademicWorkspaceState.updateNoteLinkAndTitle(
-                        noteId = payload.note.id,
-                        newTitle = payload.note.title,
-                        subject = targetSubject,
-                        topic = null,
-                        folderId = target.folder.id
-                    )
                     expandedSubjectIds[targetSubject.id] = true
-                    collapsedFolderIds[target.folder.id] = false
                 }
+                collapsedFolderIds[target.folder.id] = false
             }
             payload is DragPayload.Note && target is DropTarget.Subject -> {
                 AcademicWorkspaceState.updateNoteLinkAndTitle(
@@ -620,7 +653,8 @@ fun LearningScreen(
             ) {
                 val activeDrag = dragController.activeDrag
                 val draggingRootEligible = (activeDrag is DragPayload.Folder && activeDrag.folder.subjectId == null) ||
-                    activeDrag is DragPayload.Subject
+                    activeDrag is DragPayload.Subject ||
+                    activeDrag is DragPayload.Note
                 val canDropToHeaderRoot = canDropPayload(activeDrag, DropTarget.Root)
                 Box(modifier = Modifier.fillMaxWidth()) {
                     Row(
@@ -760,6 +794,7 @@ fun LearningScreen(
                             val reorderGapHeight = when (dragController.activeDrag) {
                                 is DragPayload.Folder -> 66.dp
                                 is DragPayload.Subject -> 62.dp
+                                is DragPayload.Note -> if ((dragController.activeDrag as DragPayload.Note).note.subjectId == null) 62.dp else 44.dp
                                 else -> 44.dp
                             }
                             when (item) {
@@ -792,6 +827,7 @@ fun LearningScreen(
                                             folder = folder,
                                             depth = item.depth,
                                             itemCount = item.itemCount,
+                                            hasChildren = item.hasChildren,
                                             isExpanded = isExpanded,
                                             isSelected = selectedFolderId == folder.id,
                                             isDropHovered = isHovered,
@@ -988,14 +1024,33 @@ fun LearningScreen(
 
                                 is LearningTreeItem.NoteNode -> {
                                     val keyStr = "n_${item.note.id}"
+                                    val isRootLevelNote = item.note.subjectId == null && item.note.topicId == null
+                                    val reorderHit = hoveredTarget as? DropTarget.ReorderUnified
+                                    val showTopGap = isRootLevelNote && reorderHit?.anchorKey == keyStr && !reorderHit.isAfter
+                                    val showBottomGap = isRootLevelNote && reorderHit?.anchorKey == keyStr && reorderHit.isAfter
                                     val isBeingDragged = (dragController.activeDrag as? DragPayload.Note)?.note?.id == item.note.id
-                                    Box(
-                                        modifier = Modifier.animateItem(
-                                            fadeInSpec = tween(140),
-                                            placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
-                                            fadeOutSpec = null
-                                        )
+                                    Column(
+                                        modifier = Modifier
+                                            .animateItem(
+                                                fadeInSpec = tween(140),
+                                                placementSpec = spring(stiffness = Spring.StiffnessMediumLow),
+                                                fadeOutSpec = null
+                                            )
+                                            .then(
+                                                if (isRootLevelNote) {
+                                                    rememberDropBoundsModifier(
+                                                        key = keyStr,
+                                                        controller = dragController,
+                                                        dropTarget = DropTarget.Note(item.note, item.siblingIndex)
+                                                    )
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                     ) {
+                                        if (isRootLevelNote) {
+                                            AnimatedReorderGap(visible = showTopGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                        }
                                         NoteTreeRowItem(
                                             note = item.note,
                                             subjectColor = item.subjectColor,
@@ -1011,6 +1066,9 @@ fun LearningScreen(
                                             ),
                                             onClick = { AcademicWorkspaceState.openNoteEditor(item.note) }
                                         )
+                                        if (isRootLevelNote) {
+                                            AnimatedReorderGap(visible = showBottomGap, depth = item.depth, targetHeight = reorderGapHeight)
+                                        }
                                     }
                                 }
                             }
@@ -1018,7 +1076,7 @@ fun LearningScreen(
 
                         val rootSiblingsCount = if (draggingRootEligible) {
                             val folderIdsSet = folders.mapTo(HashSet()) { it.id }
-                            getUnifiedSiblings(null, folderIdsSet, folders, subjects).size
+                            getUnifiedSiblings(null, folderIdsSet, folders, subjects, notes).size
                         } else 0
                         val bottomRootTarget = DropTarget.ReorderUnified(
                             parentFolderId = null,
@@ -1701,6 +1759,7 @@ private sealed class DropTarget {
     data class Folder(val folder: LearningFolderUi, val siblingIndex: Int = 0) : DropTarget()
     data class Subject(val subject: SubjectUi, val siblingIndex: Int = 0) : DropTarget()
     data class Topic(val topic: TopicUi, val siblingIndex: Int = 0) : DropTarget()
+    data class Note(val note: NoteUiModel, val siblingIndex: Int = 0) : DropTarget()
     data class ReorderUnified(val parentFolderId: String?, val targetIndex: Int, val anchorKey: String, val isAfter: Boolean) : DropTarget()
     data class ReorderTopic(val subjectId: String, val targetIndex: Int, val anchorKey: String, val isAfter: Boolean) : DropTarget()
 }
@@ -1722,7 +1781,20 @@ private class LearningDragController {
     var dragStartPositionInRoot by mutableStateOf(Offset.Zero)
     var dragPositionInRoot by mutableStateOf(Offset.Zero)
     var hoveredTarget by mutableStateOf<DropTarget?>(null)
+    var lastTargetSwitchMs by mutableStateOf(0L)
+    var lastSwitchAnchorKey by mutableStateOf<String?>(null)
+    var lastSwitchPosY by mutableStateOf(0f)
     val dropTargets = HashMap<String, DropTargetBounds>()
+
+    private fun anchorKeyOf(target: DropTarget?): String? = when (target) {
+        is DropTarget.Folder -> "f_${target.folder.id}"
+        is DropTarget.Subject -> "s_${target.subject.id}"
+        is DropTarget.Topic -> "t_${target.topic.id}"
+        is DropTarget.Note -> "n_${target.note.id}"
+        is DropTarget.ReorderUnified -> target.anchorKey
+        is DropTarget.ReorderTopic -> target.anchorKey
+        else -> null
+    }
 
     fun findHoveredTarget(canDrop: (DragPayload?, DropTarget) -> Boolean): DropTarget? {
         val drag = activeDrag ?: return null
@@ -1734,22 +1806,30 @@ private class LearningDragController {
         val approxGapPx = when (drag) {
             is DragPayload.Folder -> folderGapPx
             is DragPayload.Subject -> subjectGapPx
+            is DragPayload.Note -> if (drag.note.subjectId == null) subjectGapPx else topicGapPx
             else -> topicGapPx
         }
+        val nowMs = android.os.SystemClock.uptimeMillis()
 
         for ((_, entry) in dropTargets) {
             val rect = entry.boundsInRoot
             if (!rect.contains(pos)) continue
             val relY = ((pos.y - rect.top) / rect.height.coerceAtLeast(1f)).coerceIn(0f, 1f)
-            val baseRowHeight = (rect.height - approxGapPx).coerceAtLeast(1f)
             val resolved: DropTarget = when (val base = entry.target) {
                 is DropTarget.Subject -> {
+                    val keyStr = "s_${base.subject.id}"
+                    val prevReorder = currentHovered as? DropTarget.ReorderUnified
+                    val isSameReorder = prevReorder?.anchorKey == keyStr
+                    val baseRowHeight = if (isSameReorder && rect.height > approxGapPx * 1.2f) {
+                        (rect.height - approxGapPx).coerceAtLeast(approxGapPx * 0.6f)
+                    } else {
+                        rect.height
+                    }
+                    val activeGap = if (isSameReorder) (rect.height - baseRowHeight).coerceAtLeast(0f) else 0f
                     if (drag is DragPayload.Folder || drag is DragPayload.Subject) {
-                        val keyStr = "s_${base.subject.id}"
-                        val prevReorder = currentHovered as? DropTarget.ReorderUnified
                         val isAfter = when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.5f -> false
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.5f -> true
+                            isSameReorder && !prevReorder!!.isAfter && pos.y <= rect.top + activeGap + baseRowHeight * 0.55f -> false
+                            isSameReorder && prevReorder!!.isAfter && pos.y >= rect.bottom - activeGap - baseRowHeight * 0.55f -> true
                             else -> relY >= 0.5f
                         }
                         DropTarget.ReorderUnified(
@@ -1758,25 +1838,74 @@ private class LearningDragController {
                             anchorKey = keyStr,
                             isAfter = isAfter
                         )
+                    } else if (drag is DragPayload.Note) {
+                        when {
+                            isSameReorder && !prevReorder!!.isAfter && pos.y <= rect.top + activeGap + baseRowHeight * 0.25f ->
+                                DropTarget.ReorderUnified(base.subject.folderId, base.siblingIndex, keyStr, false)
+                            isSameReorder && prevReorder!!.isAfter && pos.y >= rect.bottom - activeGap - baseRowHeight * 0.25f ->
+                                DropTarget.ReorderUnified(base.subject.folderId, base.siblingIndex + 1, keyStr, true)
+                            !isSameReorder && relY < 0.22f ->
+                                DropTarget.ReorderUnified(base.subject.folderId, base.siblingIndex, keyStr, false)
+                            !isSameReorder && relY > 0.78f ->
+                                DropTarget.ReorderUnified(base.subject.folderId, base.siblingIndex + 1, keyStr, true)
+                            else -> base
+                        }
                     } else {
                         base
                     }
                 }
                 is DropTarget.Folder -> {
-                    if (drag is DragPayload.Folder || drag is DragPayload.Subject) {
+                    if (drag is DragPayload.Folder || drag is DragPayload.Subject || drag is DragPayload.Note) {
                         val keyStr = "f_${base.folder.id}"
                         val prevReorder = currentHovered as? DropTarget.ReorderUnified
+                        val isSameReorder = prevReorder?.anchorKey == keyStr
+                        val baseRowHeight = if (isSameReorder && rect.height > approxGapPx * 1.2f) {
+                            (rect.height - approxGapPx).coerceAtLeast(approxGapPx * 0.6f)
+                        } else {
+                            rect.height
+                        }
+                        val activeGap = if (isSameReorder) (rect.height - baseRowHeight).coerceAtLeast(0f) else 0f
                         when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.25f ->
+                            isSameReorder && !prevReorder!!.isAfter && pos.y <= rect.top + activeGap + baseRowHeight * 0.25f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.25f ->
+                            isSameReorder && prevReorder!!.isAfter && pos.y >= rect.bottom - activeGap - baseRowHeight * 0.25f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
-                            relY < 0.25f ->
+                            !isSameReorder && relY < 0.22f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex, keyStr, false)
-                            relY > 0.75f ->
+                            !isSameReorder && relY > 0.78f ->
                                 DropTarget.ReorderUnified(base.folder.parentFolderId, base.siblingIndex + 1, keyStr, true)
                             else -> base
                         }
+                    } else {
+                        base
+                    }
+                }
+                is DropTarget.Note -> {
+                    if (((drag is DragPayload.Folder && drag.folder.subjectId == null) ||
+                            drag is DragPayload.Subject ||
+                            drag is DragPayload.Note) &&
+                        base.note.subjectId == null && base.note.topicId == null
+                    ) {
+                        val keyStr = "n_${base.note.id}"
+                        val prevReorder = currentHovered as? DropTarget.ReorderUnified
+                        val isSameReorder = prevReorder?.anchorKey == keyStr
+                        val baseRowHeight = if (isSameReorder && rect.height > approxGapPx * 1.2f) {
+                            (rect.height - approxGapPx).coerceAtLeast(approxGapPx * 0.6f)
+                        } else {
+                            rect.height
+                        }
+                        val activeGap = if (isSameReorder) (rect.height - baseRowHeight).coerceAtLeast(0f) else 0f
+                        val isAfter = when {
+                            isSameReorder && !prevReorder!!.isAfter && pos.y <= rect.top + activeGap + baseRowHeight * 0.55f -> false
+                            isSameReorder && prevReorder!!.isAfter && pos.y >= rect.bottom - activeGap - baseRowHeight * 0.55f -> true
+                            else -> relY >= 0.5f
+                        }
+                        DropTarget.ReorderUnified(
+                            parentFolderId = base.note.folderId,
+                            targetIndex = if (!isAfter) base.siblingIndex else base.siblingIndex + 1,
+                            anchorKey = keyStr,
+                            isAfter = isAfter
+                        )
                     } else {
                         base
                     }
@@ -1785,9 +1914,16 @@ private class LearningDragController {
                     if (drag is DragPayload.Topic) {
                         val keyStr = "t_${base.topic.id}"
                         val prevReorder = currentHovered as? DropTarget.ReorderTopic
+                        val isSameReorder = prevReorder?.anchorKey == keyStr
+                        val baseRowHeight = if (isSameReorder && rect.height > approxGapPx * 1.2f) {
+                            (rect.height - approxGapPx).coerceAtLeast(approxGapPx * 0.6f)
+                        } else {
+                            rect.height
+                        }
+                        val activeGap = if (isSameReorder) (rect.height - baseRowHeight).coerceAtLeast(0f) else 0f
                         val isAfter = when {
-                            prevReorder?.anchorKey == keyStr && !prevReorder.isAfter && pos.y <= rect.top + approxGapPx + baseRowHeight * 0.5f -> false
-                            prevReorder?.anchorKey == keyStr && prevReorder.isAfter && pos.y >= rect.bottom - approxGapPx - baseRowHeight * 0.5f -> true
+                            isSameReorder && !prevReorder!!.isAfter && pos.y <= rect.top + activeGap + baseRowHeight * 0.55f -> false
+                            isSameReorder && prevReorder!!.isAfter && pos.y >= rect.bottom - activeGap - baseRowHeight * 0.55f -> true
                             else -> relY >= 0.5f
                         }
                         DropTarget.ReorderTopic(
@@ -1803,6 +1939,24 @@ private class LearningDragController {
                 else -> base
             }
             if (canDrop(drag, resolved)) {
+                val resolvedAnchor = anchorKeyOf(resolved)
+                val currentAnchor = anchorKeyOf(currentHovered)
+                if (currentHovered != null &&
+                    resolved != currentHovered &&
+                    resolvedAnchor != null &&
+                    resolvedAnchor == currentAnchor &&
+                    lastSwitchAnchorKey == resolvedAnchor &&
+                    (nowMs - lastTargetSwitchMs) < 220L &&
+                    kotlin.math.abs(pos.y - lastSwitchPosY) < 28f &&
+                    canDrop(drag, currentHovered)
+                ) {
+                    return currentHovered
+                }
+                if (resolved != currentHovered) {
+                    lastTargetSwitchMs = nowMs
+                    lastSwitchAnchorKey = resolvedAnchor
+                    lastSwitchPosY = pos.y
+                }
                 return resolved
             }
         }
@@ -1955,6 +2109,7 @@ private fun DragGhostOverlay(
         is DropTarget.Folder -> "Move to ${hoveredTarget.folder.name}"
         is DropTarget.Subject -> "Move to ${hoveredTarget.subject.name}"
         is DropTarget.Topic -> "Move to ${hoveredTarget.topic.title}"
+        is DropTarget.Note -> "Reorder here"
         is DropTarget.ReorderUnified -> if (hoveredTarget.parentFolderId == null) "Place at Root" else "Reorder here"
         is DropTarget.ReorderTopic -> "Reorder here"
         null -> null
@@ -2021,7 +2176,8 @@ private sealed class LearningTreeItem {
         val folder: LearningFolderUi,
         val depth: Int,
         val itemCount: Int,
-        val siblingIndex: Int
+        val siblingIndex: Int,
+        val hasChildren: Boolean = itemCount > 0
     ) : LearningTreeItem()
 
     data class SubjectNode(
@@ -2042,7 +2198,8 @@ private sealed class LearningTreeItem {
     data class NoteNode(
         val note: NoteUiModel,
         val subjectColor: Color,
-        val depth: Int
+        val depth: Int,
+        val siblingIndex: Int = 0
     ) : LearningTreeItem()
 }
 
@@ -2050,13 +2207,15 @@ private fun countSubjectsInSubtree(
     folderId: String,
     folders: List<LearningFolderUi>,
     subjects: List<SubjectUi>,
+    notes: List<NoteUiModel> = emptyList(),
     visited: MutableSet<String> = HashSet()
 ): Int {
     if (!visited.add(folderId)) return 0
-    var total = subjects.count { it.folderId == folderId }
+    var total = subjects.count { it.folderId == folderId } +
+        notes.count { it.subjectId == null && it.topicId == null && it.folderId == folderId }
     for (child in folders) {
         if (child.subjectId == null && child.parentFolderId == folderId) {
-            total += countSubjectsInSubtree(child.id, folders, subjects, visited)
+            total += countSubjectsInSubtree(child.id, folders, subjects, notes, visited)
         }
     }
     return total
@@ -2065,13 +2224,15 @@ private fun countSubjectsInSubtree(
 private sealed class UnifiedTreeSibling(val sortOrder: Int, val name: String, val key: String) {
     class FolderItem(val folder: LearningFolderUi) : UnifiedTreeSibling(folder.sortOrder, folder.name, "f_${folder.id}")
     class SubjectItem(val subject: SubjectUi) : UnifiedTreeSibling(subject.sortOrder, subject.name, "s_${subject.id}")
+    class NoteItem(val note: NoteUiModel) : UnifiedTreeSibling(note.sortOrder, note.title, "n_${note.id}")
 }
 
 private fun getUnifiedSiblings(
     parentId: String?,
     folderIds: Set<String>,
     folders: List<LearningFolderUi>,
-    subjects: List<SubjectUi>
+    subjects: List<SubjectUi>,
+    notes: List<NoteUiModel>
 ): List<UnifiedTreeSibling> {
     val childFolders = folders
         .filter { f ->
@@ -2087,18 +2248,26 @@ private fun getUnifiedSiblings(
             effectiveFolder == parentId
         }
         .map { UnifiedTreeSibling.SubjectItem(it) }
-    return (childFolders + childSubjects)
+    val childNotes = notes
+        .filter { n ->
+            val effectiveFolder = if (n.folderId != null && n.folderId in folderIds) n.folderId else null
+            n.subjectId == null && n.topicId == null && effectiveFolder == parentId
+        }
+        .map { UnifiedTreeSibling.NoteItem(it) }
+    return (childFolders + childSubjects + childNotes)
         .sortedWith(compareBy<UnifiedTreeSibling> { it.sortOrder }.thenBy { it.name.lowercase() })
 }
 
 private fun maxUnifiedSortOrder(
     parentId: String?,
     folders: List<LearningFolderUi>,
-    subjects: List<SubjectUi>
+    subjects: List<SubjectUi>,
+    notes: List<NoteUiModel>
 ): Int {
     val maxF = folders.filter { it.subjectId == null && it.parentFolderId == parentId }.maxOfOrNull { it.sortOrder } ?: -1
     val maxS = subjects.filter { it.folderId == parentId }.maxOfOrNull { it.sortOrder } ?: -1
-    return maxOf(maxF, maxS)
+    val maxN = notes.filter { it.subjectId == null && it.topicId == null && it.folderId == parentId }.maxOfOrNull { it.sortOrder } ?: -1
+    return maxOf(maxF, maxS, maxN)
 }
 
 private fun buildLearningTreeRows(
@@ -2132,7 +2301,8 @@ private fun buildLearningTreeRows(
         childFolders.forEachIndexed { idx, folder ->
             if (!folderVisited.add(folder.id)) return@forEachIndexed
             val noteCount = countNotesInSubjectFolder(folder.id, subject.id)
-            result.add(LearningTreeItem.FolderNode(folder, depth, noteCount, idx))
+            val hasSubfolders = folders.any { it.subjectId == subject.id && it.parentFolderId == folder.id }
+            result.add(LearningTreeItem.FolderNode(folder, depth, noteCount, idx, hasChildren = noteCount > 0 || hasSubfolders))
             if (collapsedFolderIds[folder.id] != true) {
                 appendSubjectFolders(subject, folder.id, depth + 1, folderVisited)
                 val folderNotes = notes.filter { it.subjectId == subject.id && it.folderId == folder.id && it.topicId == null }
@@ -2144,14 +2314,15 @@ private fun buildLearningTreeRows(
     }
 
     fun appendChildren(parentId: String?, depth: Int) {
-        val unifiedSiblings = getUnifiedSiblings(parentId, outerFolderIds, folders, subjects)
+        val unifiedSiblings = getUnifiedSiblings(parentId, outerFolderIds, folders, subjects, notes)
         unifiedSiblings.forEachIndexed { siblingIdx, sib ->
             when (sib) {
                 is UnifiedTreeSibling.FolderItem -> {
                     val folder = sib.folder
                     if (!visited.add(folder.id)) return@forEachIndexed
-                    val count = countSubjectsInSubtree(folder.id, folders, subjects)
-                    result.add(LearningTreeItem.FolderNode(folder, depth, count, siblingIdx))
+                    val count = countSubjectsInSubtree(folder.id, folders, subjects, notes)
+                    val hasSubfolders = folders.any { it.subjectId == null && it.parentFolderId == folder.id }
+                    result.add(LearningTreeItem.FolderNode(folder, depth, count, siblingIdx, hasChildren = count > 0 || hasSubfolders))
                     if (collapsedFolderIds[folder.id] != true) {
                         appendChildren(folder.id, depth + 1)
                     }
@@ -2180,6 +2351,9 @@ private fun buildLearningTreeRows(
                             result.add(LearningTreeItem.NoteNode(note, subject.color, depth + 1))
                         }
                     }
+                }
+                is UnifiedTreeSibling.NoteItem -> {
+                    result.add(LearningTreeItem.NoteNode(sib.note, Color(0xFF64748B), depth, siblingIdx))
                 }
             }
         }
@@ -2223,6 +2397,7 @@ private fun FolderTreeRowItem(
     folder: LearningFolderUi,
     depth: Int,
     itemCount: Int,
+    hasChildren: Boolean = itemCount > 0,
     isExpanded: Boolean,
     isSelected: Boolean,
     isDropHovered: Boolean = false,
@@ -2297,7 +2472,7 @@ private fun FolderTreeRowItem(
                 )
                 if (isTopLevel) {
                     Text(
-                        text = if (itemCount > 0) "$itemCount courses inside" else "Empty folder",
+                        text = if (itemCount > 0) "$itemCount items inside" else "Empty folder",
                         style = MaterialTheme.typography.labelSmall,
                         color = LernspaceTextSecondary,
                         maxLines = 1
@@ -2318,16 +2493,18 @@ private fun FolderTreeRowItem(
                     modifier = Modifier.padding(horizontal = 4.dp)
                 )
             }
-            IconButton(
-                onClick = onToggleExpand,
-                modifier = Modifier.size(24.dp)
-            ) {
-                Icon(
-                    imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = if (isExpanded) "Collapse" else "Expand",
-                    tint = LernspaceTextSecondary,
-                    modifier = Modifier.size(16.dp)
-                )
+            if (hasChildren) {
+                IconButton(
+                    onClick = onToggleExpand,
+                    modifier = Modifier.size(24.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Filled.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        contentDescription = if (isExpanded) "Collapse" else "Expand",
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
             }
             Box {
                 IconButton(
@@ -2394,7 +2571,11 @@ private fun FolderOverviewPane(
         .sortedWith(compareBy<LearningFolderUi> { it.sortOrder }.thenBy { it.name.lowercase() })
     val isSubjectFolder = folder.subjectId != null
     val childSubjects = if (isSubjectFolder) emptyList() else allSubjects.filter { it.folderId == folder.id }
-    val folderNotes = if (isSubjectFolder) allNotes.filter { it.folderId == folder.id } else emptyList()
+    val folderNotes = if (isSubjectFolder) {
+        allNotes.filter { it.folderId == folder.id }
+    } else {
+        allNotes.filter { it.subjectId == null && it.topicId == null && it.folderId == folder.id }
+    }
 
     Column(
         modifier = Modifier.fillMaxSize(),
@@ -2457,7 +2638,8 @@ private fun FolderOverviewPane(
                         text = if (isSubjectFolder) {
                             "${childFolders.size} subfolders • ${folderNotes.size} notes"
                         } else {
-                            "${childFolders.size} subfolders • ${childSubjects.size} subjects"
+                            val notesPart = if (folderNotes.isNotEmpty()) " • ${folderNotes.size} notes" else ""
+                            "${childFolders.size} subfolders • ${childSubjects.size} subjects$notesPart"
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = LernspaceTextSecondary
@@ -2523,7 +2705,7 @@ private fun FolderOverviewPane(
                             horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             for (sub in pair) {
-                                val count = countSubjectsInSubtree(sub.id, allFolders, allSubjects)
+                                val count = countSubjectsInSubtree(sub.id, allFolders, allSubjects, allNotes)
                                 Row(
                                     modifier = Modifier
                                         .weight(1f)
@@ -2775,32 +2957,94 @@ private fun NoteTreeRowItem(
     dragModifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = (depth * 14).dp)
-            .alpha(if (isDragging) 0.45f else 1f)
-            .clip(RoundedCornerShape(8.dp))
-            .then(dragModifier)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        Icon(
-            painter = painterResource(R.drawable.ic_fn_note),
-            contentDescription = null,
-            tint = subjectColor,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = note.title,
-            style = MaterialTheme.typography.bodySmall,
-            color = LernspaceTextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+    val isTopLevel = depth == 0
+    if (isTopLevel) {
+        val typeLabel = when (note.canvasType) {
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.INFINITE_SCRATCHPAD -> "Scratchpad · ${note.paperStyle.displayName}"
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.DOC_DOCUMENT -> "Dokumen .doc"
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.PDF_DOCUMENT -> "Dokumen PDF"
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.PAGED_NOTE -> "Notebook · ${note.paperStyle.displayName}"
+        }
+        val rowIcon = when (note.canvasType) {
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.INFINITE_SCRATCHPAD -> Icons.Filled.Draw
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.DOC_DOCUMENT -> Icons.Filled.Article
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.PDF_DOCUMENT -> Icons.Filled.Description
+            com.lernspace.app.ui.workspace.model.NoteCanvasType.PAGED_NOTE -> Icons.Filled.Book
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 2.dp, bottom = 2.dp)
+                .alpha(if (isDragging) 0.45f else 1f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color.White)
+                .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                .then(dragModifier)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(subjectColor.copy(alpha = 0.14f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = rowIcon,
+                    contentDescription = null,
+                    tint = subjectColor,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = note.title,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LernspaceDark,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = typeLabel,
+                    fontSize = 11.5.sp,
+                    color = LernspaceTextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    } else {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = (depth * 14).dp)
+                .alpha(if (isDragging) 0.45f else 1f)
+                .clip(RoundedCornerShape(8.dp))
+                .then(dragModifier)
+                .clickable(onClick = onClick)
+                .padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_fn_note),
+                contentDescription = null,
+                tint = subjectColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = note.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = LernspaceTextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+        }
     }
 }
 

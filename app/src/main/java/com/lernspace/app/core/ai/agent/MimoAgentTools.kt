@@ -57,14 +57,17 @@ object MimoAgentTools {
         "get_schedule_and_tasks",
         "list_subjects_and_decks",
         "get_study_insights",
-        "read_flashcard_deck"
+        "read_flashcard_deck",
+        "read_browser_page",
+        "search_web"
     )
 
     val NAV_TOOL_NAMES = setOf(
         "launch_quiz",
         "launch_flashcard_review",
         "start_focus_session",
-        "open_note"
+        "open_note",
+        "open_in_browser"
     )
 
     val TOOL_CATALOG_PROMPT = """
@@ -79,6 +82,8 @@ KATALOG TOOL YANG TERSEDIA:
 6. list_subjects_and_decks() -> Daftar mata pelajaran (Subject), topik silabus (Topic), dan deck Flashcard.
 7. get_study_insights() -> Baca ringkasan fokus belajar per mapel, progres penguasaan topik silabus, flashcard jatuh tempo/tersulit, dan tugas mendesak untuk evaluasi belajar.
 8. read_flashcard_deck(deckId?, deckTitleQuery?, dueOnly?: boolean) -> Baca isi kartu (front, back, hint, interval) dari suatu deck flashcard.
+9. read_browser_page() -> Baca URL, judul, dan isi teks halaman web yang sedang terbuka di Study Browser dalam aplikasi.
+10. search_web(query: string, type?: "web" | "youtube" | "wikipedia", lang?: "id" | "en") -> Mencari referensi belajar nyata di internet (artikel Indonesia/Inggris, video YouTube, Wikipedia) dan mengembalikan daftar judul, URL valid, dan cuplikan isi. WAJIB panggil tool ini dulu sebelum memanggil `open_in_browser` jika user meminta dicarikan referensi/video/artikel!
 
 [ACTION / WRITE TOOLS — kembalikan di array "actions" pada jawaban akhir]
 1. create_task(title, subjectName?, dueDateIso?, dueTime?, priority?, estimatedMinutes?)
@@ -116,6 +121,11 @@ KATALOG TOOL YANG TERSEDIA:
     - Membuka catatan tertentu di Editor.
 18. insert_to_active_note(markdownContent)
     - Khusus jika sedang di dalam editor catatan: menyisipkan teks/rumus ke catatan yang sedang dibuka.
+19. open_in_browser(url?, searchQuery?, source?: "google" | "youtube" | "wikipedia" | "khan" | "scholar")
+    - Membuka referensi belajar di Study Browser dalam aplikasi (otomatis di tab baru).
+    - ATURAN WAJIB: JANGAN PERNAH mengarang `url` dari ingatan atau memakai URL contoh seperti `watch?v=example`! Panggil `search_web` dulu di putaran `tool_calls` untuk mendapatkan `url` asli yang valid, lalu buka maksimal 1–3 URL terbaik dari hasil `search_web` tersebut.
+20. embed_link_in_note(url, title?, snippet?)
+    - Khusus jika sedang di dalam editor catatan: menempelkan kartu Embedded Link / Video YouTube interaktif langsung ke kanvas catatan aktif! Gunakan jika user meminta menempelkan/embed video atau link referensi ke catatannya.
 """.trimIndent()
 
     suspend fun executeReadTool(context: Context, name: String, args: JSONObject): String =
@@ -523,6 +533,30 @@ KATALOG TOOL YANG TERSEDIA:
                     }
                 }
 
+                "read_browser_page" -> {
+                    val liveText = com.lernspace.app.ui.workspace.browser.StudyBrowserState.extractCurrentPageText()
+                    JSONObject().apply {
+                        put("url", com.lernspace.app.ui.workspace.browser.StudyBrowserState.currentUrl)
+                        put("title", com.lernspace.app.ui.workspace.browser.StudyBrowserState.pageTitle)
+                        put(
+                            "content",
+                            if (liveText.isNotBlank()) liveText.take(6000)
+                            else "(Halaman belum dimuat atau tidak ada teks yang terbaca)"
+                        )
+                    }.toString()
+                }
+
+                "search_web" -> {
+                    val query = args.optString("query").trim()
+                    val type = args.optString("type", "web").trim().lowercase()
+                    val lang = args.optString("lang", "id").trim().lowercase()
+                    if (query.isBlank()) {
+                        "Query pencarian kosong."
+                    } else {
+                        executeSearchWeb(query, type, lang)
+                    }
+                }
+
                 else -> "Tool tidak dikenal: $name"
             }
         }
@@ -754,6 +788,32 @@ KATALOG TOOL YANG TERSEDIA:
                 )
             }
 
+            "open_in_browser" -> {
+                val url = rawArgs.optString("url", "").trim()
+                val q = rawArgs.optString("searchQuery", "").trim()
+                val src = rawArgs.optString("source", "google").trim()
+                val label = if (url.isNotBlank()) url else "${src.uppercase()}: $q"
+                PendingAgentAction(
+                    toolName = name,
+                    title = "Buka di Study Browser",
+                    summary = label.take(90),
+                    argsJson = rawArgs.toString(),
+                    isNavigationOnly = isNav
+                )
+            }
+
+            "embed_link_in_note" -> {
+                val url = rawArgs.optString("url", "").trim()
+                val title = rawArgs.optString("title", "").trim().ifBlank { url }
+                PendingAgentAction(
+                    toolName = name,
+                    title = "Embed Link ke Catatan",
+                    summary = title.take(90),
+                    argsJson = rawArgs.toString(),
+                    isNavigationOnly = false
+                )
+            }
+
             "launch_quiz" -> {
                 val titles = rawArgs.optJSONArray("noteTitles")?.let { arr ->
                     (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
@@ -804,7 +864,9 @@ KATALOG TOOL YANG TERSEDIA:
         context: Context,
         action: PendingAgentAction,
         onNavigate: ((String) -> Unit)? = null,
-        onInsertToActiveNote: ((String) -> Unit)? = null
+        onInsertToActiveNote: ((String) -> Unit)? = null,
+        onOpenBrowser: ((String) -> Unit)? = null,
+        onEmbedLinkInNote: ((url: String, title: String, snippet: String) -> Unit)? = null
     ): Result<String> = withContext(Dispatchers.Main) {
         try {
             val args = JSONObject(action.argsJson.ifBlank { "{}" })
@@ -1269,6 +1331,47 @@ KATALOG TOOL YANG TERSEDIA:
                     }
                 }
 
+                "open_in_browser" -> {
+                    val rawUrl = args.optString("url", "").trim().ifBlank { null }
+                    val isPlaceholder = rawUrl != null && (
+                        rawUrl.contains("watch?v=example", ignoreCase = true) ||
+                            rawUrl.contains("example.com", ignoreCase = true) ||
+                            rawUrl.contains("placeholder", ignoreCase = true)
+                        )
+                    val url = if (isPlaceholder) null else rawUrl
+                    val query = args.optString("searchQuery", "").trim().ifBlank { null }
+                    val source = args.optString("source", "").trim().ifBlank { null }
+                    if (url == null && query == null) {
+                        Result.failure(IllegalStateException("URL referensi tidak valid."))
+                    } else {
+                        val targetUrl = com.lernspace.app.ui.workspace.browser.StudyBrowserState.buildStudyUrl(
+                            url = url,
+                            searchQuery = query,
+                            source = source
+                        )
+                        com.lernspace.app.ui.workspace.browser.StudyBrowserState.openUrl(
+                            targetUrl,
+                            openInNewTab = true
+                        )
+                        onOpenBrowser?.invoke(targetUrl)
+                        Result.success("Membuka di Study Browser: $targetUrl")
+                    }
+                }
+
+                "embed_link_in_note" -> {
+                    val url = args.optString("url", "").trim()
+                    val title = args.optString("title", "").trim()
+                    val snippet = args.optString("snippet", "").trim()
+                    if (url.isBlank() || !url.startsWith("http")) {
+                        Result.failure(IllegalStateException("URL embed tidak valid."))
+                    } else if (onEmbedLinkInNote == null) {
+                        Result.failure(IllegalStateException("Buka catatan dulu untuk menempelkan embed link."))
+                    } else {
+                        onEmbedLinkInNote(url, title, snippet)
+                        Result.success("Embedded Link berhasil ditempel ke catatan.")
+                    }
+                }
+
                 "launch_quiz" -> {
                     val noteIds = args.optJSONArray("noteIds")?.let { arr ->
                         (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { s -> s.isNotBlank() } }
@@ -1417,6 +1520,136 @@ KATALOG TOOL YANG TERSEDIA:
             1 -> "Besok ($dayName, ${d.dayOfMonth} $monthName)"
             else -> "$dayName, ${d.dayOfMonth} $monthName"
         }
+    }
+
+    private fun executeSearchWeb(query: String, type: String, lang: String): String {
+        return try {
+            when (type) {
+                "youtube", "yt" -> searchYouTube(query)
+                "wikipedia", "wiki" -> searchWikipedia(query, lang)
+                else -> {
+                    val webOut = searchDuckDuckGoHtml(query, lang)
+                    if (webOut != null) webOut else searchWikipedia(query, lang)
+                }
+            }
+        } catch (e: Exception) {
+            "Gagal mencari '$query': ${e.message}"
+        }
+    }
+
+    private fun httpGetText(urlStr: String, userAgent: String): String {
+        val conn = (java.net.URL(urlStr).openConnection() as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 4000
+            readTimeout = 5000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", userAgent)
+            setRequestProperty("Accept-Language", "id-ID,id;q=0.9,en-US;q=0.8,en;q=0.7")
+        }
+        return try {
+            val stream = if (conn.responseCode in 200..299) conn.inputStream else conn.errorStream
+            stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun searchWikipedia(query: String, lang: String): String {
+        val host = if (lang == "en") "en.wikipedia.org" else "id.wikipedia.org"
+        val encoded = android.net.Uri.encode(query)
+        val raw = httpGetText(
+            "https://$host/w/api.php?action=query&list=search&srsearch=$encoded&format=json&utf8=1&srlimit=5",
+            "LearnspaceApp/1.0"
+        )
+        val searchArr = JSONObject(raw).optJSONObject("query")?.optJSONArray("search")
+        val results = JSONArray()
+        if (searchArr != null) {
+            for (i in 0 until searchArr.length()) {
+                val item = searchArr.optJSONObject(i) ?: continue
+                val pageId = item.optLong("pageid", 0L)
+                val title = item.optString("title", "")
+                val snippet = item.optString("snippet", "").replace(Regex("<[^>]+>"), "").trim()
+                if (pageId > 0L && title.isNotBlank()) {
+                    results.put(JSONObject().apply {
+                        put("title", title)
+                        put("url", "https://$host/?curid=$pageId")
+                        put("snippet", snippet)
+                        put("source", "Wikipedia ($lang)")
+                    })
+                }
+            }
+        }
+        return if (results.length() == 0) "Tidak ada hasil Wikipedia untuk '$query'." else results.toString()
+    }
+
+    private fun searchYouTube(query: String): String {
+        val encoded = android.net.Uri.encode(query)
+        val html = httpGetText(
+            "https://www.youtube.com/results?search_query=$encoded",
+            com.lernspace.app.ui.workspace.browser.StudyBrowserState.DESKTOP_USER_AGENT
+        )
+        val results = JSONArray()
+        val seenIds = HashSet<String>()
+        val pattern = Regex(""""videoRenderer":\{"videoId":"([a-zA-Z0-9_-]{11})".*?"title":\{"runs":\[\{"text":"([^"\\]*(?:\\.[^"\\]*)*)"""")
+        for (match in pattern.findAll(html)) {
+            val vid = match.groupValues[1]
+            if (!seenIds.add(vid)) continue
+            val rawTitle = match.groupValues[2]
+                .replace("\\u0026", "&")
+                .replace("\\\"", "\"")
+                .trim()
+            results.put(JSONObject().apply {
+                put("title", rawTitle)
+                put("url", "https://www.youtube.com/watch?v=$vid")
+                put("source", "YouTube")
+            })
+            if (results.length() >= 6) break
+        }
+        return if (results.length() == 0) {
+            "Tidak menemukan video langsung, gunakan open_in_browser(searchQuery=\"$query\", source=\"youtube\")."
+        } else {
+            results.toString()
+        }
+    }
+
+    private fun searchDuckDuckGoHtml(query: String, lang: String): String? {
+        val encoded = android.net.Uri.encode(query)
+        val kl = if (lang == "en") "us-en" else "id-id"
+        val html = httpGetText(
+            "https://html.duckduckgo.com/html/?q=$encoded&kl=$kl",
+            com.lernspace.app.ui.workspace.browser.StudyBrowserState.DESKTOP_USER_AGENT
+        )
+        if (html.isBlank()) return null
+
+        val linkRegex = Regex("""<a[^>]*class="result__a"[^>]*href="([^"]+)"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        val snipRegex = Regex("""<a[^>]*class="result__snippet"[^>]*>(.*?)</a>""", RegexOption.DOT_MATCHES_ALL)
+        val links = linkRegex.findAll(html).toList()
+        val snips = snipRegex.findAll(html).toList()
+
+        val results = JSONArray()
+        for (i in links.indices) {
+            var href = links[i].groupValues[1].replace("&amp;", "&")
+            if (href.contains("uddg=")) {
+                val extracted = android.net.Uri.parse(
+                    if (href.startsWith("//")) "https:$href" else href
+                ).getQueryParameter("uddg")
+                if (!extracted.isNullOrBlank()) href = extracted
+            }
+            if (href.startsWith("//")) href = "https:$href"
+            if (!href.startsWith("http")) continue
+            val title = links[i].groupValues[2].replace(Regex("<[^>]+>"), "").trim()
+            val snippet = snips.getOrNull(i)?.groupValues?.get(1)?.replace(Regex("<[^>]+>"), "")?.trim().orEmpty()
+            if (title.isNotBlank()) {
+                results.put(JSONObject().apply {
+                    put("title", title)
+                    put("url", href)
+                    put("snippet", snippet)
+                    put("source", "Web")
+                })
+            }
+            if (results.length() >= 6) break
+        }
+        return if (results.length() > 0) results.toString() else null
     }
 }
 

@@ -368,6 +368,9 @@ fun NoteEditorScreen(
     var rulerState by remember { mutableStateOf(RulerState()) }
     var showClearCanvasDialog by remember { mutableStateOf(false) }
     var showAiAssistantPanel by remember { mutableStateOf(false) }
+    var showBrowserPanel by remember { mutableStateOf(false) }
+    var hasOpenedBrowser by remember { mutableStateOf(false) }
+    var pendingBrowserPrompt by remember { mutableStateOf<String?>(null) }
     var aiSplitRatio by remember { mutableFloatStateOf(0.40f) }
     var isDraggingAiSplit by remember { mutableStateOf(false) }
     var isAiPanelExpanded by remember { mutableStateOf(false) }
@@ -404,7 +407,9 @@ fun NoteEditorScreen(
     LaunchedEffect(showAudioBar) { if (showAudioBar) bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR) }
     LaunchedEffect(showInteractiveGraphDialog) { if (showInteractiveGraphDialog) bringFloatingWindowToFront(NoteFloatingWindowId.GRAPH) }
     LaunchedEffect(showHandbookWindow) { if (showHandbookWindow) bringFloatingWindowToFront(NoteFloatingWindowId.HANDBOOK) }
-    LaunchedEffect(showAiAssistantPanel) { if (showAiAssistantPanel) bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL) }
+    LaunchedEffect(showAiAssistantPanel, showBrowserPanel) {
+        if (showAiAssistantPanel || showBrowserPanel) bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+    }
     LaunchedEffect(MimoLabActiveSession.activeFloatingSimulation) {
         if (MimoLabActiveSession.activeFloatingSimulation != null) {
             bringFloatingWindowToFront(NoteFloatingWindowId.MIMO_SIM)
@@ -673,92 +678,171 @@ fun NoteEditorScreen(
         val effectiveToolBarOnBottom = showFloatingToolOverlay && isActiveToolBarOnBottom
         val topBarBottomDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 92.dp
         val aiPanelUiState = remember(activeState.note.id) { com.lernspace.app.ui.workspace.ai.NoteAiPanelUiState() }
-        val isAiDockedSplit = showAiAssistantPanel && !isAiPanelExpanded && (secondaryNote == null || rightState == null)
+        val isRightPaneOpen = showAiAssistantPanel || showBrowserPanel
+        val isAiDockedSplit = isRightPaneOpen && !isAiPanelExpanded && (secondaryNote == null || rightState == null)
         val animatedAiSplitRatio by animateFloatAsState(
-            targetValue = if (isAiDockedSplit) aiSplitRatio.coerceIn(0.28f, 0.58f) else 0f,
+            targetValue = if (isAiDockedSplit) aiSplitRatio.coerceIn(0.26f, 0.68f) else 0f,
             animationSpec = if (isDraggingAiSplit) androidx.compose.animation.core.snap() else tween(durationMillis = 260, easing = FastOutSlowInEasing),
             label = "aiSplitTransition"
         )
         val showAnimatedDockedSplit = isAiDockedSplit || (animatedAiSplitRatio > 0.005f && !isAiPanelExpanded && (secondaryNote == null || rightState == null))
 
+        val insertContentToActiveNote: (String) -> Unit = { content ->
+            if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                val current = activeState.documentContent
+                val (setup, cleanBody) = DocPageSetup.extractFromContent(current)
+                val contentHtml = DocxDocumentCodec.markdownToHtml(content)
+                val updatedBody = if (cleanBody.isBlank() || cleanBody == "<p><br></p>") {
+                    contentHtml
+                } else {
+                    "$cleanBody$contentHtml"
+                }
+                val packed = DocPageSetup.packWithContent(setup, updatedBody)
+                activeState.updateDocumentContent(packed)
+                android.widget.Toast.makeText(context, "Konten berhasil dimuat ke Dokumen", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                val screenCenterX = (-activeState.panX + 260f) / activeState.scale
+                val screenCenterY = (-activeState.panY + 220f) / activeState.scale
+                activeState.deselectAll()
+                activeState.pushUndoSnapshot()
+                val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
+                val calculatedHeight = (lineCount * 36f + 70f).coerceIn(240f, 650f)
+                activeState.textBoxes.add(
+                    TextBoxElement(
+                        x = maxOf(40f, screenCenterX),
+                        y = maxOf(80f, screenCenterY),
+                        width = 560f,
+                        height = calculatedHeight,
+                        text = content,
+                        fontSize = 24f,
+                        hasBackground = true,
+                        isSelected = true
+                    )
+                )
+                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                activeState.saveActivePageData(immediate = true)
+                android.widget.Toast.makeText(context, "Konten berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val embedLinkToActiveNote: (url: String, title: String, snippet: String) -> Unit = { url, title, snippet ->
+            if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                val safeTitle = title.ifBlank { url }
+                val md = buildString {
+                    append("\n\n🌐 [$safeTitle]($url)\n")
+                    if (snippet.isNotBlank()) append("> $snippet\n")
+                }
+                insertContentToActiveNote(md)
+            } else {
+                val screenCenterX = (-activeState.panX + 180f) / activeState.scale
+                val screenCenterY = (-activeState.panY + 180f) / activeState.scale
+                val isYt = com.lernspace.app.ui.workspace.components.extractYouTubeVideoId(url) != null
+                activeState.deselectAll()
+                activeState.pushUndoSnapshot()
+                activeState.interactiveModules.add(
+                    InteractiveModuleElement(
+                        x = maxOf(40f, screenCenterX),
+                        y = maxOf(80f, screenCenterY),
+                        width = if (isYt) 620f else 540f,
+                        height = if (isYt) 420f else 210f,
+                        moduleType = InteractiveModuleType.EMBEDDED_LINK,
+                        equation = url,
+                        title = title,
+                        subtitle = snippet,
+                        isSelected = true
+                    )
+                )
+                activeState.saveActivePageData(immediate = true)
+                android.widget.Toast.makeText(
+                    context,
+                    if (isYt) "Video YouTube disematkan ke catatan" else "Link referensi disematkan ke catatan",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+
+        val openUrlInStudyBrowser: (String) -> Unit = { url ->
+            com.lernspace.app.ui.workspace.browser.StudyBrowserState.openUrl(url, openInNewTab = true)
+            showAiAssistantPanel = false
+            showBrowserPanel = true
+            hasOpenedBrowser = true
+        }
+
         val renderAiPanel: @Composable (Modifier) -> Unit = { panelModifier ->
-            AiAssistantSidePanel(
-                messages = activeState.aiChatMessages,
-                noteId = activeState.note.id,
-                noteTitle = activeState.noteTitle,
-                subject = activeState.subject,
-                currentPage = activeState.currentPageIndex + 1,
-                totalPages = activeState.totalPages,
-                canvasTypeTitle = activeState.canvasType.title,
-                isExpanded = isAiPanelExpanded,
-                onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
-                onClose = {
-                    isAiPanelExpanded = false
-                    showAiAssistantPanel = false
-                },
-                audioController = audioController,
-                onOpenAudioRecorder = { showAudioBar = true },
-                onCapturePageSnapshot = {
-                    withContext(Dispatchers.Default) {
-                        PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
-                    }
-                },
-                onExtractPageText = {
-                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                        DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
-                    } else {
-                        PageCaptureHelper.extractPageText(activeState)
-                    }
-                },
-                onCaptureAllPageSnapshots = {
-                    withContext(Dispatchers.Default) {
-                        PageCaptureHelper.captureAllPagesBitmaps(context, activeState, targetWidth = 560, maxPages = 6)
-                    }
-                },
-                onExtractAllPagesText = {
-                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                        DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
-                    } else {
-                        PageCaptureHelper.extractAllPagesText(activeState)
-                    }
-                },
-                onInsertToNote = { content ->
-                    if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                        val current = activeState.documentContent
-                        val (setup, cleanBody) = DocPageSetup.extractFromContent(current)
-                        val contentHtml = DocxDocumentCodec.markdownToHtml(content)
-                        val updatedBody = if (cleanBody.isBlank() || cleanBody == "<p><br></p>") {
-                            contentHtml
-                        } else {
-                            "$cleanBody$contentHtml"
-                        }
-                        val packed = DocPageSetup.packWithContent(setup, updatedBody)
-                        activeState.updateDocumentContent(packed)
-                        android.widget.Toast.makeText(context, "Materi AI berhasil dimuat ke Dokumen", android.widget.Toast.LENGTH_SHORT).show()
-                    } else {
-                        val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                        val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                        activeState.deselectAll()
-                        activeState.pushUndoSnapshot()
-                        val lineCount = content.lines().size.coerceAtLeast(content.length / 38)
-                        val calculatedHeight = (lineCount * 36f + 70f).coerceIn(240f, 650f)
-                        activeState.textBoxes.add(
-                            TextBoxElement(
-                                x = maxOf(40f, screenCenterX),
-                                y = maxOf(80f, screenCenterY),
-                                width = 560f,
-                                height = calculatedHeight,
-                                text = content,
-                                fontSize = 24f,
-                                hasBackground = true,
-                                isSelected = true
-                            )
-                        )
-                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                        activeState.saveActivePageData(immediate = true)
-                        android.widget.Toast.makeText(context, "Materi AI berhasil ditempel ke catatan", android.widget.Toast.LENGTH_SHORT).show()
-                    }
-                },
+            Box(modifier = panelModifier) {
+                if (hasOpenedBrowser || showBrowserPanel) {
+                    com.lernspace.app.ui.workspace.browser.StudyBrowserPanel(
+                        isVisible = showBrowserPanel,
+                        isExpanded = isAiPanelExpanded,
+                        onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                        onClose = {
+                            isAiPanelExpanded = false
+                            showBrowserPanel = false
+                        },
+                        onSwitchToMimo = {
+                            showBrowserPanel = false
+                            showAiAssistantPanel = true
+                        },
+                        onAskMimoAboutPage = { title, url, pageText ->
+                            showBrowserPanel = false
+                            showAiAssistantPanel = true
+                            pendingBrowserPrompt = buildString {
+                                append("Bahas/rangkum halaman web yang sedang kubuka di Study Browser:\n")
+                                append("Judul: $title\nURL: $url\n")
+                                if (pageText.isNotBlank()) {
+                                    append("\nCuplikan isi halaman:\n${pageText.take(3000)}")
+                                }
+                            }
+                        },
+                        onClipToNote = { title, url, snippet ->
+                            embedLinkToActiveNote(url, title, snippet)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (showAiAssistantPanel) {
+                    AiAssistantSidePanel(
+                        messages = activeState.aiChatMessages,
+                        noteId = activeState.note.id,
+                        noteTitle = activeState.noteTitle,
+                        subject = activeState.subject,
+                        currentPage = activeState.currentPageIndex + 1,
+                        totalPages = activeState.totalPages,
+                        canvasTypeTitle = activeState.canvasType.title,
+                        isExpanded = isAiPanelExpanded,
+                        onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                        onClose = {
+                            isAiPanelExpanded = false
+                            showAiAssistantPanel = false
+                        },
+                        audioController = audioController,
+                        onOpenAudioRecorder = { showAudioBar = true },
+                        onCapturePageSnapshot = {
+                            withContext(Dispatchers.Default) {
+                                PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
+                            }
+                        },
+                        onExtractPageText = {
+                            if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                                DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
+                            } else {
+                                PageCaptureHelper.extractPageText(activeState)
+                            }
+                        },
+                        onCaptureAllPageSnapshots = {
+                            withContext(Dispatchers.Default) {
+                                PageCaptureHelper.captureAllPagesBitmaps(context, activeState, targetWidth = 560, maxPages = 6)
+                            }
+                        },
+                        onExtractAllPagesText = {
+                            if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                                DocxDocumentCodec.exportToPlainText(activeState.documentContent).ifBlank { "Dokumen masih kosong." }
+                            } else {
+                                PageCaptureHelper.extractAllPagesText(activeState)
+                            }
+                        },
+                        onInsertToNote = insertContentToActiveNote,
                 onSaveFlashcards = { cards ->
                     val deck = FlashcardDeckUi(
                         title = "${activeState.noteTitle} · Flashcards",
@@ -821,10 +905,25 @@ fun NoteEditorScreen(
                 onQuickActionHandled = { pendingAiAction = null },
                 pendingImagePrompt = pendingMimoImagePrompt,
                 onImagePromptHandled = { pendingMimoImagePrompt = null },
+                pendingBrowserPrompt = pendingBrowserPrompt,
+                onBrowserPromptHandled = { pendingBrowserPrompt = null },
+                onOpenBrowser = { _ ->
+                    showAiAssistantPanel = false
+                    showBrowserPanel = true
+                    hasOpenedBrowser = true
+                },
+                onSwitchToBrowser = {
+                    showAiAssistantPanel = false
+                    showBrowserPanel = true
+                    hasOpenedBrowser = true
+                },
+                onEmbedLinkInNote = embedLinkToActiveNote,
                 externalScope = coroutineScope,
                 panelUiState = aiPanelUiState,
-                modifier = panelModifier
+                modifier = Modifier.fillMaxSize()
             )
+                }
+            }
         }
 
         val renderEditorChrome: @Composable BoxScope.() -> Unit = {
@@ -841,9 +940,13 @@ fun NoteEditorScreen(
                 leftSubject = leftState.subject,
                 leftCanvasType = leftState.canvasType,
                 leftPaperStyle = leftState.paperStyle,
+                leftPaperColor = leftState.paperColor,
+                leftPaperLineSpacing = leftState.paperLineSpacing,
                 leftCurrentPage = leftState.currentPageIndex + 1,
                 leftTotalPages = leftState.totalPages,
                 onLeftChangePaperStyle = { leftState.updatePaperStyle(it) },
+                onLeftChangePaperColor = { leftState.updatePaperColor(it) },
+                onLeftChangePaperLineSpacing = { leftState.updatePaperLineSpacing(it) },
                 onLeftEditLink = { showEditNoteLinkDialog = true },
                 rightNoteId = rightState?.note?.id,
                 rightTitle = rightState?.noteTitle,
@@ -929,7 +1032,22 @@ fun NoteEditorScreen(
                 },
                 isAiAssistantOpen = showAiAssistantPanel,
                 onToggleAiAssistant = {
-                    showAiAssistantPanel = !showAiAssistantPanel
+                    if (showAiAssistantPanel) {
+                        showAiAssistantPanel = false
+                    } else {
+                        showBrowserPanel = false
+                        showAiAssistantPanel = true
+                    }
+                },
+                isBrowserOpen = showBrowserPanel,
+                onToggleBrowser = {
+                    if (showBrowserPanel) {
+                        showBrowserPanel = false
+                    } else {
+                        showAiAssistantPanel = false
+                        showBrowserPanel = true
+                        hasOpenedBrowser = true
+                    }
                 },
                 isHandbookOpen = showHandbookWindow,
                 onToggleHandbook = {
@@ -1117,6 +1235,7 @@ fun NoteEditorScreen(
                                     math3DInitialEquation = eq
                                     showMath3DDialog = true
                                 },
+                                onOpenInBrowser = openUrlInStudyBrowser,
                                 rulerState = rulerState,
                                 onUpdateRulerState = { rulerState = it },
                                 audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
@@ -1144,8 +1263,8 @@ fun NoteEditorScreen(
             if (showAnimatedDockedSplit) {
                 BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     val totalWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                    val safeAiWeight = animatedAiSplitRatio.coerceIn(0.001f, 0.58f)
-                    val safeLeftWeight = (1f - safeAiWeight).coerceIn(0.42f, 0.999f)
+                    val safeAiWeight = animatedAiSplitRatio.coerceIn(0.001f, 0.68f)
+                    val safeLeftWeight = (1f - safeAiWeight).coerceIn(0.32f, 0.999f)
                     val panelProgress = (animatedAiSplitRatio / aiSplitRatio.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
                     Row(modifier = Modifier.fillMaxSize().clipToBounds()) {
                         Box(
@@ -1157,11 +1276,11 @@ fun NoteEditorScreen(
                             renderPrimaryPane(Modifier.fillMaxSize())
                             renderEditorChrome()
                         }
-                        // Draggable Split Divider (Full-height Notability-style)
+                        // Draggable Split Divider (Wide touch target + clear grip pill)
                         if (animatedAiSplitRatio > 0.05f) {
                             Box(
                                 modifier = Modifier
-                                    .width(10.dp)
+                                    .width(22.dp)
                                     .fillMaxHeight()
                                     .background(LernspaceSurfaceCard)
                                     .pointerInput(totalWidthPx) {
@@ -1172,11 +1291,11 @@ fun NoteEditorScreen(
                                         ) { change, dragAmount ->
                                             change.consume()
                                             aiSplitRatio = (aiSplitRatio - dragAmount.x / totalWidthPx)
-                                                .coerceIn(0.28f, 0.58f)
+                                                .coerceIn(0.26f, 0.68f)
                                         }
                                     }
                                     .pointerInput(Unit) {
-                                        detectTapGestures(onDoubleTap = { aiSplitRatio = 0.40f })
+                                        detectTapGestures(onDoubleTap = { aiSplitRatio = 0.42f })
                                     },
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1186,13 +1305,23 @@ fun NoteEditorScreen(
                                         .fillMaxHeight()
                                         .background(LernspaceBorder)
                                 )
-                                Box(
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isDraggingAiSplit) AccentBlue else Color(0xFFE2E8F0),
+                                    shadowElevation = 2.dp,
                                     modifier = Modifier
-                                        .width(4.dp)
-                                        .height(36.dp)
-                                        .clip(RoundedCornerShape(2.dp))
-                                        .background(Color(0xFFCBD5E1))
-                                )
+                                        .width(14.dp)
+                                        .height(54.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DragIndicator,
+                                            contentDescription = "Geser ukuran panel",
+                                            tint = if (isDraggingAiSplit) Color.White else Color(0xFF64748B),
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                         Box(
@@ -1289,6 +1418,7 @@ fun NoteEditorScreen(
                                         math3DInitialEquation = eq
                                         showMath3DDialog = true
                                     },
+                                    onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
                                     audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
@@ -1402,6 +1532,7 @@ fun NoteEditorScreen(
                                         math3DInitialEquation = eq
                                         showMath3DDialog = true
                                     },
+                                    onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
                                     audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
@@ -1959,7 +2090,7 @@ fun NoteEditorScreen(
 
         // ── Expanded Fullscreen / Dual-Note Fallback AI & Learn Panel ──
         AnimatedVisibility(
-            visible = showAiAssistantPanel && !isAiDockedSplit,
+            visible = isRightPaneOpen && !isAiDockedSplit,
             enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
             exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
             modifier = Modifier

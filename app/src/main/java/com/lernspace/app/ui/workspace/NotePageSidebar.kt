@@ -270,7 +270,7 @@ private fun renderPageThumbnailBitmap(
 
     val scale = targetWidth.toFloat() / CanvasConstants.PAGE_WIDTH
     if (!transparentBackground) {
-        val isWarm = paperStyle == PaperStyle.WARM_CREAM
+        val isWarm = false
         val bgColor = when {
             isDarkPaper && isWarm -> android.graphics.Color.rgb(28, 25, 20)
             isDarkPaper -> android.graphics.Color.rgb(15, 23, 42)
@@ -353,14 +353,6 @@ private fun renderPageThumbnailBitmap(
                 var y = headerY + spacing
                 while (y < summaryY - 2f) {
                     canvas.drawLine(cueX, y, targetWidth.toFloat(), y, linePaint)
-                    y += spacing
-                }
-            }
-            PaperStyle.WARM_CREAM -> {
-                val spacing = CanvasConstants.RULED_LINE_SPACING * scale
-                var y = CanvasConstants.RULED_FIRST_LINE_Y * scale
-                while (y < targetHeight - 2f) {
-                    canvas.drawLine(0f, y, targetWidth.toFloat(), y, linePaint)
                     y += spacing
                 }
             }

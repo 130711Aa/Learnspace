@@ -58,6 +58,7 @@ import com.lernspace.app.data.local.RestorePointType
 import com.lernspace.app.data.local.ShapeSnapSensitivity
 import com.lernspace.app.data.local.TouchInputMode
 import com.lernspace.app.ui.theme.*
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -739,6 +740,7 @@ private fun ThemeOptionCard(
 @Composable
 internal fun WorkspaceDefaultsSection() {
     val currentPaper = AppSettingsManager.defaultPaperStyle
+    val currentPaperColor = AppSettingsManager.defaultPaperColor
 
     Column(verticalArrangement = Arrangement.spacedBy(24.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -794,7 +796,6 @@ internal fun WorkspaceDefaultsSection() {
                                         PaperStyle.BLANK -> "Kertas putih polos bebas coret untuk sketsa dan gambar konsep"
                                         PaperStyle.DOTTED -> "Pola titik-titik rapi fleksibel untuk bullet journaling"
                                         PaperStyle.CORNELL -> "Layout Cornell (kolom kata kunci, catatan utama, dan ringkasan)"
-                                        PaperStyle.WARM_CREAM -> "Kertas krem hangat bergaris yang nyaman di mata untuk baca lama"
                                     },
                                     fontSize = 11.sp,
                                     color = LernspaceTextSecondary

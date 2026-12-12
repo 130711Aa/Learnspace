@@ -15,6 +15,7 @@ import com.lernspace.app.ui.theme.AccentBlue
 import com.lernspace.app.ui.theme.AccentTeal
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NoteUiModel
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -75,6 +76,7 @@ object AcademicWorkspaceState {
         subject: SubjectUi,
         topic: TopicUi,
         paperStyle: PaperStyle = AppSettingsManager.defaultPaperStyle,
+        paperColor: PaperColor = AppSettingsManager.defaultPaperColor,
         canvasType: NoteCanvasType = NoteCanvasType.PAGED_NOTE,
         isDarkPaper: Boolean = false,
         customTitle: String? = null
@@ -91,6 +93,7 @@ object AcademicWorkspaceState {
             topicName = topic.title,
             canvasType = canvasType,
             paperStyle = paperStyle,
+            paperColor = paperColor,
             isDarkPaper = isDarkPaper,
             isScratchpad = false
         )
@@ -116,7 +119,7 @@ object AcademicWorkspaceState {
             subjectId = subject?.id,
             topicId = if (subject != null) topic?.id else null,
             topicName = if (subject != null) topic?.title else null,
-            folderId = if (subject != null && topic == null) folderId else null,
+            folderId = if (topic == null) folderId else null,
             isScratchpad = isUnlinkedScratch
         )
         notes[idx] = updated
@@ -127,13 +130,19 @@ object AcademicWorkspaceState {
         return updated
     }
 
-    fun createScratchpad(title: String = "Untitled Scratchpad"): NoteUiModel {
+    fun createScratchpad(
+        title: String = "Untitled Scratchpad",
+        paperStyle: PaperStyle = AppSettingsManager.defaultPaperStyle,
+        paperColor: PaperColor = AppSettingsManager.defaultPaperColor
+    ): NoteUiModel {
         val newNote = NoteUiModel(
             id = UUID.randomUUID().toString(),
             title = title,
             subject = "Quick Scratchpad",
             date = "Just now",
             snippet = "Freeform scratchpad for quick formulas, thoughts, or whiteboard sketch...",
+            paperStyle = paperStyle,
+            paperColor = paperColor,
             isScratchpad = true
         )
         notes.add(0, newNote)

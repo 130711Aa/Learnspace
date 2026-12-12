@@ -680,11 +680,13 @@ fun MimoAgentScreen(
                                             }
                                         }
 
-                                        MarkdownLatexContent(
-                                            markdown = msg.content,
-                                            baseFontSize = 14.sp,
-                                            textColor = LernspaceTextPrimary
-                                        )
+                                        androidx.compose.foundation.text.selection.SelectionContainer {
+                                            MarkdownLatexContent(
+                                                markdown = msg.content,
+                                                baseFontSize = 14.sp,
+                                                textColor = LernspaceTextPrimary
+                                            )
+                                        }
 
                                         // Inline Action Preview Cards
                                         msg.actions.forEach { action ->

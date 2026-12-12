@@ -39,8 +39,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lernspace.app.core.ai.GeminiApiClient
 import com.lernspace.app.core.ai.GeneratedFlashcard
+import com.lernspace.app.core.ai.agent.AgentActionStatus
+import com.lernspace.app.core.ai.agent.MimoAgentMessage
+import com.lernspace.app.core.ai.agent.MimoAgentOrchestrator
+import com.lernspace.app.core.ai.agent.MimoAgentTools
+import com.lernspace.app.core.ai.agent.MimoAutonomyMode
+import com.lernspace.app.core.ai.agent.PendingAgentAction
 import com.lernspace.app.core.mimolab.MimoEnginePresets
 import com.lernspace.app.core.mimolab.MimoLabActiveSession
+import com.lernspace.app.ui.agent.AgentActionPreviewCard
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.components.MarkdownLatexContent
 import kotlinx.coroutines.Job
@@ -145,6 +152,11 @@ fun AiAssistantSidePanel(
     onQuickActionHandled: (() -> Unit)? = null,
     pendingImagePrompt: PendingMimoImagePrompt? = null,
     onImagePromptHandled: (() -> Unit)? = null,
+    pendingBrowserPrompt: String? = null,
+    onBrowserPromptHandled: (() -> Unit)? = null,
+    onOpenBrowser: ((String) -> Unit)? = null,
+    onSwitchToBrowser: (() -> Unit)? = null,
+    onEmbedLinkInNote: ((url: String, title: String, snippet: String) -> Unit)? = null,
     externalScope: kotlinx.coroutines.CoroutineScope? = null,
     panelUiState: NoteAiPanelUiState = remember(noteId) { NoteAiPanelUiState() },
     audioController: com.lernspace.app.core.audio.NoteAudioController? = null,
@@ -172,6 +184,11 @@ fun AiAssistantSidePanel(
     var currentSnapshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isCapturingSnapshot by remember { mutableStateOf(false) }
     var hasFreshManualSnapshot by remember { mutableStateOf(false) }
+    var isAgentMode by remember { mutableStateOf(true) }
+    var autonomyMode by remember { mutableStateOf(MimoAutonomyMode.REVIEW_FOR_ME) }
+    var showAutonomyMenu by remember { mutableStateOf(false) }
+    var applyingActionId by remember { mutableStateOf<String?>(null) }
+    var agentProgressText by remember { mutableStateOf("") }
 
     val clipboard = remember { context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager }
 
@@ -315,42 +332,92 @@ fun AiAssistantSidePanel(
                     emptyList()
                 }
 
-                val result = GeminiApiClient.streamChat(
-                    systemPrompt = ASSISTANT_SYSTEM_PROMPT,
-                    history = history,
-                    newUserPrompt = effectiveUserPrompt,
-                    newImages = imagesToSend,
-                    thinkingBudget = if (isFollowUpChat) 0 else 256,
-                    maxOutputTokens = 8192
-                ) { partialText ->
-                    val idx = messages.indexOfFirst { it.id == modelMessageId }
-                    if (idx != -1) {
-                        val parsedCards = AiChatMessage.parseFlashcardsIfPresent(partialText)
-                        messages[idx] = messages[idx].copy(
-                            content = partialText,
-                            isStreaming = true,
-                            flashcards = parsedCards
+                val result = if (isAgentMode && overrideActionPrompt == null) {
+                    agentProgressText = "Mimo Agent sedang berpikir..."
+                    val agentHistory = history.map { MimoAgentMessage(role = it.role, content = it.text) }
+                    val pageContextText = onExtractPageText()
+                    val activeCtx = buildString {
+                        append("Catatan: $noteTitle | Subjek: $subject | Media: $canvasTypeTitle | Halaman: $currentPage/$totalPages\n")
+                        if (pageContextText.isNotBlank()) {
+                            append(pageContextText)
+                        }
+                    }
+                    val turnRes = MimoAgentOrchestrator.runTurn(
+                        context = context,
+                        userPrompt = promptToSend,
+                        history = agentHistory,
+                        autonomyMode = autonomyMode,
+                        activeNoteContext = activeCtx,
+                        images = imagesToSend,
+                        onProgress = { step -> agentProgressText = step },
+                        onInsertToActiveNote = { textToInsert -> onInsertToNote(textToInsert) },
+                        onOpenBrowser = onOpenBrowser,
+                        onEmbedLinkInNote = onEmbedLinkInNote
+                    )
+                    agentProgressText = ""
+                    val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                    if (finalIdx != -1) {
+                        turnRes.fold(
+                            onSuccess = { out ->
+                                val parsedCards = AiChatMessage.parseFlashcardsIfPresent(out.reply)
+                                messages[finalIdx] = messages[finalIdx].copy(
+                                    content = out.reply,
+                                    isStreaming = false,
+                                    flashcards = parsedCards,
+                                    usedTools = out.usedTools,
+                                    agentActions = out.actions
+                                )
+                            },
+                            onFailure = { err ->
+                                messages[finalIdx] = messages[finalIdx].copy(
+                                    content = "❌ ${err.message ?: "Terjadi kesalahan saat menghubungi Mimo Agent."}",
+                                    isStreaming = false,
+                                    hasError = true
+                                )
+                            }
                         )
+                    }
+                    Result.success("")
+                } else {
+                    GeminiApiClient.streamChat(
+                        systemPrompt = ASSISTANT_SYSTEM_PROMPT,
+                        history = history,
+                        newUserPrompt = effectiveUserPrompt,
+                        newImages = imagesToSend,
+                        thinkingBudget = if (isFollowUpChat) 0 else 256,
+                        maxOutputTokens = 8192
+                    ) { partialText ->
+                        val idx = messages.indexOfFirst { it.id == modelMessageId }
+                        if (idx != -1) {
+                            val parsedCards = AiChatMessage.parseFlashcardsIfPresent(partialText)
+                            messages[idx] = messages[idx].copy(
+                                content = partialText,
+                                isStreaming = true,
+                                flashcards = parsedCards
+                            )
+                        }
                     }
                 }
 
-                val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
-                if (finalIdx != -1) {
-                    if (result.isSuccess) {
-                        val finalText = result.getOrNull() ?: messages[finalIdx].content
-                        val parsedCards = AiChatMessage.parseFlashcardsIfPresent(finalText)
-                        messages[finalIdx] = messages[finalIdx].copy(
-                            content = finalText,
-                            isStreaming = false,
-                            flashcards = parsedCards
-                        )
-                    } else {
-                        val err = result.exceptionOrNull()?.message ?: "Terjadi kesalahan saat menghubungi AI."
-                        messages[finalIdx] = messages[finalIdx].copy(
-                            content = "❌ $err",
-                            isStreaming = false,
-                            hasError = true
-                        )
+                if (!isAgentMode || overrideActionPrompt != null) {
+                    val finalIdx = messages.indexOfFirst { it.id == modelMessageId }
+                    if (finalIdx != -1) {
+                        if (result.isSuccess) {
+                            val finalText = result.getOrNull() ?: messages[finalIdx].content
+                            val parsedCards = AiChatMessage.parseFlashcardsIfPresent(finalText)
+                            messages[finalIdx] = messages[finalIdx].copy(
+                                content = finalText,
+                                isStreaming = false,
+                                flashcards = parsedCards
+                            )
+                        } else {
+                            val err = result.exceptionOrNull()?.message ?: "Terjadi kesalahan saat menghubungi AI."
+                            messages[finalIdx] = messages[finalIdx].copy(
+                                content = "❌ $err",
+                                isStreaming = false,
+                                hasError = true
+                            )
+                        }
                     }
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -503,6 +570,16 @@ fun AiAssistantSidePanel(
         }
     }
 
+    LaunchedEffect(pendingBrowserPrompt) {
+        pendingBrowserPrompt?.let { prompt ->
+            setActiveTab(0)
+            if (!isGenerating && prompt.isNotBlank()) {
+                sendMessage(prompt)
+            }
+            onBrowserPromptHandled?.invoke()
+        }
+    }
+
     Surface(
         modifier = modifier.fillMaxSize(),
         color = LernspaceSurfaceCard,
@@ -573,7 +650,59 @@ fun AiAssistantSidePanel(
 
                 Spacer(modifier = Modifier.weight(1f))
 
+                if (onSwitchToBrowser != null) {
+                    IconButton(
+                        onClick = onSwitchToBrowser,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Language,
+                            contentDescription = "Buka Study Browser",
+                            tint = AccentBlue,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
                 if (activePanelTab == 0) {
+                    // Agentic Mode Toggle Pill
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (isAgentMode) AccentBlue.copy(alpha = 0.12f) else LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, if (isAgentMode) AccentBlue.copy(alpha = 0.4f) else LernspaceBorder),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                isAgentMode = !isAgentMode
+                                Toast.makeText(
+                                    context,
+                                    if (isAgentMode) "Mode Agentic aktif (bisa akses workspace & aksi)" else "Mode Chat Vision standar",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Bolt,
+                                contentDescription = "Toggle Agent Mode",
+                                tint = if (isAgentMode) AccentBlue else LernspaceTextSecondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Text(
+                                text = if (isAgentMode) "Agent" else "Chat",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAgentMode) AccentBlue else LernspaceTextSecondary,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
                     // Toggle Visual Page Snapshot
                     IconButton(
                         onClick = {
@@ -769,6 +898,44 @@ fun AiAssistantSidePanel(
                         noteTitle = noteTitle,
                         currentPage = currentPage,
                         isDarkTheme = isDarkTheme,
+                        streamingStatusText = agentProgressText,
+                        applyingActionId = applyingActionId,
+                        onApproveAction = { action ->
+                            applyingActionId = action.id
+                            coroutineScope.launch {
+                                val res = MimoAgentTools.executePendingAction(
+                                    context = context,
+                                    action = action,
+                                    onInsertToActiveNote = { textToInsert -> onInsertToNote(textToInsert) },
+                                    onOpenBrowser = onOpenBrowser,
+                                    onEmbedLinkInNote = onEmbedLinkInNote
+                                )
+                                applyingActionId = null
+                                val updatedAction = res.fold(
+                                    onSuccess = { m -> action.copy(status = AgentActionStatus.APPLIED, resultMessage = m) },
+                                    onFailure = { e -> action.copy(status = AgentActionStatus.FAILED, resultMessage = e.message ?: "Gagal") }
+                                )
+                                val mIdx = messages.indexOfFirst { it.id == msg.id }
+                                if (mIdx != -1) {
+                                    messages[mIdx] = messages[mIdx].copy(
+                                        agentActions = messages[mIdx].agentActions.map { a ->
+                                            if (a.id == action.id) updatedAction else a
+                                        }
+                                    )
+                                }
+                            }
+                        },
+                        onCancelAction = { action ->
+                            val mIdx = messages.indexOfFirst { it.id == msg.id }
+                            if (mIdx != -1) {
+                                messages[mIdx] = messages[mIdx].copy(
+                                    agentActions = messages[mIdx].agentActions.map { a ->
+                                        if (a.id == action.id) a.copy(status = AgentActionStatus.CANCELLED) else a
+                                    }
+                                )
+                            }
+                        },
+                        onOpenBrowser = onOpenBrowser,
                         onCopy = {
                             clipboard.setPrimaryClip(ClipData.newPlainText("AI Assistant", msg.displayContent))
                             Toast.makeText(context, "Teks disalin ke clipboard", Toast.LENGTH_SHORT).show()
@@ -794,7 +961,7 @@ fun AiAssistantSidePanel(
                         .fillMaxWidth()
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     OutlinedTextField(
                         value = inputText,
@@ -846,6 +1013,73 @@ fun AiAssistantSidePanel(
                         modifier = Modifier.weight(1f)
                     )
 
+                    if (isAgentMode) {
+                        Box {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { showAutonomyMenu = true }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Shield,
+                                    contentDescription = null,
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = autonomyMode.shortLabel,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = LernspaceTextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Pilih Level Kebebasan",
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showAutonomyMenu,
+                                onDismissRequest = { showAutonomyMenu = false },
+                                containerColor = Color.White
+                            ) {
+                                MimoAutonomyMode.entries.forEach { mode ->
+                                    val isSel = mode == autonomyMode
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column(modifier = Modifier.widthIn(max = 240.dp)) {
+                                                Text(
+                                                    text = mode.label,
+                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSel) AccentBlue else LernspaceTextPrimary,
+                                                    fontSize = 13.sp
+                                                )
+                                                Text(
+                                                    text = mode.description,
+                                                    fontSize = 11.sp,
+                                                    color = LernspaceTextSecondary
+                                                )
+                                            }
+                                        },
+                                        trailingIcon = if (isSel) {
+                                            { Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) }
+                                        } else null,
+                                        onClick = {
+                                            showAutonomyMenu = false
+                                            autonomyMode = mode
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
                     if (isGenerating) {
                         FilledIconButton(
                             onClick = {
@@ -893,6 +1127,11 @@ private fun ChatMessageItem(
     noteTitle: String,
     currentPage: Int,
     isDarkTheme: Boolean,
+    streamingStatusText: String = "",
+    applyingActionId: String? = null,
+    onApproveAction: (PendingAgentAction) -> Unit = {},
+    onCancelAction: (PendingAgentAction) -> Unit = {},
+    onOpenBrowser: ((String) -> Unit)? = null,
     onCopy: () -> Unit,
     onInsertToNote: () -> Unit,
     onSaveAsNewNote: ((title: String, content: String) -> Unit)?,
@@ -1047,23 +1286,80 @@ private fun ChatMessageItem(
 
                 Spacer(Modifier.height(8.dp))
 
+                if (message.usedTools.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(bottom = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        message.usedTools.forEach { tool ->
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = AccentBlue.copy(alpha = 0.08f),
+                                border = BorderStroke(0.5.dp, AccentBlue.copy(alpha = 0.25f))
+                            ) {
+                                Text(
+                                    text = tool,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = AccentBlue,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Content (Markdown + KaTeX LaTeX)
                 val cleanText = message.displayContent
                 if (cleanText.isNotBlank()) {
-                    MarkdownLatexContent(
-                        markdown = cleanText,
-                        baseFontSize = 13.sp,
-                        textColor = LernspaceTextPrimary,
-                        accentColor = AccentBlue,
-                        isDarkSurface = isDarkTheme,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    val fallbackUriHandler = androidx.compose.ui.platform.LocalUriHandler.current
+                    val studyUriHandler = remember(onOpenBrowser, fallbackUriHandler) {
+                        object : androidx.compose.ui.platform.UriHandler {
+                            override fun openUri(uri: String) {
+                                if (onOpenBrowser != null && (uri.startsWith("http://") || uri.startsWith("https://"))) {
+                                    com.lernspace.app.ui.workspace.browser.StudyBrowserState.openUrl(uri, openInNewTab = true)
+                                    onOpenBrowser(uri)
+                                } else {
+                                    fallbackUriHandler.openUri(uri)
+                                }
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(androidx.compose.ui.platform.LocalUriHandler provides studyUriHandler) {
+                        androidx.compose.foundation.text.selection.SelectionContainer {
+                            MarkdownLatexContent(
+                                markdown = cleanText,
+                                baseFontSize = 13.sp,
+                                textColor = LernspaceTextPrimary,
+                                accentColor = AccentBlue,
+                                isDarkSurface = isDarkTheme,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 } else if (message.isStreaming) {
                     Text(
-                        text = "Menganalisis halaman dan menyiapkan jawaban...",
+                        text = streamingStatusText.ifBlank { "Menganalisis halaman dan menyiapkan jawaban..." },
                         fontSize = 12.5.sp,
                         color = LernspaceTextSecondary
                     )
+                }
+
+                if (message.agentActions.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        message.agentActions.forEach { action ->
+                            AgentActionPreviewCard(
+                                action = action,
+                                isApplying = applyingActionId == action.id,
+                                onApprove = { onApproveAction(action) },
+                                onCancel = { onCancelAction(action) }
+                            )
+                        }
+                    }
                 }
 
                 // Mimo Lab Simulation Recommendation Card

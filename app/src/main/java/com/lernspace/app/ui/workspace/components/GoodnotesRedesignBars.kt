@@ -78,6 +78,7 @@ import com.lernspace.app.ui.workspace.model.GeometricShapeType
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NoteTool
 import com.lernspace.app.ui.workspace.model.NoteUiModel
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.ui.workspace.model.PenBrushType
 import kotlin.math.roundToInt
@@ -373,6 +374,8 @@ fun GoodnotesNavigationBar(
     onTogglePageSidebar: () -> Unit,
     isAiAssistantOpen: Boolean,
     onToggleAiAssistant: () -> Unit,
+    isBrowserOpen: Boolean = false,
+    onToggleBrowser: () -> Unit = {},
     isHandbookOpen: Boolean = false,
     onToggleHandbook: () -> Unit = {},
     isReadOnlyMode: Boolean,
@@ -403,7 +406,11 @@ fun GoodnotesNavigationBar(
     onExportPdf: () -> Unit,
     leftCanvasType: NoteCanvasType,
     leftPaperStyle: PaperStyle,
+    leftPaperColor: PaperColor = PaperColor.SOFT_WHITE,
+    leftPaperLineSpacing: Float = 60f,
     onLeftChangePaperStyle: (PaperStyle) -> Unit,
+    onLeftChangePaperColor: (PaperColor) -> Unit = {},
+    onLeftChangePaperLineSpacing: (Float) -> Unit = {},
     onEditNoteInfo: () -> Unit,
     onClearAll: () -> Unit,
     currentPage: Int = 1,
@@ -419,6 +426,8 @@ fun GoodnotesNavigationBar(
     var showOverflowTools by remember { mutableStateOf(false) }
     var showAccessoriesMenu by remember { mutableStateOf(false) }
     var showAddPageMenu by remember { mutableStateOf(false) }
+    var showPaperStyleMenu by remember { mutableStateOf(false) }
+    var showLineSpacingMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
 
     Surface(
@@ -435,8 +444,8 @@ fun GoodnotesNavigationBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ── LEFT SECTION: Sidebar (hidden in Document mode) ──
-            if (!isDocMode) {
+            // ── LEFT SECTION: Sidebar (hidden in Document & Scratchpad mode) ──
+            if (!isDocMode && leftCanvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -770,12 +779,92 @@ fun GoodnotesNavigationBar(
                     }
                 }
 
+                // Paper Style Picker (Scratchpad mode)
+                if (leftCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (showPaperStyleMenu) NotabilityActivePillBg else Color.Transparent)
+                                .then(
+                                    if (showPaperStyleMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
+                                    else Modifier
+                                )
+                                .clickable { showPaperStyleMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GridOn,
+                                contentDescription = "Tipe Kertas Scratchpad",
+                                tint = if (showPaperStyleMenu) AccentBlue else NotabilityBarIcon,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showPaperStyleMenu,
+                            onDismissRequest = { showPaperStyleMenu = false },
+                            containerColor = Color.White
+                        ) {
+                            Text(
+                                text = "Jenis Kertas Scratchpad",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            PaperStyle.values().forEach { style ->
+                                val isSelected = style == leftPaperStyle
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = style.displayName,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) AccentBlue else LernspaceDark
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (isSelected) {
+                                            Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        onLeftChangePaperStyle(style)
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                            PaperColorControlSection(
+                                paperColor = leftPaperColor,
+                                onPaperColorChange = onLeftChangePaperColor
+                            )
+                            if (leftPaperStyle != PaperStyle.BLANK) {
+                                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                                LineSpacingControlSection(
+                                    spacing = leftPaperLineSpacing,
+                                    onSpacingChange = onLeftChangePaperLineSpacing
+                                )
+                            }
+                        }
+                    }
+                }
+
                 // Handbook (Periodic Table & Formulas)
                 NavBarIconButton(
                     icon = Icons.Filled.AutoStories,
                     contentDescription = "Handbook",
                     isActive = isHandbookOpen,
                     onClick = onToggleHandbook
+                )
+
+                // Study Browser
+                NavBarIconButton(
+                    icon = Icons.Filled.Language,
+                    contentDescription = "Study Browser",
+                    isActive = isBrowserOpen,
+                    onClick = onToggleBrowser
                 )
 
                 // Mimo AI
@@ -834,40 +923,101 @@ fun GoodnotesNavigationBar(
                         containerColor = Color.White
                     ) {
                         if (!isDocMode) {
-                            Text(
-                                text = "Page $currentPage",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64748B),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        if (isCurrentPageBookmarked) "Bookmarked" else "Bookmark Page",
-                                        fontSize = 13.sp,
-                                        fontWeight = if (isCurrentPageBookmarked) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark
-                                    )
-                                },
-                                leadingIcon = {
-                                    Icon(
-                                        painter = painterResource(R.drawable.ic_fn_bookmark),
-                                        contentDescription = "Bookmark Page",
-                                        tint = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                },
-                                trailingIcon = {
-                                    if (isCurrentPageBookmarked) {
-                                        Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                            if (leftCanvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
+                                Text(
+                                    text = "Page $currentPage",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (isCurrentPageBookmarked) "Bookmarked" else "Bookmark Page",
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isCurrentPageBookmarked) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            painter = painterResource(R.drawable.ic_fn_bookmark),
+                                            contentDescription = "Bookmark Page",
+                                            tint = if (isCurrentPageBookmarked) AccentBlue else LernspaceDark,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (isCurrentPageBookmarked) {
+                                            Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        onToggleBookmark()
                                     }
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    onToggleBookmark()
-                                }
-                            )
+                                )
+                            } else {
+                                Text(
+                                    text = "Scratchpad",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF64748B),
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            "Tipe Kertas: ${leftPaperStyle.displayName}",
+                                            fontSize = 13.sp,
+                                            color = LernspaceDark
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.GridOn,
+                                            contentDescription = "Tipe Kertas",
+                                            tint = AccentBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showPaperStyleMenu = true
+                                    }
+                                )
+                            }
+                            if (leftCanvasType != NoteCanvasType.INFINITE_SCRATCHPAD &&
+                                leftCanvasType != NoteCanvasType.PDF_DOCUMENT
+                            ) {
+                                DropdownMenuItem(
+                                    text = {
+                                        val desc = if (leftPaperStyle != PaperStyle.BLANK) {
+                                            "${leftPaperColor.displayName} · ${leftPaperLineSpacing.toInt()}dp"
+                                        } else {
+                                            leftPaperColor.displayName
+                                        }
+                                        Text(
+                                            "Warna & Spasi Kertas ($desc)",
+                                            fontSize = 13.sp,
+                                            color = LernspaceDark
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Filled.FormatLineSpacing,
+                                            contentDescription = "Warna & Spasi Kertas",
+                                            tint = AccentBlue,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showMoreMenu = false
+                                        showLineSpacingMenu = true
+                                    }
+                                )
+                            }
                             if (canAddPage) {
                                 DropdownMenuItem(
                                     text = { Text("Duplicate Page", fontSize = 13.sp, color = LernspaceDark) },
@@ -1004,11 +1154,172 @@ fun GoodnotesNavigationBar(
                             )
                         }
                     }
+
+                    DropdownMenu(
+                        expanded = showLineSpacingMenu,
+                        onDismissRequest = { showLineSpacingMenu = false },
+                        containerColor = Color.White
+                    ) {
+                        PaperColorControlSection(
+                            paperColor = leftPaperColor,
+                            onPaperColorChange = onLeftChangePaperColor
+                        )
+                        if (leftPaperStyle != PaperStyle.BLANK) {
+                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                            LineSpacingControlSection(
+                                spacing = leftPaperLineSpacing,
+                                onSpacingChange = onLeftChangePaperLineSpacing
+                            )
+                        }
+                    }
                 }
             }
         }
         HorizontalDivider(thickness = 1.dp, color = NotabilityBarOutline)
         }
+    }
+}
+
+@Composable
+private fun PaperColorControlSection(
+    paperColor: PaperColor,
+    onPaperColorChange: (PaperColor) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .width(236.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text(
+            text = "Warna Kertas",
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Bold,
+            color = Color(0xFF64748B)
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            PaperColor.values().forEach { option ->
+                val isSelected = option == paperColor
+                val swatchColor = if (option == PaperColor.WARM_CREAM) Color(0xFFFDF8EC) else Color(0xFFFCFCFD)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) AccentBlue.copy(alpha = 0.12f) else Color(0xFFF1F5F9),
+                    border = BorderStroke(1.dp, if (isSelected) AccentBlue else Color(0xFFE2E8F0)),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onPaperColorChange(option) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(13.dp)
+                                .clip(CircleShape)
+                                .background(swatchColor)
+                                .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+                        )
+                        Text(
+                            text = option.displayName,
+                            fontSize = 11.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) AccentBlue else LernspaceDark,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LineSpacingControlSection(
+    spacing: Float,
+    onSpacingChange: (Float) -> Unit
+) {
+    val presets = listOf(
+        "Rapat" to 44f,
+        "Normal" to 60f,
+        "Lebar" to 80f
+    )
+    Column(
+        modifier = Modifier
+            .width(236.dp)
+            .padding(horizontal = 14.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = "Spasi Garis / Grid",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF64748B)
+            )
+            Text(
+                text = "${spacing.toInt()}dp",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AccentBlue
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            presets.forEach { (label, presetValue) ->
+                val isSelected = kotlin.math.abs(spacing - presetValue) < 3f
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isSelected) AccentBlue.copy(alpha = 0.12f) else Color(0xFFF1F5F9),
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) AccentBlue else Color(0xFFE2E8F0)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onSpacingChange(presetValue) }
+                ) {
+                    Box(
+                        modifier = Modifier.padding(vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSelected) AccentBlue else LernspaceDark
+                        )
+                    }
+                }
+            }
+        }
+
+        Slider(
+            value = spacing.coerceIn(36f, 96f),
+            onValueChange = onSpacingChange,
+            valueRange = 36f..96f,
+            colors = SliderDefaults.colors(
+                thumbColor = AccentBlue,
+                activeTrackColor = AccentBlue,
+                inactiveTrackColor = Color(0xFFE2E8F0)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(28.dp)
+        )
     }
 }
 

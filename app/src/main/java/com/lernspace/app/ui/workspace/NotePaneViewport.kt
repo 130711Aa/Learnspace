@@ -292,6 +292,7 @@ internal fun NotePaneViewport(
     onActivate: () -> Unit,
     onOpenGraph: (String) -> Unit = {},
     onOpen3DLab: (String?) -> Unit = {},
+    onOpenInBrowser: (String) -> Unit = {},
     rulerState: RulerState = RulerState(),
     onUpdateRulerState: (RulerState) -> Unit = {},
     onAutoSelectPen: () -> Unit = { AppSettingsManager.updateActiveTool(NoteTool.PEN) },
@@ -1146,9 +1147,17 @@ internal fun NotePaneViewport(
                                         worldDownY in (badgeY - pad)..(badgeY + pad)
                                 }
                             } || state.interactiveModules.any { mod ->
-                                val pad = 16f / state.scale
-                                worldDownX in (mod.x - pad)..(mod.x + mod.width + pad) &&
+                                val pad = if (mod.isSelected) with(density) { 28.dp.toPx() } / state.scale else 16f / state.scale
+                                val hitBody = worldDownX in (mod.x - pad)..(mod.x + mod.width + pad) &&
                                     worldDownY in (mod.y - pad)..(mod.y + mod.height + pad)
+                                val hitTopPill = if (mod.isSelected) {
+                                    val pillHeight = with(density) { 64.dp.toPx() } / state.scale
+                                    val pillHalfWidth = with(density) { 185.dp.toPx() } / state.scale
+                                    val centerX = mod.x + mod.width / 2f
+                                    worldDownX in (centerX - pillHalfWidth)..(centerX + pillHalfWidth) &&
+                                        worldDownY in (mod.y - pillHeight)..mod.y
+                                } else false
+                                hitBody || hitTopPill
                             }
                         }
 
@@ -1275,18 +1284,40 @@ internal fun NotePaneViewport(
                                             }
                                         }
                                     }
-                                    if (!moved && !multiTouch && activeTool != NoteTool.TEXT) {
+                                    if (!moved && !multiTouch) {
                                         val worldDownX = (down.position.x - state.panX) / state.scale
                                         val worldDownY = (down.position.y - state.panY) / state.scale
                                         val pad = 8f / state.scale
-                                        val hitIdx = state.textBoxes.indexOfLast { tb ->
-                                            !tb.isSelected &&
-                                                worldDownX in (tb.x - pad)..(tb.x + tb.width + pad) &&
-                                                worldDownY in (tb.y - pad)..(tb.y + tb.height + pad)
-                                        }
-                                        if (hitIdx != -1) {
+                                        val hitTextIdx = if (activeTool != NoteTool.TEXT) {
+                                            state.textBoxes.indexOfLast { tb ->
+                                                !tb.isSelected && isPointInRotatedBox(
+                                                    worldDownX, worldDownY,
+                                                    tb.x, tb.y, tb.width, tb.height, tb.rotationDegrees,
+                                                    pad, pad
+                                                )
+                                            }
+                                        } else -1
+                                        val imgPad = 16f / state.scale
+                                        val hitImgIdx = if (activeTool != NoteTool.IMAGE) {
+                                            state.imageElements.indexOfLast { img ->
+                                                !img.isSelected && !img.isLocked && isPointInRotatedBox(
+                                                    worldDownX, worldDownY,
+                                                    img.x, img.y, img.width, img.height, img.rotationDegrees,
+                                                    imgPad, imgPad
+                                                )
+                                            }
+                                        } else -1
+
+                                        val textZ = if (hitTextIdx != -1) state.textBoxes[hitTextIdx].zIndex else Float.NEGATIVE_INFINITY
+                                        val imgZ = if (hitImgIdx != -1) state.imageElements[hitImgIdx].zIndex else Float.NEGATIVE_INFINITY
+
+                                        if (hitImgIdx != -1 && imgZ >= textZ) {
                                             state.deselectAll()
-                                            state.textBoxes[hitIdx] = state.textBoxes[hitIdx].copy(isSelected = true)
+                                            state.imageElements[hitImgIdx] = state.imageElements[hitImgIdx].copy(isSelected = true)
+                                            AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                                        } else if (hitTextIdx != -1) {
+                                            state.deselectAll()
+                                            state.textBoxes[hitTextIdx] = state.textBoxes[hitTextIdx].copy(isSelected = true)
                                             AppSettingsManager.updateActiveTool(NoteTool.TEXT)
                                         }
                                     }
@@ -1578,6 +1609,8 @@ internal fun NotePaneViewport(
                     totalPages = state.totalPages,
                     pageGap = CanvasConstants.PAGE_GAP,
                     isDarkPaper = state.isDarkPaper,
+                    paperColor = state.paperColor,
+                    lineSpacing = state.paperLineSpacing,
                     modifier = Modifier.fillMaxSize().clipToBounds()
                 )
 
@@ -1853,7 +1886,66 @@ internal fun NotePaneViewport(
                         mod.y + mod.height >= cullingBounds[1] && mod.y <= cullingBounds[3]
                     )
                     if (isVisible) {
-                        InteractiveGraphModule(
+                        when (mod.moduleType) {
+                            InteractiveModuleType.EMBEDDED_LINK -> {
+                                com.lernspace.app.ui.workspace.components.EmbeddedLinkModule(
+                                    module = mod,
+                                    isDarkTheme = state.isDarkPaper,
+                                    scaleProvider = { state.scale },
+                                    panXProvider = { state.panX },
+                                    panYProvider = { state.panY },
+                                    onCommitMove = { newWorldX, newWorldY ->
+                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                        if (idx != -1) {
+                                            state.pushUndoSnapshot()
+                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                                x = newWorldX,
+                                                y = newWorldY
+                                            )
+                                            state.saveActivePageData(immediate = true)
+                                        }
+                                    },
+                                    onCommitResize = { newWorldW, newWorldH ->
+                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                        if (idx != -1) {
+                                            state.pushUndoSnapshot()
+                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                                width = newWorldW,
+                                                height = newWorldH
+                                            )
+                                            state.saveActivePageData(immediate = true)
+                                        }
+                                    },
+                                    onSelect = {
+                                        state.deselectAll()
+                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                        if (idx != -1) {
+                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(isSelected = true)
+                                        }
+                                    },
+                                    onToggleLock = {
+                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                        if (idx != -1) {
+                                            state.pushUndoSnapshot()
+                                            val nowLocked = !state.interactiveModules[idx].isLocked
+                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                                isLocked = nowLocked,
+                                                isSelected = !nowLocked
+                                            )
+                                            state.saveActivePageData(immediate = true)
+                                        }
+                                    },
+                                    onDelete = {
+                                        state.pushUndoSnapshot()
+                                        state.interactiveModules.remove(mod)
+                                        state.saveActivePageData(immediate = true)
+                                    },
+                                    onOpenInBrowser = onOpenInBrowser,
+                                    modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
+                                )
+                            }
+                            InteractiveModuleType.GRAPH_SLIDER -> {
+                                InteractiveGraphModule(
                             module = mod,
                             isDarkTheme = state.isDarkPaper,
                             scaleProvider = { state.scale },
@@ -1912,6 +2004,8 @@ internal fun NotePaneViewport(
                             },
                             modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
                         )
+                            }
+                        }
                     }
                 }
             }
@@ -5116,6 +5210,8 @@ internal fun NotePaneViewport(
                             panYProvider = { -zoomBoxWorldY * zoomBoxScale },
                             isPaged = state.canvasType == NoteCanvasType.PAGED_NOTE,
                             isDarkPaper = state.isDarkPaper,
+                            paperColor = state.paperColor,
+                            lineSpacing = state.paperLineSpacing,
                             modifier = Modifier.fillMaxSize()
                         )
                         DrawingSurface(

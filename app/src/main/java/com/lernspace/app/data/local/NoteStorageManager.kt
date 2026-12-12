@@ -36,7 +36,10 @@ data class LoadedNoteContent(
     val isDarkPaper: Boolean,
     val lastOpenedPageIndex: Int = 0,
     val canvasType: String? = null,
-    val documentContent: String? = null
+    val documentContent: String? = null,
+    val paperLineSpacing: Float = 60f,
+    val paperColor: String? = null,
+    val sortOrder: Int = 0
 )
 
 /**
@@ -344,7 +347,10 @@ class NoteStorageManager(private val context: Context) {
         isDarkPaper: Boolean = false,
         lastOpenedPageIndex: Int = 0,
         canvasType: String? = null,
-        documentContent: String? = null
+        documentContent: String? = null,
+        paperLineSpacing: Float = 60f,
+        paperColor: String? = null,
+        sortOrder: Int = 0
     ) {
         synchronized(lockFor(noteId)) {
         try {
@@ -353,6 +359,9 @@ class NoteStorageManager(private val context: Context) {
             rootObj.put("updatedAt", System.currentTimeMillis())
             rootObj.put("isDarkPaper", isDarkPaper)
             rootObj.put("lastOpenedPageIndex", lastOpenedPageIndex)
+            rootObj.put("paperLineSpacing", paperLineSpacing.toDouble())
+            rootObj.put("sortOrder", sortOrder)
+            if (paperColor != null) rootObj.put("paperColor", paperColor)
             if (canvasType != null) rootObj.put("canvasType", canvasType)
             if (documentContent != null) rootObj.put("documentContent", documentContent)
 
@@ -429,6 +438,8 @@ class NoteStorageManager(private val context: Context) {
                         put("height", mod.height.toDouble())
                         put("moduleType", mod.moduleType.name)
                         put("equation", mod.equation)
+                        if (mod.title.isNotBlank()) put("title", mod.title)
+                        if (mod.subtitle.isNotBlank()) put("subtitle", mod.subtitle)
                         put("parameters", paramsObj)
                         put("isLocked", mod.isLocked)
                     }
@@ -522,13 +533,19 @@ class NoteStorageManager(private val context: Context) {
                 val lastOpened = rootObj.optInt("lastOpenedPageIndex", 0)
                 val canvasType = if (rootObj.has("canvasType")) rootObj.optString("canvasType") else null
                 val docContent = if (rootObj.has("documentContent")) rootObj.optString("documentContent") else null
+                val lineSpacing = rootObj.optDouble("paperLineSpacing", 60.0).toFloat().coerceIn(32f, 120f)
+                val paperColor = if (rootObj.has("paperColor")) rootObj.optString("paperColor") else null
+                val sortOrder = rootObj.optInt("sortOrder", 0)
                 val pages = parsePagesFromRoot(rootObj) ?: listOf(NotePageData(pageIndex = 0))
                 LoadedNoteContent(
                     pages = pages,
                     isDarkPaper = isDark,
                     lastOpenedPageIndex = lastOpened,
                     canvasType = canvasType,
-                    documentContent = docContent
+                    documentContent = docContent,
+                    paperLineSpacing = lineSpacing,
+                    paperColor = paperColor,
+                    sortOrder = sortOrder
                 )
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -641,6 +658,8 @@ class NoteStorageManager(private val context: Context) {
                                     InteractiveModuleType.valueOf(modObj.optString("moduleType", "GRAPH_SLIDER"))
                                 }.getOrDefault(InteractiveModuleType.GRAPH_SLIDER),
                                 equation = modObj.optString("equation", "y = mx + c"),
+                                title = modObj.optString("title", ""),
+                                subtitle = modObj.optString("subtitle", ""),
                                 parameters = paramsMap,
                                 isSelected = false,
                                 isLocked = modObj.optBoolean("isLocked", false)

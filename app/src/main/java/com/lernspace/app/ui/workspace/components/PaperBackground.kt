@@ -16,6 +16,7 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import com.lernspace.app.ui.workspace.model.CanvasConstants
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import kotlin.math.ceil
 import kotlin.math.floor
@@ -33,8 +34,11 @@ fun PaperBackground(
     totalPages: Int = 1,
     pageGap: Float = CanvasConstants.PAGE_GAP,
     isDarkPaper: Boolean = false,
+    paperColor: PaperColor = PaperColor.SOFT_WHITE,
+    lineSpacing: Float = CanvasConstants.RULED_LINE_SPACING,
     modifier: Modifier = Modifier
 ) {
+    val baseSpacing = lineSpacing.coerceIn(32f, 120f)
     val dotPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).also { p ->
             p.style = Paint.Style.STROKE
@@ -49,8 +53,8 @@ fun PaperBackground(
         val panY = panYProvider()
 
         clipRect(0f, 0f, size.width, size.height) {
-            // Colors adaptive to Light / Dark Paper mode & Warm Cream template
-            val isWarm = style == PaperStyle.WARM_CREAM
+            // Colors adaptive to Light / Dark Paper mode & PaperColor (Soft White / Warm Cream)
+            val isWarm = paperColor == PaperColor.WARM_CREAM
             val deskColor = if (isDarkPaper) Color(0xFF091426) else Color(0xFFE2E8F0)
             val sheetColor = when {
                 isDarkPaper && isWarm -> Color(0xFF1C1914)
@@ -72,15 +76,30 @@ fun PaperBackground(
                 isWarm -> Color(0xFFEFE6D2)
                 else -> Color(0xFFE2E8F0)
             }
-            val gridLineColor = if (isDarkPaper) Color(0xFF202A3C) else Color(0xFFEEF2F6)
-            val dotColor = if (isDarkPaper) Color(0xFF475569) else Color(0xFFCBD5E1)
+            val gridLineColor = when {
+                isDarkPaper && isWarm -> Color(0xFF332D24)
+                isDarkPaper -> Color(0xFF2E3B52)
+                isWarm -> Color(0xFFDCD2BC)
+                else -> Color(0xFFCBD5E1)
+            }
+            val dotColor = when {
+                isDarkPaper && isWarm -> Color(0xFF6B5F4E)
+                isDarkPaper -> Color(0xFF64748B)
+                isWarm -> Color(0xFFB5A992)
+                else -> Color(0xFF94A3B8)
+            }
             val infiniteBgColor = when {
                 isDarkPaper && isWarm -> Color(0xFF1C1914)
                 isDarkPaper -> Color(0xFF131822)
                 isWarm -> Color(0xFFFDF8EC)
                 else -> Color(0xFFFAFAFA)
             }
-            val blankInfiniteColor = if (isDarkPaper) Color(0xFF131822) else Color.White
+            val blankInfiniteColor = when {
+                isDarkPaper && isWarm -> Color(0xFF1C1914)
+                isDarkPaper -> Color(0xFF131822)
+                isWarm -> Color(0xFFFDF8EC)
+                else -> Color.White
+            }
 
             if (isPaged) {
                 // Desk background (desk canvas surrounding the physical page sheets)
@@ -145,7 +164,7 @@ fun PaperBackground(
                             )
                         }
 
-                        val lineStepScreen = CanvasConstants.RULED_LINE_SPACING * scale
+                        val lineStepScreen = baseSpacing * scale
                         if (lineStepScreen > 2f) {
                             var y = CanvasConstants.RULED_FIRST_LINE_Y
                             while (y < pageHeight - 40f) {
@@ -158,13 +177,13 @@ fun PaperBackground(
                                         strokeWidth = 1.2f
                                     )
                                 }
-                                y += CanvasConstants.RULED_LINE_SPACING
+                                y += baseSpacing
                             }
                         }
                     }
 
                     PaperStyle.GRID -> {
-                        val step = CanvasConstants.GRID_SPACING * scale
+                        val step = baseSpacing * scale
                         if (step > 4f) {
                             val firstCol = maxOf(1, ceil(((visLeft - sheetLeft) / step).toDouble()).toInt())
                             var x = sheetLeft + firstCol * step
@@ -173,7 +192,7 @@ fun PaperBackground(
                                     color = gridLineColor,
                                     start = Offset(x, visTop),
                                     end = Offset(x, visBottom),
-                                    strokeWidth = 1f
+                                    strokeWidth = 1.35f
                                 )
                                 x += step
                             }
@@ -184,7 +203,7 @@ fun PaperBackground(
                                     color = gridLineColor,
                                     start = Offset(visLeft, y),
                                     end = Offset(visRight, y),
-                                    strokeWidth = 1f
+                                    strokeWidth = 1.35f
                                 )
                                 y += step
                             }
@@ -192,7 +211,7 @@ fun PaperBackground(
                     }
 
                     PaperStyle.DOTTED -> {
-                        val step = CanvasConstants.DOT_SPACING * scale
+                        val step = baseSpacing * scale
                         if (step > 8f) {
                             val firstCol = maxOf(1, ceil(((visLeft - sheetLeft) / step).toDouble()).toInt())
                             val firstRow = maxOf(1, ceil(((visTop - sheetTop) / step).toDouble()).toInt())
@@ -218,7 +237,7 @@ fun PaperBackground(
                                 }
                                 if (count >= 2) {
                                     dotPaint.color = dotColor.toArgb()
-                                    dotPaint.strokeWidth = (1.5f * scale).coerceIn(1f, 3f) * 2f
+                                    dotPaint.strokeWidth = (2.2f * scale).coerceIn(2f, 5f) * 2f
                                     drawContext.canvas.nativeCanvas.drawPoints(dotCoords, 0, count, dotPaint)
                                 }
                             }
@@ -229,9 +248,9 @@ fun PaperBackground(
                         val headerY = sheetTop + (140f * scale)
                         val summaryY = sheetTop + ((pageHeight - 240f) * scale)
                         val cueX = sheetLeft + (pageWidth * 0.28f * scale)
-                        val lineStepScreen = CanvasConstants.RULED_LINE_SPACING * scale
+                        val lineStepScreen = baseSpacing * scale
                         if (lineStepScreen > 2f) {
-                            var y = 140f + CanvasConstants.RULED_LINE_SPACING
+                            var y = 140f + baseSpacing
                             while (y < pageHeight - 240f) {
                                 val lineScreenY = sheetTop + (y * scale)
                                 if (lineScreenY in visTop..visBottom) {
@@ -242,7 +261,7 @@ fun PaperBackground(
                                         strokeWidth = 1.1f
                                     )
                                 }
-                                y += CanvasConstants.RULED_LINE_SPACING
+                                y += baseSpacing
                             }
                         }
                         if (headerY in visTop..visBottom) {
@@ -275,25 +294,6 @@ fun PaperBackground(
                         }
                     }
 
-                    PaperStyle.WARM_CREAM -> {
-                        val lineStepScreen = CanvasConstants.RULED_LINE_SPACING * scale
-                        if (lineStepScreen > 2f) {
-                            var y = CanvasConstants.RULED_FIRST_LINE_Y
-                            while (y < pageHeight - 40f) {
-                                val lineScreenY = sheetTop + (y * scale)
-                                if (lineScreenY in visTop..visBottom) {
-                                    drawLine(
-                                        color = ruledLineColor,
-                                        start = Offset(visLeft, lineScreenY),
-                                        end = Offset(visRight, lineScreenY),
-                                        strokeWidth = 1.2f
-                                    )
-                                }
-                                y += CanvasConstants.RULED_LINE_SPACING
-                            }
-                        }
-                    }
-
                     PaperStyle.BLANK -> Unit
                 }
                 }
@@ -311,13 +311,13 @@ fun PaperBackground(
                                 strokeWidth = (2f * scale).coerceIn(1.5f, 4f)
                             )
                         }
-                        val lineSpacing = CanvasConstants.RULED_LINE_SPACING * scale
-                        if (lineSpacing > 4f) {
+                        val lineSpacingPx = baseSpacing * scale
+                        if (lineSpacingPx > 4f) {
                             val firstLineY = (CanvasConstants.RULED_FIRST_LINE_Y * scale) + panY
-                            val kMin = floor(-firstLineY / lineSpacing).toInt()
+                            val kMin = floor(-firstLineY / lineSpacingPx).toInt()
                             var k = kMin
                             while (true) {
-                                val y = firstLineY + (k * lineSpacing)
+                                val y = firstLineY + (k * lineSpacingPx)
                                 if (y > size.height) break
                                 if (y >= 0f) {
                                     drawLine(
@@ -333,23 +333,23 @@ fun PaperBackground(
                     }
                     PaperStyle.GRID -> {
                         drawRect(infiniteBgColor)
-                        val spacing = CanvasConstants.GRID_SPACING * scale
+                        val spacing = baseSpacing * scale
                         if (spacing > 4f) {
                             var x = ((panX % spacing) + spacing) % spacing
                             while (x < size.width) {
-                                drawLine(gridLineColor, Offset(x, 0f), Offset(x, size.height), 1f)
+                                drawLine(gridLineColor, Offset(x, 0f), Offset(x, size.height), 1.35f)
                                 x += spacing
                             }
                             var y = ((panY % spacing) + spacing) % spacing
                             while (y < size.height) {
-                                drawLine(gridLineColor, Offset(0f, y), Offset(size.width, y), 1f)
+                                drawLine(gridLineColor, Offset(0f, y), Offset(size.width, y), 1.35f)
                                 y += spacing
                             }
                         }
                     }
                     PaperStyle.DOTTED -> {
                         drawRect(infiniteBgColor)
-                        val spacing = CanvasConstants.DOT_SPACING * scale
+                        val spacing = baseSpacing * scale
                         if (spacing > 8f) {
                             val startX = ((panX % spacing) + spacing) % spacing
                             val startY = ((panY % spacing) + spacing) % spacing
@@ -379,15 +379,15 @@ fun PaperBackground(
                             }
                         }
                     }
-                    PaperStyle.CORNELL, PaperStyle.WARM_CREAM -> {
+                    PaperStyle.CORNELL -> {
                         drawRect(infiniteBgColor)
-                        val lineSpacing = CanvasConstants.RULED_LINE_SPACING * scale
-                        if (lineSpacing > 4f) {
+                        val lineSpacingPx = baseSpacing * scale
+                        if (lineSpacingPx > 4f) {
                             val firstLineY = (CanvasConstants.RULED_FIRST_LINE_Y * scale) + panY
-                            val kMin = floor(-firstLineY / lineSpacing).toInt()
+                            val kMin = floor(-firstLineY / lineSpacingPx).toInt()
                             var k = kMin
                             while (true) {
-                                val y = firstLineY + (k * lineSpacing)
+                                val y = firstLineY + (k * lineSpacingPx)
                                 if (y > size.height) break
                                 if (y >= 0f) {
                                     drawLine(

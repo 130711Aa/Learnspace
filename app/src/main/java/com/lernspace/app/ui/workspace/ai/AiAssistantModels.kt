@@ -104,6 +104,8 @@ data class AiChatMessage(
     val hasError: Boolean = false,
     val flashcards: List<GeneratedFlashcard>? = null,
     val attachedImage: Bitmap? = null,
+    val usedTools: List<String> = emptyList(),
+    val agentActions: List<com.lernspace.app.core.ai.agent.PendingAgentAction> = emptyList(),
     val timestamp: Long = System.currentTimeMillis()
 ) {
     val displayContent: String

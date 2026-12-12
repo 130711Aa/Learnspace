@@ -45,8 +45,12 @@ enum class PaperStyle(val displayName: String) {
     GRID("Math Grid"),
     DOTTED("Dot Grid"),
     CORNELL("Cornell Notes"),
-    WARM_CREAM("Warm Cream"),
     BLANK("Blank Paper")
+}
+
+enum class PaperColor(val displayName: String) {
+    SOFT_WHITE("Soft White"),
+    WARM_CREAM("Warm Cream")
 }
 
 /**
@@ -111,7 +115,8 @@ data class ImageElement(
 )
 
 enum class InteractiveModuleType(val displayName: String) {
-    GRAPH_SLIDER("Grafik Fungsi Interaktif")
+    GRAPH_SLIDER("Grafik Fungsi Interaktif"),
+    EMBEDDED_LINK("Embedded Link / Video")
 }
 
 data class InteractiveModuleElement(
@@ -122,6 +127,8 @@ data class InteractiveModuleElement(
     var height: Float = 560f,
     val moduleType: InteractiveModuleType = InteractiveModuleType.GRAPH_SLIDER,
     var equation: String = "y = mx + c",
+    var title: String = "",
+    var subtitle: String = "",
     var parameters: Map<String, Float> = mapOf("m" to 1f, "c" to 0f),
     var isSelected: Boolean = false,
     var isLocked: Boolean = false
@@ -155,7 +162,10 @@ data class NoteUiModel(
     var isScratchpad: Boolean = false,
     val canvasType: NoteCanvasType = if (isScratchpad) NoteCanvasType.INFINITE_SCRATCHPAD else NoteCanvasType.PAGED_NOTE,
     var paperStyle: PaperStyle = PaperStyle.RULED,
+    var paperColor: PaperColor = PaperColor.SOFT_WHITE,
+    var paperLineSpacing: Float = CanvasConstants.RULED_LINE_SPACING,
     var isDarkPaper: Boolean = false,
+    var sortOrder: Int = 0,
     var coverStyle: String = "NONE",
     var coverColorArgb: Long? = null,
     var pdfUri: String? = null,

@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.toArgb
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
 import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteTool
+import com.lernspace.app.ui.workspace.model.PaperColor
 import com.lernspace.app.ui.workspace.model.PaperStyle
 import com.lernspace.app.ui.workspace.model.PenBrushType
 import com.lernspace.app.ui.workspace.model.PenStrokeStyle
@@ -76,6 +77,7 @@ object AppSettingsManager {
     private const val KEY_THEME_MODE = "theme_mode"
     private const val KEY_APP_LANGUAGE = "app_language"
     private const val KEY_DEFAULT_PAPER = "default_paper"
+    private const val KEY_DEFAULT_PAPER_COLOR = "default_paper_color"
     private const val KEY_TOUCH_INPUT_MODE = "touch_input_mode"
     private const val KEY_ERASER_RADIUS = "eraser_radius"
     private const val KEY_ERASER_MODE = "eraser_mode"
@@ -124,6 +126,7 @@ object AppSettingsManager {
     var themeMode by mutableStateOf(AppThemeMode.SYSTEM)
     var appLanguage by mutableStateOf(AppLanguage.ENGLISH)
     var defaultPaperStyle by mutableStateOf(PaperStyle.RULED)
+    var defaultPaperColor by mutableStateOf(PaperColor.SOFT_WHITE)
     var touchInputMode by mutableStateOf(TouchInputMode.STYLUS_ONLY)
     var eraserRadius by mutableFloatStateOf(30f)
     var eraserMode by mutableStateOf(EraserMode.PIXEL)
@@ -206,10 +209,21 @@ object AppSettingsManager {
             AppLanguage.ENGLISH
         }
 
-        defaultPaperStyle = try {
-            PaperStyle.valueOf(sp.getString(KEY_DEFAULT_PAPER, PaperStyle.RULED.name) ?: PaperStyle.RULED.name)
-        } catch (e: Exception) {
+        val savedPaper = sp.getString(KEY_DEFAULT_PAPER, PaperStyle.RULED.name) ?: PaperStyle.RULED.name
+        defaultPaperStyle = if (savedPaper == "WARM_CREAM") {
             PaperStyle.RULED
+        } else {
+            try {
+                PaperStyle.valueOf(savedPaper)
+            } catch (e: Exception) {
+                PaperStyle.RULED
+            }
+        }
+        defaultPaperColor = try {
+            val defaultColorName = if (savedPaper == "WARM_CREAM") PaperColor.WARM_CREAM.name else PaperColor.SOFT_WHITE.name
+            PaperColor.valueOf(sp.getString(KEY_DEFAULT_PAPER_COLOR, defaultColorName) ?: defaultColorName)
+        } catch (e: Exception) {
+            PaperColor.SOFT_WHITE
         }
 
         touchInputMode = try {
@@ -429,6 +443,11 @@ object AppSettingsManager {
     fun updateDefaultPaperStyle(value: PaperStyle) {
         defaultPaperStyle = value
         prefs?.edit()?.putString(KEY_DEFAULT_PAPER, value.name)?.apply()
+    }
+
+    fun updateDefaultPaperColor(value: PaperColor) {
+        defaultPaperColor = value
+        prefs?.edit()?.putString(KEY_DEFAULT_PAPER_COLOR, value.name)?.apply()
     }
 
     fun updateTouchInputMode(value: TouchInputMode) {

@@ -202,6 +202,8 @@ class NotePaneState(
 ) {
     var noteTitle by mutableStateOf(note.title)
     var paperStyle by mutableStateOf(note.paperStyle)
+    var paperColor by mutableStateOf(note.paperColor)
+    var paperLineSpacing by mutableFloatStateOf(note.paperLineSpacing)
     var isDarkPaper by mutableStateOf(note.isDarkPaper)
     var subject by mutableStateOf(note.subject)
     var documentContent by mutableStateOf(note.documentContent)
@@ -232,6 +234,19 @@ class NotePaneState(
     fun updatePaperStyle(newStyle: PaperStyle) {
         paperStyle = newStyle
         note.paperStyle = newStyle
+        AcademicDatabaseManager.persistNote(note)
+    }
+
+    fun updatePaperColor(newColor: PaperColor) {
+        paperColor = newColor
+        note.paperColor = newColor
+        AcademicDatabaseManager.persistNote(note)
+    }
+
+    fun updatePaperLineSpacing(newSpacing: Float) {
+        val clamped = newSpacing.coerceIn(32f, 120f)
+        paperLineSpacing = clamped
+        note.paperLineSpacing = clamped
         AcademicDatabaseManager.persistNote(note)
     }
     val canvasType: NoteCanvasType get() = note.canvasType

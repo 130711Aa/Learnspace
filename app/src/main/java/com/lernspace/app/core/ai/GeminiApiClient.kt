@@ -1453,9 +1453,36 @@ object GeminiApiClient {
 
     suspend fun runAgentStep(
         systemPrompt: String,
-        prompt: String
+        prompt: String,
+        images: List<Bitmap> = emptyList()
     ): Result<String> {
         val parts = JSONArray().apply {
+            for (bmp in images) {
+                if (!bmp.isRecycled) {
+                    try {
+                        val maxDim = 720
+                        val scaled = if (bmp.width > maxDim || bmp.height > maxDim) {
+                            val ratio = minOf(maxDim.toFloat() / bmp.width, maxDim.toFloat() / bmp.height)
+                            Bitmap.createScaledBitmap(
+                                bmp,
+                                (bmp.width * ratio).toInt().coerceAtLeast(1),
+                                (bmp.height * ratio).toInt().coerceAtLeast(1),
+                                true
+                            )
+                        } else bmp
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 55, baos)
+                        if (scaled !== bmp) scaled.recycle()
+                        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        put(
+                            JSONObject().put(
+                                "inline_data",
+                                JSONObject().put("mime_type", "image/jpeg").put("data", b64)
+                            )
+                        )
+                    } catch (_: Exception) {}
+                }
+            }
             put(JSONObject().apply { put("text", prompt) })
         }
         return callGenerateContent(
