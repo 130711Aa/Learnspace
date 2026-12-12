@@ -1151,8 +1151,8 @@ internal fun NotePaneViewport(
                                 val hitBody = worldDownX in (mod.x - pad)..(mod.x + mod.width + pad) &&
                                     worldDownY in (mod.y - pad)..(mod.y + mod.height + pad)
                                 val hitTopPill = if (mod.isSelected) {
-                                    val pillHeight = with(density) { 64.dp.toPx() } / state.scale
-                                    val pillHalfWidth = with(density) { 185.dp.toPx() } / state.scale
+                                    val pillHeight = with(density) { 78.dp.toPx() } / state.scale
+                                    val pillHalfWidth = with(density) { 230.dp.toPx() } / state.scale
                                     val centerX = mod.x + mod.width / 2f
                                     worldDownX in (centerX - pillHalfWidth)..(centerX + pillHalfWidth) &&
                                         worldDownY in (mod.y - pillHeight)..mod.y
@@ -1246,7 +1246,23 @@ internal fun NotePaneViewport(
                             return false
                         }
 
-                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.IMAGE) {
+                        val hitInteractiveModule = down.type == PointerType.Touch && state.interactiveModules.any { mod ->
+                            val pad = if (mod.isSelected) with(density) { 28.dp.toPx() } / state.scale else 16f / state.scale
+                            val worldDownX = (down.position.x - state.panX) / state.scale
+                            val worldDownY = (down.position.y - state.panY) / state.scale
+                            val hitBody = worldDownX in (mod.x - pad)..(mod.x + mod.width + pad) &&
+                                worldDownY in (mod.y - pad)..(mod.y + mod.height + pad)
+                            val hitTopPill = if (mod.isSelected) {
+                                val pillHeight = with(density) { 78.dp.toPx() } / state.scale
+                                val pillHalfWidth = with(density) { 230.dp.toPx() } / state.scale
+                                val centerX = mod.x + mod.width / 2f
+                                worldDownX in (centerX - pillHalfWidth)..(centerX + pillHalfWidth) &&
+                                    worldDownY in (mod.y - pillHeight)..mod.y
+                            } else false
+                            hitBody || hitTopPill
+                        }
+
+                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.IMAGE || hitInteractiveModule) {
                             // ── MODE HANYA STYLUS (Palm Rejection Maksimal) ──
                             // 1 Jari = Geser (Pan), 2 Jari = Zoom & Pan, Stylus = Tulis
                             // Pengecualian: sentuhan 1 jari di atas TextBox/Gambar tetap diteruskan agar bisa dipindah pakai tangan!
@@ -1308,10 +1324,20 @@ internal fun NotePaneViewport(
                                             }
                                         } else -1
 
+                                        val modPad = 16f / state.scale
+                                        val hitModIdx = state.interactiveModules.indexOfLast { mod ->
+                                            !mod.isSelected &&
+                                                worldDownX in (mod.x - modPad)..(mod.x + mod.width + modPad) &&
+                                                worldDownY in (mod.y - modPad)..(mod.y + mod.height + modPad)
+                                        }
+
                                         val textZ = if (hitTextIdx != -1) state.textBoxes[hitTextIdx].zIndex else Float.NEGATIVE_INFINITY
                                         val imgZ = if (hitImgIdx != -1) state.imageElements[hitImgIdx].zIndex else Float.NEGATIVE_INFINITY
 
-                                        if (hitImgIdx != -1 && imgZ >= textZ) {
+                                        if (hitModIdx != -1) {
+                                            state.deselectAll()
+                                            state.interactiveModules[hitModIdx] = state.interactiveModules[hitModIdx].copy(isSelected = true)
+                                        } else if (hitImgIdx != -1 && imgZ >= textZ) {
                                             state.deselectAll()
                                             state.imageElements[hitImgIdx] = state.imageElements[hitImgIdx].copy(isSelected = true)
                                             AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
@@ -1742,6 +1768,15 @@ internal fun NotePaneViewport(
             }
 
             var croppingImage by remember { mutableStateOf<ImageElement?>(null) }
+            var lassoHiddenStrokes by remember { mutableStateOf<Set<Stroke>>(emptySet()) }
+            var lassoMovingStrokes by remember { mutableStateOf<List<Stroke>>(emptyList()) }
+            var lassoDragOffset by remember { mutableStateOf(Offset.Zero) }
+            var lassoScaleFactor by remember { mutableFloatStateOf(1f) }
+            var lassoScalePivot by remember { mutableStateOf(Offset.Zero) }
+            var lassoRotationDeg by remember { mutableFloatStateOf(0f) }
+            var lassoRotationPivot by remember { mutableStateOf(Offset.Zero) }
+            var lassoRectStart by remember { mutableStateOf<Offset?>(null) }
+            var lassoRectCurrent by remember { mutableStateOf<Offset?>(null) }
 
             // Placed Images Layer (Rendered inside pane on top of paper surface, below inking layer)
             state.imageElements.forEachIndexed { index, img ->
@@ -1758,6 +1793,17 @@ internal fun NotePaneViewport(
                             scaleProvider = { state.scale },
                             panXProvider = { state.panX },
                             panYProvider = { state.panY },
+                            liveLassoTransformProvider = {
+                                val sel = state.lassoSelection
+                                if (sel != null && sel.selectedImages.any { it.id == img.id }) {
+                                    com.lernspace.app.ui.workspace.components.LiveLassoTransform(
+                                        lassoDragOffset,
+                                        lassoScaleFactor,
+                                        lassoRotationDeg,
+                                        lassoScalePivot
+                                    )
+                                } else null
+                            },
                             onCommitMove = { newWorldX, newWorldY ->
                                 if (index < state.imageElements.size) {
                                     state.pushUndoSnapshot()
@@ -1941,7 +1987,7 @@ internal fun NotePaneViewport(
                                         state.saveActivePageData(immediate = true)
                                     },
                                     onOpenInBrowser = onOpenInBrowser,
-                                    modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
+                                    modifier = Modifier.zIndex(if (mod.isSelected) 16.5f else 16.2f)
                                 )
                             }
                             InteractiveModuleType.GRAPH_SLIDER -> {
@@ -2009,16 +2055,6 @@ internal fun NotePaneViewport(
                     }
                 }
             }
-
-            var lassoHiddenStrokes by remember { mutableStateOf<Set<Stroke>>(emptySet()) }
-            var lassoMovingStrokes by remember { mutableStateOf<List<Stroke>>(emptyList()) }
-            var lassoDragOffset by remember { mutableStateOf(Offset.Zero) }
-            var lassoScaleFactor by remember { mutableFloatStateOf(1f) }
-            var lassoScalePivot by remember { mutableStateOf(Offset.Zero) }
-            var lassoRotationDeg by remember { mutableFloatStateOf(0f) }
-            var lassoRotationPivot by remember { mutableStateOf(Offset.Zero) }
-            var lassoRectStart by remember { mutableStateOf<Offset?>(null) }
-            var lassoRectCurrent by remember { mutableStateOf<Offset?>(null) }
 
             // Inking Layer (AndroidX Ink Native Vector Tessellation - Strictly clipped)
             DrawingSurface(
@@ -2513,6 +2549,17 @@ internal fun NotePaneViewport(
                             scaleProvider = { state.scale },
                             panXProvider = { state.panX },
                             panYProvider = { state.panY },
+                            liveLassoTransformProvider = {
+                                val sel = state.lassoSelection
+                                if (sel != null && sel.selectedTextBoxes.any { it.id == boxElement.id }) {
+                                    com.lernspace.app.ui.workspace.components.LiveLassoTransform(
+                                        lassoDragOffset,
+                                        lassoScaleFactor,
+                                        lassoRotationDeg,
+                                        lassoScalePivot
+                                    )
+                                } else null
+                            },
                             isDarkPaper = state.isDarkPaper,
                             onCommitMove = { newWorldX, newWorldY ->
                                 val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
@@ -2623,6 +2670,22 @@ internal fun NotePaneViewport(
                         lassoDragOffset = Offset.Zero
                     }
                 }
+                val applyLassoOffsetToItems: (LassoSelectionState, Float, Float) -> Unit = { sel, dx, dy ->
+                    for (i in sel.selectedTextBoxes.indices) {
+                        val b = sel.selectedTextBoxes[i]
+                        val updated = b.copy(x = b.x + dx, y = b.y + dy)
+                        sel.selectedTextBoxes[i] = updated
+                        val idx = state.textBoxes.indexOfFirst { it.id == b.id }
+                        if (idx != -1) state.textBoxes[idx] = updated
+                    }
+                    for (i in sel.selectedImages.indices) {
+                        val im = sel.selectedImages[i]
+                        val updated = im.copy(x = im.x + dx, y = im.y + dy)
+                        sel.selectedImages[i] = updated
+                        val idx = state.imageElements.indexOfFirst { it.id == im.id }
+                        if (idx != -1) state.imageElements[idx] = updated
+                    }
+                }
                 val commitLassoMove: (LassoSelectionState?) -> Unit = { sel ->
                     val totalDx = lassoDragOffset.x
                     val totalDy = lassoDragOffset.y
@@ -2633,13 +2696,16 @@ internal fun NotePaneViewport(
                         state.commitUndoTransactionIfChanged()
                         state.saveActivePageData()
                     } else if (sel.selectedStrokes.isEmpty()) {
-                        val latestSel = state.lassoSelection ?: sel
-                        state.lassoSelection = latestSel.copy(
-                            bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
-                        )
-                        lassoHiddenStrokes = emptySet()
-                        lassoMovingStrokes = emptyList()
-                        lassoDragOffset = Offset.Zero
+                        Snapshot.withMutableSnapshot {
+                            applyLassoOffsetToItems(sel, totalDx, totalDy)
+                            val latestSel = state.lassoSelection ?: sel
+                            state.lassoSelection = latestSel.copy(
+                                bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
+                            )
+                            lassoHiddenStrokes = emptySet()
+                            lassoMovingStrokes = emptyList()
+                            lassoDragOffset = Offset.Zero
+                        }
                         state.commitUndoTransactionIfChanged()
                         state.saveActivePageData()
                     } else {
@@ -2673,6 +2739,7 @@ internal fun NotePaneViewport(
                                     }
                                 }
                                 val latestSel = state.lassoSelection
+                                applyLassoOffsetToItems(latestSel ?: sel, totalDx, totalDy)
                                 if (latestSel != null) {
                                     state.lassoSelection = latestSel.copy(
                                         bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
@@ -2750,14 +2817,6 @@ internal fun NotePaneViewport(
 
                                                 if (dx != 0f || dy != 0f) {
                                                     lassoDragOffset += Offset(dx, dy)
-                                                    for (box in curSel.selectedTextBoxes) {
-                                                        box.x += dx
-                                                        box.y += dy
-                                                    }
-                                                    for (img in curSel.selectedImages) {
-                                                        img.x += dx
-                                                        img.y += dy
-                                                    }
                                                 }
                                             }
                                         } finally {
@@ -3047,35 +3106,47 @@ internal fun NotePaneViewport(
 
                             if (sel != null && (hasScale || hasRotate)) {
                                 val rad = if (hasRotate) Math.toRadians(deg.toDouble()).toFloat() else 0f
-                                for (box in sel.selectedTextBoxes) {
+                                for (i in sel.selectedTextBoxes.indices) {
+                                    val box = sel.selectedTextBoxes[i]
                                     val c = Offset(box.x + box.width * 0.5f, box.y + box.height * 0.5f)
                                     val scaledC = Offset(
                                         pivot.x + (c.x - pivot.x) * factor,
                                         pivot.y + (c.y - pivot.y) * factor
                                     )
                                     val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
-                                    box.width = (box.width * factor).coerceAtLeast(60f)
-                                    box.height = (box.height * factor).coerceAtLeast(40f)
-                                    box.x = finalC.x - box.width * 0.5f
-                                    box.y = finalC.y - box.height * 0.5f
-                                    if (hasRotate) {
-                                        box.rotationDegrees = (box.rotationDegrees + deg)
-                                    }
+                                    val newW = (box.width * factor).coerceAtLeast(60f)
+                                    val newH = (box.height * factor).coerceAtLeast(40f)
+                                    val updated = box.copy(
+                                        x = finalC.x - newW * 0.5f,
+                                        y = finalC.y - newH * 0.5f,
+                                        width = newW,
+                                        height = newH,
+                                        rotationDegrees = if (hasRotate) box.rotationDegrees + deg else box.rotationDegrees
+                                    )
+                                    sel.selectedTextBoxes[i] = updated
+                                    val idx = state.textBoxes.indexOfFirst { it.id == box.id }
+                                    if (idx != -1) state.textBoxes[idx] = updated
                                 }
-                                for (img in sel.selectedImages) {
+                                for (i in sel.selectedImages.indices) {
+                                    val img = sel.selectedImages[i]
                                     val c = Offset(img.x + img.width * 0.5f, img.y + img.height * 0.5f)
                                     val scaledC = Offset(
                                         pivot.x + (c.x - pivot.x) * factor,
                                         pivot.y + (c.y - pivot.y) * factor
                                     )
                                     val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
-                                    img.width = (img.width * factor).coerceAtLeast(40f)
-                                    img.height = (img.height * factor).coerceAtLeast(40f)
-                                    img.x = finalC.x - img.width * 0.5f
-                                    img.y = finalC.y - img.height * 0.5f
-                                    if (hasRotate) {
-                                        img.rotationDegrees = (img.rotationDegrees + deg)
-                                    }
+                                    val newW = (img.width * factor).coerceAtLeast(40f)
+                                    val newH = (img.height * factor).coerceAtLeast(40f)
+                                    val updated = img.copy(
+                                        x = finalC.x - newW * 0.5f,
+                                        y = finalC.y - newH * 0.5f,
+                                        width = newW,
+                                        height = newH,
+                                        rotationDegrees = if (hasRotate) img.rotationDegrees + deg else img.rotationDegrees
+                                    )
+                                    sel.selectedImages[i] = updated
+                                    val idx = state.imageElements.indexOfFirst { it.id == img.id }
+                                    if (idx != -1) state.imageElements[idx] = updated
                                 }
                                 if (sel.selectedStrokes.isNotEmpty()) {
                                     val oldStrokes = sel.selectedStrokes.toList()

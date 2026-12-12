@@ -1,8 +1,12 @@
 package com.lernspace.app.ui.workspace.browser
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Message
 import android.view.ViewGroup
+import android.webkit.CookieManager
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -15,6 +19,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -22,14 +27,20 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -56,11 +67,16 @@ fun StudyBrowserPanel(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val focusManager = LocalFocusManager.current
+    val context = LocalContext.current
 
-    var urlBarText by remember { mutableStateOf(StudyBrowserState.currentUrl) }
+    var urlBarText by remember {
+        mutableStateOf(
+            if (StudyBrowserState.isHomeUrl(StudyBrowserState.currentUrl)) "" else StudyBrowserState.currentUrl
+        )
+    }
 
     LaunchedEffect(StudyBrowserState.currentUrl) {
-        urlBarText = StudyBrowserState.currentUrl
+        urlBarText = if (StudyBrowserState.isHomeUrl(StudyBrowserState.currentUrl)) "" else StudyBrowserState.currentUrl
     }
 
     Surface(
@@ -193,57 +209,45 @@ fun StudyBrowserPanel(
 
             HorizontalDivider(color = LernspaceBorder)
 
-            // ── 1b. MULTI-TAB STRIP ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFFF1F5F9))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            // ── 1b. MULTI-TAB STRIP (Notes-style Document Tabs) ──
+            Surface(
+                color = Color(0xFFF3F4F6),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                StudyBrowserState.tabs.forEach { tab ->
-                    val isSelected = tab.id == StudyBrowserState.activeTabId
-                    Surface(
-                        shape = RoundedCornerShape(7.dp),
-                        color = if (isSelected) Color.White else Color.Transparent,
-                        border = if (isSelected) BorderStroke(1.dp, LernspaceBorder) else null,
-                        modifier = Modifier
-                            .widthIn(max = 150.dp)
-                            .clip(RoundedCornerShape(7.dp))
-                            .clickable { StudyBrowserState.selectTab(tab.id) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Text(
-                                text = tab.title,
-                                fontSize = 11.sp,
-                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                color = if (isSelected) LernspaceDark else LernspaceTextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f, fill = false)
-                            )
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "Tutup Tab",
-                                tint = LernspaceTextSecondary,
-                                modifier = Modifier
-                                    .size(12.dp)
-                                    .clickable { StudyBrowserState.closeTab(tab.id) }
-                            )
-                        }
-                    }
-                }
-                IconButton(
-                    onClick = { StudyBrowserState.openUrl("https://www.google.com", openInNewTab = true) },
-                    modifier = Modifier.size(24.dp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(38.dp)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Filled.Add, contentDescription = "Tab Baru", tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
+                    StudyBrowserState.tabs.forEach { tab ->
+                        val isSelected = tab.id == StudyBrowserState.activeTabId
+                        StudyBrowserTabItem(
+                            title = tab.title,
+                            isActive = isSelected,
+                            onClick = { StudyBrowserState.selectTab(tab.id) },
+                            onClose = { StudyBrowserState.closeTab(tab.id) },
+                            modifier = Modifier.widthIn(min = 110.dp, max = 168.dp)
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .padding(bottom = 5.dp, start = 2.dp)
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .clickable { StudyBrowserState.openUrl(StudyBrowserState.HOME_URL, openInNewTab = true) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Tab Baru",
+                            tint = Color(0xFF334155),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
 
@@ -251,7 +255,7 @@ fun StudyBrowserPanel(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Color(0xFFF8FAFC))
+                    .background(Color.White)
                     .padding(horizontal = 8.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -292,6 +296,17 @@ fun StudyBrowserPanel(
                     )
                 }
                 IconButton(
+                    onClick = { StudyBrowserState.openUrl(StudyBrowserState.HOME_URL) },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        Icons.Filled.Home,
+                        contentDescription = "Beranda Learnspace",
+                        tint = if (StudyBrowserState.isHomeUrl(StudyBrowserState.currentUrl)) AccentBlue else LernspaceDark,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(
                     onClick = { StudyBrowserState.toggleDesktopMode() },
                     modifier = Modifier.size(28.dp)
                 ) {
@@ -299,6 +314,26 @@ fun StudyBrowserPanel(
                         imageVector = if (StudyBrowserState.isDesktopMode) Icons.Filled.DesktopWindows else Icons.Filled.Smartphone,
                         contentDescription = if (StudyBrowserState.isDesktopMode) "Desktop Mode" else "Mobile Mode",
                         tint = if (StudyBrowserState.isDesktopMode) AccentBlue else LernspaceTextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        val url = StudyBrowserState.currentUrl
+                        if (url.startsWith("http://", ignoreCase = true) ||
+                            url.startsWith("https://", ignoreCase = true)
+                        ) {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(28.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Buka di Browser Eksternal",
+                        tint = LernspaceTextSecondary,
                         modifier = Modifier.size(16.dp)
                     )
                 }
@@ -340,42 +375,6 @@ fun StudyBrowserPanel(
                 }
             }
 
-            // ── 3. QUICK STUDY SHORTCUTS ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFFF8FAFC))
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 10.dp, end = 10.dp, bottom = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val shortcuts = listOf(
-                    "Google" to "https://www.google.com",
-                    "YouTube" to if (StudyBrowserState.isDesktopMode) "https://www.youtube.com" else "https://m.youtube.com",
-                    "Wikipedia" to "https://id.wikipedia.org",
-                    "Khan Academy" to "https://www.khanacademy.org",
-                    "Desmos" to "https://www.desmos.com/calculator"
-                )
-                shortcuts.forEach { (label, targetUrl) ->
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .clickable { StudyBrowserState.openUrl(targetUrl) }
-                    ) {
-                        Text(
-                            text = label,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-
             if (StudyBrowserState.isLoading) {
                 LinearProgressIndicator(
                     progress = { (StudyBrowserState.loadProgress / 100f).coerceIn(0.05f, 1f) },
@@ -413,8 +412,13 @@ fun StudyBrowserPanel(
                                     settings.useWideViewPort = true
                                     settings.loadWithOverviewMode = true
                                     settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                    if (StudyBrowserState.isDesktopMode) {
-                                        settings.userAgentString = StudyBrowserState.DESKTOP_USER_AGENT
+                                    settings.setSupportMultipleWindows(true)
+                                    settings.javaScriptCanOpenWindowsAutomatically = true
+                                    settings.userAgentString = StudyBrowserState.currentUserAgent()
+                                    val webView = this
+                                    CookieManager.getInstance().apply {
+                                        setAcceptCookie(true)
+                                        setAcceptThirdPartyCookies(webView, true)
                                     }
 
                                     webViewClient = object : WebViewClient() {
@@ -422,8 +426,10 @@ fun StudyBrowserPanel(
                                             view: WebView?,
                                             request: WebResourceRequest?
                                         ): Boolean {
+                                            val rawUrl = request?.url?.toString().orEmpty()
                                             val scheme = request?.url?.scheme?.lowercase()
-                                            return scheme != "http" && scheme != "https"
+                                            val isAllowedAsset = rawUrl.startsWith("file:///android_asset/", ignoreCase = true)
+                                            return scheme != "http" && scheme != "https" && !isAllowedAsset
                                         }
 
                                         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
@@ -444,7 +450,9 @@ fun StudyBrowserPanel(
 
                                         override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
                                             super.doUpdateVisitedHistory(view, url, isReload)
-                                            if (!url.isNullOrBlank() && url.startsWith("http")) {
+                                            if (!url.isNullOrBlank() &&
+                                                (url.startsWith("http") || url.startsWith("file:///android_asset/", ignoreCase = true))
+                                            ) {
                                                 val idx = StudyBrowserState.tabs.indexOfFirst { it.id == tab.id }
                                                 val liveTitle = view?.title?.takeIf { it.isNotBlank() }
                                                 if (idx != -1) {
@@ -463,6 +471,7 @@ fun StudyBrowserPanel(
                                         }
 
                                         override fun onPageFinished(view: WebView?, url: String?) {
+                                            CookieManager.getInstance().flush()
                                             val resolvedTitle = view?.title?.takeIf { it.isNotBlank() } ?: "Study Browser"
                                             val idx = StudyBrowserState.tabs.indexOfFirst { it.id == tab.id }
                                             if (idx != -1) {
@@ -497,6 +506,55 @@ fun StudyBrowserPanel(
                                             }
                                         }
 
+                                        override fun onCreateWindow(
+                                            view: WebView?,
+                                            isDialog: Boolean,
+                                            isUserGesture: Boolean,
+                                            resultMsg: Message?
+                                        ): Boolean {
+                                            val hitUrl = view?.hitTestResult?.extra
+                                            if (!hitUrl.isNullOrBlank() &&
+                                                (hitUrl.startsWith("http://", ignoreCase = true) ||
+                                                    hitUrl.startsWith("https://", ignoreCase = true))
+                                            ) {
+                                                StudyBrowserState.openUrl(hitUrl, openInNewTab = true)
+                                                return false
+                                            }
+                                            val transport = resultMsg?.obj as? WebView.WebViewTransport ?: return false
+                                            val hostView = view ?: return false
+                                            val tempWebView = WebView(hostView.context)
+                                            tempWebView.settings.javaScriptEnabled = true
+                                            tempWebView.settings.userAgentString = StudyBrowserState.currentUserAgent()
+                                            tempWebView.webViewClient = object : WebViewClient() {
+                                                private var handled = false
+                                                private fun openAndDispose(targetUrl: String?) {
+                                                    if (!handled && !targetUrl.isNullOrBlank() &&
+                                                        (targetUrl.startsWith("http://", ignoreCase = true) ||
+                                                            targetUrl.startsWith("https://", ignoreCase = true))
+                                                    ) {
+                                                        handled = true
+                                                        StudyBrowserState.openUrl(targetUrl, openInNewTab = true)
+                                                        tempWebView.post { tempWebView.destroy() }
+                                                    }
+                                                }
+
+                                                override fun shouldOverrideUrlLoading(
+                                                    v: WebView?,
+                                                    request: WebResourceRequest?
+                                                ): Boolean {
+                                                    openAndDispose(request?.url?.toString())
+                                                    return true
+                                                }
+
+                                                override fun onPageStarted(v: WebView?, url: String?, favicon: Bitmap?) {
+                                                    openAndDispose(url)
+                                                }
+                                            }
+                                            transport.webView = tempWebView
+                                            resultMsg.sendToTarget()
+                                            return true
+                                        }
+
                                         override fun onReceivedTitle(view: WebView?, title: String?) {
                                             if (!title.isNullOrBlank()) {
                                                 val idx = StudyBrowserState.tabs.indexOfFirst { it.id == tab.id }
@@ -528,6 +586,97 @@ fun StudyBrowserPanel(
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StudyBrowserTabItem(
+    title: String,
+    isActive: Boolean,
+    onClick: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val tabShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
+    val outlineColor = Color(0xFFE2E8F0)
+    val activeText = Color(0xFF0F172A)
+    val mutedColor = Color(0xFF64748B)
+    val activeIcon = Color(0xFF334155)
+
+    Surface(
+        color = if (isActive) Color.White else Color.Transparent,
+        shape = tabShape,
+        shadowElevation = 0.dp,
+        modifier = modifier
+            .height(34.dp)
+            .clip(tabShape)
+            .then(
+                if (isActive) {
+                    Modifier.drawBehind {
+                        val strokePx = 1.dp.toPx()
+                        val half = strokePx / 2f
+                        val r = 8.dp.toPx()
+                        val borderPath = Path().apply {
+                            moveTo(half, size.height)
+                            lineTo(half, r)
+                            arcTo(
+                                rect = Rect(half, half, r * 2f - half, r * 2f - half),
+                                startAngleDegrees = 180f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                            lineTo(size.width - r, half)
+                            arcTo(
+                                rect = Rect(size.width - r * 2f + half, half, size.width - half, r * 2f - half),
+                                startAngleDegrees = 270f,
+                                sweepAngleDegrees = 90f,
+                                forceMoveTo = false
+                            )
+                            lineTo(size.width - half, size.height)
+                        }
+                        drawPath(
+                            path = borderPath,
+                            color = outlineColor,
+                            style = Stroke(width = strokePx)
+                        )
+                    }
+                } else {
+                    Modifier
+                }
+            )
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                color = if (isActive) activeText else mutedColor,
+                fontSize = 12.sp,
+                fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            Box(
+                modifier = Modifier
+                    .size(18.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Tutup Tab",
+                    tint = if (isActive) activeIcon else mutedColor,
+                    modifier = Modifier.size(12.dp)
+                )
             }
         }
     }

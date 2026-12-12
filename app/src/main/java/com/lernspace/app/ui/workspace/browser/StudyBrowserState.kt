@@ -27,13 +27,16 @@ data class StudyBrowserTab(
  * StudyBrowserPanel and MimoAgentTools can inspect and navigate pages seamlessly.
  */
 object StudyBrowserState {
+    const val HOME_URL = "file:///android_asset/browser/index.html"
+    const val HOME_TITLE = "Learnspace"
+
     val tabs = mutableStateListOf(
-        StudyBrowserTab(url = "https://www.google.com", title = "Google")
+        StudyBrowserTab(url = HOME_URL, title = HOME_TITLE)
     )
     var activeTabId by mutableStateOf(tabs.first().id)
 
-    var currentUrl by mutableStateOf("https://www.google.com")
-    var pageTitle by mutableStateOf("Study Browser")
+    var currentUrl by mutableStateOf(HOME_URL)
+    var pageTitle by mutableStateOf(HOME_TITLE)
     var extractedText by mutableStateOf("")
     var isLoading by mutableStateOf(false)
     var loadProgress by mutableIntStateOf(0)
@@ -43,6 +46,10 @@ object StudyBrowserState {
 
     const val DESKTOP_USER_AGENT =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+    const val MOBILE_USER_AGENT =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
+
+    fun currentUserAgent(): String = if (isDesktopMode) DESKTOP_USER_AGENT else MOBILE_USER_AGENT
 
     var pendingNavigateUrl by mutableStateOf<String?>(null)
     var pendingNavigateNonce by mutableIntStateOf(0)
@@ -50,11 +57,15 @@ object StudyBrowserState {
     internal var activeWebViewRef: WeakReference<WebView>? = null
     internal val webViewsByTabId = HashMap<String, WebView>()
 
+    fun isHomeUrl(url: String?): Boolean =
+        url?.startsWith(HOME_URL, ignoreCase = true) == true
+
     fun openUrl(rawUrl: String, openInNewTab: Boolean = false) {
         val trimmed = rawUrl.trim()
         if (trimmed.isBlank()) return
         val normalized = if (trimmed.startsWith("http://", ignoreCase = true) ||
-            trimmed.startsWith("https://", ignoreCase = true)
+            trimmed.startsWith("https://", ignoreCase = true) ||
+            trimmed.startsWith("file:///android_asset/", ignoreCase = true)
         ) {
             trimmed
         } else if (trimmed.contains('.') && !trimmed.contains(' ')) {
@@ -62,12 +73,13 @@ object StudyBrowserState {
         } else {
             "https://www.google.com/search?q=${Uri.encode(trimmed)}"
         }
+        val initialTitle = if (isHomeUrl(normalized)) HOME_TITLE else (Uri.parse(normalized).host ?: "Tab")
         if (openInNewTab) {
-            val existing = tabs.firstOrNull { it.url == normalized }
+            val existing = if (isHomeUrl(normalized)) null else tabs.firstOrNull { it.url == normalized }
             if (existing != null) {
                 activeTabId = existing.id
             } else {
-                val newTab = StudyBrowserTab(url = normalized, title = Uri.parse(normalized).host ?: "Tab")
+                val newTab = StudyBrowserTab(url = normalized, title = initialTitle)
                 if (tabs.size >= 6) {
                     tabs.removeAt(0)
                 }
@@ -77,9 +89,9 @@ object StudyBrowserState {
         } else {
             val idx = tabs.indexOfFirst { it.id == activeTabId }
             if (idx != -1) {
-                tabs[idx] = tabs[idx].copy(url = normalized)
+                tabs[idx] = tabs[idx].copy(url = normalized, title = initialTitle)
             } else {
-                val newTab = StudyBrowserTab(url = normalized, title = Uri.parse(normalized).host ?: "Tab")
+                val newTab = StudyBrowserTab(url = normalized, title = initialTitle)
                 tabs.add(newTab)
                 activeTabId = newTab.id
             }
@@ -109,7 +121,7 @@ object StudyBrowserState {
 
     fun closeTab(tabId: String) {
         if (tabs.size <= 1) {
-            openUrl("https://www.google.com", openInNewTab = false)
+            openUrl(HOME_URL, openInNewTab = false)
             return
         }
         val idx = tabs.indexOfFirst { it.id == tabId }
@@ -149,7 +161,7 @@ object StudyBrowserState {
             }
         }
         val query = searchQuery?.trim().orEmpty()
-        if (query.isBlank()) return "https://www.google.com"
+        if (query.isBlank()) return HOME_URL
         val encoded = Uri.encode(query)
         return when (source?.trim()?.lowercase()) {
             "youtube", "yt" -> if (isDesktopMode) {
@@ -180,8 +192,10 @@ object StudyBrowserState {
 
     fun toggleDesktopMode() {
         isDesktopMode = !isDesktopMode
+        val ua = currentUserAgent()
+        webViewsByTabId.values.forEach { it.settings.userAgentString = ua }
         val wv = activeWebViewRef?.get() ?: return
-        wv.settings.userAgentString = if (isDesktopMode) DESKTOP_USER_AGENT else null
+        wv.settings.userAgentString = ua
         val cur = wv.url
         if (isDesktopMode && cur != null && cur.contains("://m.youtube.com")) {
             wv.loadUrl(cur.replace("://m.youtube.com", "://www.youtube.com"))

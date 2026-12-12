@@ -349,146 +349,19 @@ object PdfNoteHelper {
                 ?: (0 until totalPages).toList()
 
             indicesToExport.forEachIndexed { outIdx, pageIdx ->
-                var exportWidth = CanvasConstants.PAGE_WIDTH.toInt()
-                var exportHeight = CanvasConstants.PAGE_HEIGHT.toInt()
-
-                var pdfResult: PdfPageRenderResult? = null
-                if (note.canvasType == NoteCanvasType.PDF_DOCUMENT && uri != null) {
-                    pdfResult = renderPdfPageWithBounds(
-                        context = context,
-                        uri = uri,
-                        pageIndex = pageIdx,
-                        targetWidth = (CanvasConstants.PAGE_WIDTH * 2f).roundToInt()
-                    )
-                    if (pdfResult != null) {
-                        exportWidth = pdfResult.worldWidth.roundToInt()
-                        exportHeight = pdfResult.worldHeight.roundToInt()
-                    }
-                } else {
-                    // For PAGED_NOTE or INFINITE_SCRATCHPAD:
-                    // Check if strokes or elements exceed default page dimensions so nothing is ever clipped
-                    if (pageIdx < note.pages.size) {
-                        val pageData = note.pages[pageIdx]
-                        var maxX = CanvasConstants.PAGE_WIDTH
-                        var maxY = CanvasConstants.PAGE_HEIGHT
-                        for (stroke in pageData.strokes) {
-                            val inputs = stroke.inputs
-                            for (i in 0 until inputs.size) {
-                                val pt = inputs.get(i)
-                                if (pt.x > maxX) maxX = pt.x
-                                if (pt.y > maxY) maxY = pt.y
-                            }
-                        }
-                        for (img in pageData.imageElements) {
-                            if (img.x + img.width > maxX) maxX = img.x + img.width
-                            if (img.y + img.height > maxY) maxY = img.y + img.height
-                        }
-                        for (tb in pageData.textBoxes) {
-                            if (tb.x + tb.width > maxX) maxX = tb.x + tb.width
-                            if (tb.y + tb.height > maxY) maxY = tb.y + tb.height
-                        }
-                        exportWidth = (maxX + 60f).toInt().coerceAtLeast(CanvasConstants.PAGE_WIDTH.toInt())
-                        exportHeight = (maxY + 60f).toInt().coerceAtLeast(CanvasConstants.PAGE_HEIGHT.toInt())
-                    }
-                }
+                val (exportWidth, exportHeight, pdfResult) = preparePageExport(context, note, uri, pageIdx)
 
                 val pageInfo = PdfDocument.PageInfo.Builder(exportWidth, exportHeight, outIdx + 1).create()
                 val page = pdfDoc.startPage(pageInfo)
-                val canvas = page.canvas
-
-                // 1. Draw Background
-                if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) {
-                    if (pdfResult != null) {
-                        val dstRect = RectF(0f, 0f, exportWidth.toFloat(), exportHeight.toFloat())
-                        val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
-                        canvas.drawBitmap(pdfResult.bitmap, null, dstRect, bitmapPaint)
-                    } else {
-                        canvas.drawColor(android.graphics.Color.WHITE)
-                    }
-                } else {
-                    canvas.drawColor(android.graphics.Color.WHITE)
-                    drawPaperLinesOnCanvas(canvas, note.paperStyle, exportWidth, exportHeight, note.paperColor)
-                }
-
-                // 2. Draw Images for this page
-                if (pageIdx < note.pages.size) {
-                    val pageData = note.pages[pageIdx]
-                    for (img in pageData.imageElements) {
-                        try {
-                            val androidBmp = img.bitmap.asAndroidBitmap()
-                            val dstRect = RectF(img.x, img.y, img.x + img.width, img.y + img.height)
-                            canvas.drawBitmap(androidBmp, null, dstRect, null)
-                        } catch (_: Exception) {}
-                    }
-                }
-
-                // 3. Draw Vector Strokes for this page (Under-ink rendering: Highlighters first, Pens on top)
-                if (pageIdx < note.pages.size) {
-                    val pageData = note.pages[pageIdx]
-                    val identityMatrix = android.graphics.Matrix()
-
-                    // 3a. Pass 1: Draw highlighters underneath
-                    for (stroke in pageData.strokes) {
-                        if (stroke.brush.family == androidx.ink.brush.StockBrushes.highlighter()) {
-                            strokeRenderer.draw(canvas, stroke, identityMatrix)
-                        }
-                    }
-
-                    // 3b. Pass 2: Draw pens and shapes on top (with smart inversion for dark-mode strokes)
-                    for (stroke in pageData.strokes) {
-                        if (stroke.brush.family != androidx.ink.brush.StockBrushes.highlighter()) {
-                            // If stroke was drawn in dark paper off-white (#F8FAFC), render as dark ink (#191C1E) on white PDF
-                            if (stroke.brush.colorIntArgb == 0xFFF8FAFC.toInt()) {
-                                val correctedBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
-                                    family = stroke.brush.family,
-                                    colorIntArgb = 0xFF191C1E.toInt(),
-                                    size = stroke.brush.size,
-                                    epsilon = stroke.brush.epsilon
-                                )
-                                val correctedStroke = androidx.ink.strokes.Stroke(correctedBrush, stroke.inputs)
-                                strokeRenderer.draw(canvas, correctedStroke, identityMatrix)
-                            } else {
-                                strokeRenderer.draw(canvas, stroke, identityMatrix)
-                            }
-                        }
-                    }
-                }
-
-                // 4. Draw Text Boxes for this page
-                if (pageIdx < note.pages.size) {
-                    val pageData = note.pages[pageIdx]
-                    for (box in pageData.textBoxes) {
-                        if (box.text.isNotBlank()) {
-                            val renderedText = com.lernspace.app.ui.workspace.components.LatexMathFormatter.toPlainReadableText(box.text)
-                            val styleFlag = when {
-                                box.isBold && box.isItalic -> android.graphics.Typeface.BOLD_ITALIC
-                                box.isBold -> android.graphics.Typeface.BOLD
-                                box.isItalic -> android.graphics.Typeface.ITALIC
-                                else -> android.graphics.Typeface.NORMAL
-                            }
-                            val textPaint = TextPaint().apply {
-                                color = box.colorArgb ?: if (note.isDarkPaper) android.graphics.Color.parseColor("#F8FAFC") else android.graphics.Color.parseColor("#0F172A")
-                                textSize = box.fontSize.coerceIn(12f, 96f)
-                                typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, styleFlag)
-                                isAntiAlias = true
-                            }
-                            val align = when (box.textAlign) {
-                                com.lernspace.app.ui.workspace.model.TextBoxAlign.CENTER -> android.text.Layout.Alignment.ALIGN_CENTER
-                                com.lernspace.app.ui.workspace.model.TextBoxAlign.RIGHT -> android.text.Layout.Alignment.ALIGN_OPPOSITE
-                                com.lernspace.app.ui.workspace.model.TextBoxAlign.LEFT -> android.text.Layout.Alignment.ALIGN_NORMAL
-                            }
-                            canvas.save()
-                            canvas.translate(box.x, box.y)
-                            val layoutWidth = box.width.toInt().coerceAtLeast(100)
-                            val staticLayout = StaticLayout.Builder.obtain(
-                                renderedText, 0, renderedText.length, textPaint, layoutWidth
-                            ).setAlignment(align).build()
-                            staticLayout.draw(canvas)
-                            canvas.restore()
-                        }
-                    }
-                }
-
+                drawNotePageOnCanvas(
+                    canvas = page.canvas,
+                    note = note,
+                    pageIdx = pageIdx,
+                    exportWidth = exportWidth,
+                    exportHeight = exportHeight,
+                    pdfResult = pdfResult,
+                    strokeRenderer = strokeRenderer
+                )
                 pdfDoc.finishPage(page)
                 pdfResult?.bitmap?.recycle()
             }
@@ -508,6 +381,203 @@ object PdfNoteHelper {
         } catch (e: Exception) {
             e.printStackTrace()
             null
+        }
+    }
+
+    /**
+     * Exports selected pages of a note as PNG or JPEG images in cacheDir/exports.
+     */
+    fun exportNoteToImages(
+        context: Context,
+        note: NoteUiModel,
+        strokeRenderer: CanvasStrokeRenderer,
+        pageIndices: List<Int>? = null,
+        format: Bitmap.CompressFormat = Bitmap.CompressFormat.PNG
+    ): List<File> {
+        return try {
+            val uri = note.pdfUri?.let { Uri.parse(it) }
+            val totalPages = if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) note.pdfTotalPages else note.pages.size
+            val indicesToExport = pageIndices?.filter { it in 0 until totalPages }?.ifEmpty { null }
+                ?: (0 until totalPages).toList()
+
+            val exportDir = File(context.cacheDir, "exports").apply { if (!exists()) mkdirs() }
+            val sanitizedTitle = note.title.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "Learnspace_Note" }
+            val ext = if (format == Bitmap.CompressFormat.JPEG) "jpg" else "png"
+            val quality = if (format == Bitmap.CompressFormat.JPEG) 92 else 100
+            val outFiles = ArrayList<File>(indicesToExport.size)
+
+            for (pageIdx in indicesToExport) {
+                val (exportWidth, exportHeight, pdfResult) = preparePageExport(context, note, uri, pageIdx)
+                val maxSide = 2800f
+                val downScale = minOf(1f, maxSide / maxOf(exportWidth, exportHeight).toFloat())
+                val bmpW = (exportWidth * downScale).roundToInt().coerceAtLeast(1)
+                val bmpH = (exportHeight * downScale).roundToInt().coerceAtLeast(1)
+                val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                if (downScale < 1f) {
+                    canvas.scale(downScale, downScale)
+                }
+                drawNotePageOnCanvas(
+                    canvas = canvas,
+                    note = note,
+                    pageIdx = pageIdx,
+                    exportWidth = exportWidth,
+                    exportHeight = exportHeight,
+                    pdfResult = pdfResult,
+                    strokeRenderer = strokeRenderer
+                )
+                pdfResult?.bitmap?.recycle()
+
+                val suffix = if (indicesToExport.size == 1) "" else "_p${pageIdx + 1}"
+                val outFile = File(exportDir, "${sanitizedTitle}${suffix}.$ext")
+                FileOutputStream(outFile).use { fos ->
+                    bmp.compress(format, quality, fos)
+                }
+                bmp.recycle()
+                outFiles.add(outFile)
+            }
+            outFiles
+        } catch (e: Exception) {
+            e.printStackTrace()
+            emptyList()
+        }
+    }
+
+    private fun preparePageExport(
+        context: Context,
+        note: NoteUiModel,
+        uri: Uri?,
+        pageIdx: Int
+    ): Triple<Int, Int, PdfPageRenderResult?> {
+        var exportWidth = CanvasConstants.PAGE_WIDTH.toInt()
+        var exportHeight = CanvasConstants.PAGE_HEIGHT.toInt()
+        var pdfResult: PdfPageRenderResult? = null
+        if (note.canvasType == NoteCanvasType.PDF_DOCUMENT && uri != null) {
+            pdfResult = renderPdfPageWithBounds(
+                context = context,
+                uri = uri,
+                pageIndex = pageIdx,
+                targetWidth = (CanvasConstants.PAGE_WIDTH * 2f).roundToInt()
+            )
+            if (pdfResult != null) {
+                exportWidth = pdfResult.worldWidth.roundToInt()
+                exportHeight = pdfResult.worldHeight.roundToInt()
+            }
+        } else if (pageIdx < note.pages.size) {
+            val pageData = note.pages[pageIdx]
+            var maxX = CanvasConstants.PAGE_WIDTH
+            var maxY = CanvasConstants.PAGE_HEIGHT
+            for (stroke in pageData.strokes) {
+                val inputs = stroke.inputs
+                for (i in 0 until inputs.size) {
+                    val pt = inputs.get(i)
+                    if (pt.x > maxX) maxX = pt.x
+                    if (pt.y > maxY) maxY = pt.y
+                }
+            }
+            for (img in pageData.imageElements) {
+                if (img.x + img.width > maxX) maxX = img.x + img.width
+                if (img.y + img.height > maxY) maxY = img.y + img.height
+            }
+            for (tb in pageData.textBoxes) {
+                if (tb.x + tb.width > maxX) maxX = tb.x + tb.width
+                if (tb.y + tb.height > maxY) maxY = tb.y + tb.height
+            }
+            exportWidth = (maxX + 60f).toInt().coerceAtLeast(CanvasConstants.PAGE_WIDTH.toInt())
+            exportHeight = (maxY + 60f).toInt().coerceAtLeast(CanvasConstants.PAGE_HEIGHT.toInt())
+        }
+        return Triple(exportWidth, exportHeight, pdfResult)
+    }
+
+    private fun drawNotePageOnCanvas(
+        canvas: Canvas,
+        note: NoteUiModel,
+        pageIdx: Int,
+        exportWidth: Int,
+        exportHeight: Int,
+        pdfResult: PdfPageRenderResult?,
+        strokeRenderer: CanvasStrokeRenderer
+    ) {
+        // 1. Draw Background
+        if (note.canvasType == NoteCanvasType.PDF_DOCUMENT) {
+            if (pdfResult != null) {
+                val dstRect = RectF(0f, 0f, exportWidth.toFloat(), exportHeight.toFloat())
+                val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                canvas.drawBitmap(pdfResult.bitmap, null, dstRect, bitmapPaint)
+            } else {
+                canvas.drawColor(android.graphics.Color.WHITE)
+            }
+        } else {
+            canvas.drawColor(android.graphics.Color.WHITE)
+            drawPaperLinesOnCanvas(canvas, note.paperStyle, exportWidth, exportHeight, note.paperColor)
+        }
+
+        if (pageIdx >= note.pages.size) return
+        val pageData = note.pages[pageIdx]
+
+        // 2. Draw Images
+        for (img in pageData.imageElements) {
+            try {
+                val androidBmp = img.bitmap.asAndroidBitmap()
+                val dstRect = RectF(img.x, img.y, img.x + img.width, img.y + img.height)
+                canvas.drawBitmap(androidBmp, null, dstRect, null)
+            } catch (_: Exception) {}
+        }
+
+        // 3. Draw Vector Strokes (Highlighters first, Pens on top)
+        val identityMatrix = Matrix()
+        for (stroke in pageData.strokes) {
+            if (stroke.brush.family == androidx.ink.brush.StockBrushes.highlighter()) {
+                strokeRenderer.draw(canvas, stroke, identityMatrix)
+            }
+        }
+        for (stroke in pageData.strokes) {
+            if (stroke.brush.family != androidx.ink.brush.StockBrushes.highlighter()) {
+                if (stroke.brush.colorIntArgb == 0xFFF8FAFC.toInt()) {
+                    val correctedBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
+                        family = stroke.brush.family,
+                        colorIntArgb = 0xFF191C1E.toInt(),
+                        size = stroke.brush.size,
+                        epsilon = stroke.brush.epsilon
+                    )
+                    val correctedStroke = androidx.ink.strokes.Stroke(correctedBrush, stroke.inputs)
+                    strokeRenderer.draw(canvas, correctedStroke, identityMatrix)
+                } else {
+                    strokeRenderer.draw(canvas, stroke, identityMatrix)
+                }
+            }
+        }
+
+        // 4. Draw Text Boxes
+        for (box in pageData.textBoxes) {
+            if (box.text.isNotBlank()) {
+                val renderedText = com.lernspace.app.ui.workspace.components.LatexMathFormatter.toPlainReadableText(box.text)
+                val styleFlag = when {
+                    box.isBold && box.isItalic -> android.graphics.Typeface.BOLD_ITALIC
+                    box.isBold -> android.graphics.Typeface.BOLD
+                    box.isItalic -> android.graphics.Typeface.ITALIC
+                    else -> android.graphics.Typeface.NORMAL
+                }
+                val textPaint = TextPaint().apply {
+                    color = box.colorArgb ?: if (note.isDarkPaper) android.graphics.Color.parseColor("#F8FAFC") else android.graphics.Color.parseColor("#0F172A")
+                    textSize = box.fontSize.coerceIn(12f, 96f)
+                    typeface = android.graphics.Typeface.create(android.graphics.Typeface.DEFAULT, styleFlag)
+                    isAntiAlias = true
+                }
+                val align = when (box.textAlign) {
+                    com.lernspace.app.ui.workspace.model.TextBoxAlign.CENTER -> android.text.Layout.Alignment.ALIGN_CENTER
+                    com.lernspace.app.ui.workspace.model.TextBoxAlign.RIGHT -> android.text.Layout.Alignment.ALIGN_OPPOSITE
+                    com.lernspace.app.ui.workspace.model.TextBoxAlign.LEFT -> android.text.Layout.Alignment.ALIGN_NORMAL
+                }
+                canvas.save()
+                canvas.translate(box.x, box.y)
+                val layoutWidth = box.width.toInt().coerceAtLeast(100)
+                val staticLayout = StaticLayout.Builder.obtain(
+                    renderedText, 0, renderedText.length, textPaint, layoutWidth
+                ).setAlignment(align).build()
+                staticLayout.draw(canvas)
+                canvas.restore()
+            }
         }
     }
 

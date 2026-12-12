@@ -45,6 +45,7 @@ fun DraggableImage(
     scaleProvider: () -> Float = { 1f },
     panXProvider: () -> Float = { 0f },
     panYProvider: () -> Float = { 0f },
+    liveLassoTransformProvider: () -> LiveLassoTransform? = { null },
     onCommitMove: (Float, Float) -> Unit,
     onCommitResize: (Float, Float) -> Unit,
     onCommitRotate: (Float) -> Unit = {},
@@ -79,6 +80,7 @@ fun DraggableImage(
     }
 
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentLassoTransformProvider by rememberUpdatedState(liveLassoTransformProvider)
     val currentOnCommitMove by rememberUpdatedState(onCommitMove)
     val currentOnCommitResize by rememberUpdatedState(onCommitResize)
     val currentOnCommitRotate by rememberUpdatedState(onCommitRotate)
@@ -108,11 +110,13 @@ fun DraggableImage(
             .wrapContentSize(Alignment.TopStart, unbounded = true)
             .graphicsLayer {
                 val s = currentScaleProvider()
-                scaleX = s
-                scaleY = s
+                val lt = currentLassoTransformProvider()
+                val (topLeft, sc) = computeLassoVisualPlacement(worldX, worldY, worldWidth, worldHeight, lt)
+                scaleX = s * sc
+                scaleY = s * sc
                 transformOrigin = TransformOrigin(0f, 0f)
-                translationX = worldX * s + panXProvider()
-                translationY = worldY * s + panYProvider()
+                translationX = topLeft.x * s + panXProvider()
+                translationY = topLeft.y * s + panYProvider()
             }
             .requiredSize(width = worldWidthDp, height = worldHeightDp)
             .onGloballyPositioned { containerCoords = it }
@@ -122,7 +126,8 @@ fun DraggableImage(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    rotationZ = worldRotation
+                    val lt = currentLassoTransformProvider()
+                    rotationZ = worldRotation + (lt?.rotationDeg ?: 0f)
                     transformOrigin = TransformOrigin.Center
                 }
         ) {

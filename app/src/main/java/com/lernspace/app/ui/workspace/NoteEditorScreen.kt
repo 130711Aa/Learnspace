@@ -493,162 +493,136 @@ fun NoteEditorScreen(
     }
 
     fun handleExportPdf() {
-        if (activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-            val docPdfHandler = activeState.onExportDocumentPdf
-            if (docPdfHandler != null) {
-                docPdfHandler()
-            } else {
-                android.widget.Toast.makeText(context, "Gunakan menu Alat (⋮) > Cetak / Simpan PDF di toolbar dokumen", android.widget.Toast.LENGTH_SHORT).show()
-            }
-            return
-        }
         activeState.saveActivePageData()
         showExportScopeDialog = true
     }
 
-    if (showExportScopeDialog) {
+    fun executeShareOrSave(
+        format: ShareNoteFormat,
+        scope: SharePageScope,
+        saveToDownloadsOnly: Boolean
+    ) {
+        if (format == ShareNoteFormat.PDF && activeState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+            showExportScopeDialog = false
+            val docPdfHandler = activeState.onExportDocumentPdf
+            if (docPdfHandler != null) {
+                docPdfHandler()
+            } else {
+                android.widget.Toast.makeText(
+                    context,
+                    "Gunakan menu Alat (⋮) > Cetak / Simpan PDF di toolbar dokumen",
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            return
+        }
+
         val bookmarkedIndices = (0 until activeState.totalPages).filter { activeState.isPageBookmarked(it) }
-        AlertDialog(
-            onDismissRequest = { showExportScopeDialog = false },
-            containerColor = Color.White,
-            title = {
-                Text(
-                    text = "Export PDF",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = LernspaceDark
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Pilih halaman yang ingin di-export ke PDF:",
-                        fontSize = 13.sp,
-                        color = LernspaceTextSecondary
+        val pageIndices: List<Int>? = when (scope) {
+            SharePageScope.ALL -> null
+            SharePageScope.CURRENT -> listOf(activeState.currentPageIndex)
+            SharePageScope.BOOKMARKED -> bookmarkedIndices.ifEmpty { null }
+        }
+
+        activeState.saveActivePageData()
+        isExporting = true
+        coroutineScope.launch(Dispatchers.IO) {
+            val (files, mimeType, chooserTitle) = when (format) {
+                ShareNoteFormat.PDF -> {
+                    val f = PdfNoteHelper.exportNoteToPdf(
+                        context = context,
+                        note = activeState.note,
+                        strokeRenderer = activeState.canvasStrokeRenderer,
+                        pageIndices = pageIndices
                     )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showExportScopeDialog = false
-                                runExportPdf(null)
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Semua Halaman",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = LernspaceDark
-                                )
-                                Text(
-                                    text = "${activeState.totalPages} halaman",
-                                    fontSize = 11.5.sp,
-                                    color = LernspaceTextSecondary
-                                )
-                            }
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
-                        }
+                    Triple(listOfNotNull(f), "application/pdf", "Share PDF Note")
+                }
+                ShareNoteFormat.LEARNSPACE -> {
+                    val f = com.lernspace.app.data.local.LearnspaceNotePackage.exportNoteToPackage(
+                        context = context,
+                        note = activeState.note
+                    )
+                    Triple(
+                        listOfNotNull(f),
+                        com.lernspace.app.data.local.LearnspaceNotePackage.MIME_LEARNSPACE,
+                        "Share Catatan .learnspace"
+                    )
+                }
+                ShareNoteFormat.JPG -> {
+                    val list = PdfNoteHelper.exportNoteToImages(
+                        context = context,
+                        note = activeState.note,
+                        strokeRenderer = activeState.canvasStrokeRenderer,
+                        pageIndices = pageIndices,
+                        format = android.graphics.Bitmap.CompressFormat.JPEG
+                    )
+                    Triple(list, "image/jpeg", "Share Gambar JPG")
+                }
+                ShareNoteFormat.PNG -> {
+                    val list = PdfNoteHelper.exportNoteToImages(
+                        context = context,
+                        note = activeState.note,
+                        strokeRenderer = activeState.canvasStrokeRenderer,
+                        pageIndices = pageIndices,
+                        format = android.graphics.Bitmap.CompressFormat.PNG
+                    )
+                    Triple(list, "image/png", "Share Gambar PNG")
+                }
+            }
+
+            if (saveToDownloadsOnly && files.isNotEmpty()) {
+                val allSaved = files.all {
+                    com.lernspace.app.data.local.LearnspaceNotePackage.saveFileToDownloads(context, it, mimeType)
+                }
+                withContext(Dispatchers.Main) {
+                    isExporting = false
+                    showExportScopeDialog = false
+                    val msg = if (allSaved) {
+                        "Disimpan ke folder Downloads: ${files.first().name}" +
+                            if (files.size > 1) " (+${files.size - 1} file)" else ""
+                    } else {
+                        "Gagal menyimpan ke folder Downloads"
                     }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = Color(0xFFF8FAFC),
-                        border = BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                showExportScopeDialog = false
-                                runExportPdf(listOf(activeState.currentPageIndex))
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column {
-                                Text(
-                                    text = "Hanya Halaman Ini",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = LernspaceDark
-                                )
-                                Text(
-                                    text = "Halaman ${activeState.currentPageIndex + 1} dari ${activeState.totalPages}",
-                                    fontSize = 11.5.sp,
-                                    color = LernspaceTextSecondary
-                                )
-                            }
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    val hasBookmarked = bookmarkedIndices.isNotEmpty()
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (hasBookmarked) AccentBlue.copy(alpha = 0.08f) else Color(0xFFF8FAFC),
-                        border = BorderStroke(
-                            1.dp,
-                            if (hasBookmarked) AccentBlue.copy(alpha = 0.35f) else LernspaceBorder.copy(alpha = 0.6f)
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable(enabled = hasBookmarked) {
-                                showExportScopeDialog = false
-                                runExportPdf(bookmarkedIndices)
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_fn_bookmark),
-                                    contentDescription = null,
-                                    tint = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Column {
-                                    Text(
-                                        text = "Hanya Halaman di-Bookmark",
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.6f)
-                                    )
-                                    Text(
-                                        text = if (hasBookmarked) "${bookmarkedIndices.size} halaman dipilih" else "Belum ada halaman di-bookmark",
-                                        fontSize = 11.5.sp,
-                                        color = if (hasBookmarked) AccentBlue.copy(alpha = 0.8f) else LernspaceTextSecondary.copy(alpha = 0.5f)
-                                    )
-                                }
-                            }
-                            Icon(
-                                Icons.AutoMirrored.Filled.ArrowForward,
-                                null,
-                                tint = if (hasBookmarked) AccentBlue else LernspaceTextSecondary.copy(alpha = 0.35f),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    isExporting = false
+                    if (files.isNotEmpty()) {
+                        showExportScopeDialog = false
+                        com.lernspace.app.data.local.LearnspaceNotePackage.shareFiles(
+                            context = context,
+                            files = files,
+                            mimeType = mimeType,
+                            chooserTitle = chooserTitle
+                        )
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            "Gagal mengekspor ${format.label}",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                     }
                 }
+            }
+        }
+    }
+
+    if (showExportScopeDialog) {
+        val bookmarkedCount = (0 until activeState.totalPages).count { activeState.isPageBookmarked(it) }
+        ShareNoteDialog(
+            noteTitle = activeState.note.title,
+            totalPages = activeState.totalPages,
+            currentPageNumber = activeState.currentPageIndex + 1,
+            bookmarkedCount = bookmarkedCount,
+            isDocMode = activeState.canvasType == NoteCanvasType.DOC_DOCUMENT,
+            isExporting = isExporting,
+            onDismiss = { showExportScopeDialog = false },
+            onShare = { format, scope ->
+                executeShareOrSave(format, scope, saveToDownloadsOnly = false)
             },
-            confirmButton = {},
-            dismissButton = {
-                TextButton(onClick = { showExportScopeDialog = false }) {
-                    Text("Batal")
-                }
+            onSaveToDownloads = { format, scope ->
+                executeShareOrSave(format, scope, saveToDownloadsOnly = true)
             }
         )
     }
@@ -743,8 +717,8 @@ fun NoteEditorScreen(
                     InteractiveModuleElement(
                         x = maxOf(40f, screenCenterX),
                         y = maxOf(80f, screenCenterY),
-                        width = if (isYt) 620f else 540f,
-                        height = if (isYt) 420f else 210f,
+                        width = if (isYt) 800f else 540f,
+                        height = if (isYt) 450f else 210f,
                         moduleType = InteractiveModuleType.EMBEDDED_LINK,
                         equation = url,
                         title = title,

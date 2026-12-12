@@ -60,12 +60,58 @@ import com.lernspace.app.ui.workspace.model.TextBoxAlign
 import com.lernspace.app.ui.workspace.model.TextBoxElement
 import kotlin.math.roundToInt
 
+data class LiveLassoTransform(
+    val dragOffset: Offset = Offset.Zero,
+    val scaleFactor: Float = 1f,
+    val rotationDeg: Float = 0f,
+    val pivot: Offset = Offset.Zero
+)
+
+internal fun computeLassoVisualPlacement(
+    worldX: Float,
+    worldY: Float,
+    worldWidth: Float,
+    worldHeight: Float,
+    lt: LiveLassoTransform?
+): Pair<Offset, Float> {
+    if (lt == null) return Offset(worldX, worldY) to 1f
+    val sc = lt.scaleFactor
+    val deg = lt.rotationDeg
+    val dragOff = lt.dragOffset
+    if (sc == 1f && deg == 0f) {
+        return Offset(worldX + dragOff.x, worldY + dragOff.y) to 1f
+    }
+    val piv = lt.pivot
+    val cx = worldX + worldWidth * 0.5f
+    val cy = worldY + worldHeight * 0.5f
+    val sx = piv.x + (cx - piv.x) * sc
+    val sy = piv.y + (cy - piv.y) * sc
+    val finalCx: Float
+    val finalCy: Float
+    if (deg != 0f) {
+        val rad = Math.toRadians(deg.toDouble())
+        val c = kotlin.math.cos(rad).toFloat()
+        val s = kotlin.math.sin(rad).toFloat()
+        val dx = sx - piv.x
+        val dy = sy - piv.y
+        finalCx = piv.x + dx * c - dy * s
+        finalCy = piv.y + dx * s + dy * c
+    } else {
+        finalCx = sx
+        finalCy = sy
+    }
+    val topLeftX = finalCx - (worldWidth * sc) * 0.5f + dragOff.x
+    val topLeftY = finalCy - (worldHeight * sc) * 0.5f + dragOff.y
+    return Offset(topLeftX, topLeftY) to sc
+}
+
 @Composable
 fun DraggableTextBox(
     box: TextBoxElement,
     scaleProvider: () -> Float = { 1f },
     panXProvider: () -> Float = { 0f },
     panYProvider: () -> Float = { 0f },
+    liveLassoTransformProvider: () -> LiveLassoTransform? = { null },
     isDarkPaper: Boolean = false,
     onCommitMove: (Float, Float) -> Unit,
     onCommitResize: (Float, Float) -> Unit,
@@ -183,6 +229,7 @@ fun DraggableTextBox(
     }
 
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentLassoTransformProvider by rememberUpdatedState(liveLassoTransformProvider)
 
     val invScale = 1f / currentScaleProvider().coerceIn(0.15f, 6f)
 
@@ -191,11 +238,13 @@ fun DraggableTextBox(
             .wrapContentSize(Alignment.TopStart, unbounded = true)
             .graphicsLayer {
                 val s = currentScaleProvider()
+                val lt = currentLassoTransformProvider()
+                val (topLeft, sc) = computeLassoVisualPlacement(worldX, worldY, worldWidth, worldHeight, lt)
                 transformOrigin = TransformOrigin(0f, 0f)
-                scaleX = s
-                scaleY = s
-                translationX = worldX * s + panXProvider()
-                translationY = worldY * s + panYProvider()
+                scaleX = s * sc
+                scaleY = s * sc
+                translationX = topLeft.x * s + panXProvider()
+                translationY = topLeft.y * s + panYProvider()
             }
             .requiredSize(width = worldWidthDp, height = worldHeightDp)
             .onGloballyPositioned { containerCoords = it }
@@ -204,7 +253,8 @@ fun DraggableTextBox(
             modifier = Modifier
                 .fillMaxSize()
                 .graphicsLayer {
-                    rotationZ = worldRotation
+                    val lt = currentLassoTransformProvider()
+                    rotationZ = worldRotation + (lt?.rotationDeg ?: 0f)
                     transformOrigin = TransformOrigin.Center
                 }
         ) {

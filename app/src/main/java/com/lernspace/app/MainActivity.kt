@@ -326,6 +326,24 @@ class MainActivity : ComponentActivity() {
         if (incomingIntent?.action != Intent.ACTION_VIEW) return
         val uri = incomingIntent.data ?: return
         val mime = incomingIntent.type ?: contentResolver.getType(uri)
+        val learnspaceName = com.lernspace.app.data.local.LearnspaceNotePackage.getDisplayName(this, uri)
+        if (com.lernspace.app.data.local.LearnspaceNotePackage.isLearnspacePackage(learnspaceName, mime)) {
+            lifecycleScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    com.lernspace.app.data.local.LearnspaceNotePackage.importNoteFromPackage(this@MainActivity, uri)
+                }
+                res.onSuccess { importedNote ->
+                    AcademicWorkspaceState.notes.add(0, importedNote)
+                    AcademicDatabaseManager.persistNote(importedNote)
+                    AcademicWorkspaceState.openNoteEditor(importedNote)
+                    Toast.makeText(this@MainActivity, "Catatan '${importedNote.title}' diimpor!", Toast.LENGTH_SHORT).show()
+                }.onFailure { err ->
+                    Toast.makeText(this@MainActivity, "Gagal membuka .learnspace: ${err.message}", Toast.LENGTH_LONG).show()
+                }
+            }
+            return
+        }
+
         val displayName = DocxDocumentCodec.getDisplayName(this, uri)
         if (!DocxDocumentCodec.isEditableDocument(displayName, mime)) return
 

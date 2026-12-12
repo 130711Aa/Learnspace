@@ -99,6 +99,22 @@ fun WorkspaceScreen(
                     val mime = context.contentResolver.getType(pickedUri)
                     val timeStr = "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
 
+                    // ── Portable .learnspace note package -> Restore full editable note! ──
+                    if (com.lernspace.app.data.local.LearnspaceNotePackage.isLearnspacePackage(rawName, mime)) {
+                        val importedNote = withContext(Dispatchers.IO) {
+                            com.lernspace.app.data.local.LearnspaceNotePackage.importNoteFromPackage(context, pickedUri)
+                        }.getOrThrow()
+                        notes.add(0, importedNote)
+                        AcademicDatabaseManager.persistNote(importedNote)
+                        AcademicWorkspaceState.openNoteEditor(importedNote)
+                        android.widget.Toast.makeText(
+                            context,
+                            "Catatan '${importedNote.title}' berhasil diimpor",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                        return@launch
+                    }
+
                     // ── Editable Docs (.docx, .doc, .html, .md, .txt, .rtf) -> Open directly in WYSIWYG Document Editor! ──
                     if (!DocumentToPdfConverter.isPdf(rawName, mime) &&
                         !DocumentToPdfConverter.isPptx(rawName, mime) &&

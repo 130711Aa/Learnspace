@@ -10,15 +10,19 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -27,9 +31,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -127,248 +134,352 @@ fun EmbeddedLinkModule(
 
     val worldWidthDp = with(density) { worldWidth.toDp() }
     val worldHeightDp = with(density) { worldHeight.toDp() }
-    val pillTopDp = if (module.isSelected) 50.dp else 0.dp
-    val handlePadDp = if (module.isSelected && !module.isLocked) 12.dp else 0.dp
+    val pillTopDp = 58.dp
+    val handlePadDp = 14.dp
     val pillTopPx = with(density) { pillTopDp.toPx() }
+    val handlePadPx = with(density) { handlePadDp.toPx() }
+    val invScale = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+    val canvaBlue = Color(0xFF2563EB)
     val cardBg = if (isDarkTheme) Color(0xFF1E293B) else Color.White
-    val cardBorder = if (module.isSelected) AccentBlue else if (isDarkTheme) Color(0xFF334155) else LernspaceBorder
+    val cardBorder = if (module.isSelected) canvaBlue else if (isDarkTheme) Color(0xFF334155) else LernspaceBorder
     val titleColor = if (isDarkTheme) Color.White else LernspaceDark
     val subColor = if (isDarkTheme) Color(0xFF94A3B8) else LernspaceTextSecondary
 
     Box(
         modifier = modifier
-            .wrapContentSize(Alignment.TopStart, unbounded = true)
             .graphicsLayer {
                 val s = currentScaleProvider()
                 scaleX = s
                 scaleY = s
                 transformOrigin = TransformOrigin(0f, 0f)
-                translationX = worldX * s + panXProvider()
-                translationY = (worldY - pillTopPx) * s + panYProvider()
+                translationX = (worldX - handlePadPx) * s + panXProvider()
+                translationY = (worldY - pillTopPx - handlePadPx) * s + panYProvider()
             }
-            .requiredSize(width = worldWidthDp + handlePadDp, height = worldHeightDp + pillTopDp + handlePadDp)
+            .size(
+                width = worldWidthDp + handlePadDp * 2,
+                height = worldHeightDp + pillTopDp + handlePadDp * 2
+            )
     ) {
-        Surface(
-            shape = RoundedCornerShape(if (module.isSelected) 4.dp else 12.dp),
-            color = if (youtubeId != null) Color.Black else cardBg,
-            border = BorderStroke(if (module.isSelected) 2.dp else 1.dp, cardBorder),
-            shadowElevation = if (module.isSelected) 6.dp else 2.dp,
+        // Card Container centered inside handlePad
+        Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
-                .padding(top = pillTopDp)
+                .padding(start = handlePadDp, top = pillTopDp + handlePadDp)
                 .size(width = worldWidthDp, height = worldHeightDp)
-                .then(
-                    if (!module.isLocked && (!isPlayingInline || youtubeId == null)) {
-                        Modifier.pointerInput(module.id, isPlayingInline) {
-                            detectDragGestures(
-                                onDragStart = { currentOnSelect() },
-                                onDragEnd = { currentOnCommitMove(worldX, worldY) },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    worldX += dragAmount.x
-                                    worldY += dragAmount.y
-                                }
+        ) {
+            Surface(
+                shape = RoundedCornerShape(if (module.isSelected) 4.dp else 12.dp),
+                color = if (youtubeId != null) Color.Black else cardBg,
+                border = if (module.isSelected) null else BorderStroke(1.dp, cardBorder),
+                shadowElevation = if (module.isSelected) 8.dp else 3.dp,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                if (youtubeId != null) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.Black),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPlayingInline) {
+                            AndroidView(
+                                factory = { ctx ->
+                                    WebView(ctx).apply {
+                                        layoutParams = ViewGroup.LayoutParams(
+                                            ViewGroup.LayoutParams.MATCH_PARENT,
+                                            ViewGroup.LayoutParams.MATCH_PARENT
+                                        )
+                                        settings.javaScriptEnabled = true
+                                        settings.domStorageEnabled = true
+                                        settings.mediaPlaybackRequiresUserGesture = false
+                                        settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                                        setOnTouchListener { v, event ->
+                                            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN ||
+                                                event.actionMasked == android.view.MotionEvent.ACTION_MOVE
+                                            ) {
+                                                v.parent?.requestDisallowInterceptTouchEvent(true)
+                                            }
+                                            false
+                                        }
+                                        webViewClient = WebViewClient()
+                                        webChromeClient = WebChromeClient()
+                                        val embedHtml = """
+                                            <!DOCTYPE html>
+                                            <html>
+                                            <head>
+                                            <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+                                            <style>
+                                                html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
+                                                iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
+                                            </style>
+                                            </head>
+                                            <body>
+                                                <iframe
+                                                    src="https://www.youtube.com/embed/$youtubeId?playsinline=1&autoplay=1&rel=0&enablejsapi=1&origin=https://com.lernspace.app"
+                                                    allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+                                                    allowfullscreen
+                                                    referrerpolicy="strict-origin-when-cross-origin">
+                                                </iframe>
+                                            </body>
+                                            </html>
+                                        """.trimIndent()
+                                        loadDataWithBaseURL(
+                                            "https://com.lernspace.app",
+                                            embedHtml,
+                                            "text/html",
+                                            "utf-8",
+                                            null
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            // Clean 16:9 Canva-style YouTube thumbnail
+                            if (ytThumb != null) {
+                                Image(
+                                    bitmap = ytThumb!!.asImageBitmap(),
+                                    contentDescription = displayTitle,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            // Subtle dark scrim so title & play button pop
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = 0.18f))
                             )
                         }
-                    } else Modifier
-                )
-                .then(
-                    if (!isPlayingInline || youtubeId == null) {
-                        Modifier.clickable { currentOnSelect() }
-                    } else Modifier
-                )
-        ) {
-            if (youtubeId != null) {
+                    }
+                } else {
+                    // Web Article Card (clean, compact)
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = null,
+                                tint = AccentBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = displayTitle,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = titleColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(
+                            text = module.subtitle.ifBlank { url },
+                            fontSize = 12.sp,
+                            color = subColor,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 17.sp
+                        )
+                        Text(
+                            text = hostLabel,
+                            fontSize = 10.5.sp,
+                            color = AccentBlue,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            // Unified gesture overlay on card body when NOT playing inline (instant tap-to-select & Canva-style drag anywhere!)
+            if (!isPlayingInline || youtubeId == null) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black),
-                    contentAlignment = Alignment.Center
-                ) {
-                    if (isPlayingInline) {
-                        AndroidView(
-                            factory = { ctx ->
-                                WebView(ctx).apply {
-                                    layoutParams = ViewGroup.LayoutParams(
-                                        ViewGroup.LayoutParams.MATCH_PARENT,
-                                        ViewGroup.LayoutParams.MATCH_PARENT
-                                    )
-                                    settings.javaScriptEnabled = true
-                                    settings.domStorageEnabled = true
-                                    settings.mediaPlaybackRequiresUserGesture = false
-                                    settings.mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                                    webViewClient = WebViewClient()
-                                    webChromeClient = WebChromeClient()
-                                    val embedHtml = """
-                                        <!DOCTYPE html>
-                                        <html>
-                                        <head>
-                                        <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-                                        <style>
-                                            html, body { margin: 0; padding: 0; width: 100%; height: 100%; background: #000; overflow: hidden; }
-                                            iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; }
-                                        </style>
-                                        </head>
-                                        <body>
-                                            <iframe
-                                                src="https://www.youtube.com/embed/$youtubeId?playsinline=1&autoplay=1&rel=0&enablejsapi=1&origin=https://com.lernspace.app"
-                                                allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
-                                                allowfullscreen
-                                                referrerpolicy="strict-origin-when-cross-origin">
-                                            </iframe>
-                                        </body>
-                                        </html>
-                                    """.trimIndent()
-                                    loadDataWithBaseURL(
-                                        "https://com.lernspace.app",
-                                        embedHtml,
-                                        "text/html",
-                                        "utf-8",
-                                        null
-                                    )
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        .pointerInput(module.id, module.isLocked) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = true)
+                                var dragging = false
+                                val slop = viewConfiguration.touchSlop
+                                var totalDragX = 0f
+                                var totalDragY = 0f
 
-                        // Corner drag handle when playing & unlocked so card can still be moved/selected
-                        if (!module.isLocked) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopStart)
-                                    .padding(8.dp)
-                                    .size(30.dp)
-                                    .clip(CircleShape)
-                                    .background(Color.Black.copy(alpha = 0.65f))
-                                    .pointerInput(module.id) {
-                                        detectDragGestures(
-                                            onDragStart = { currentOnSelect() },
-                                            onDragEnd = { currentOnCommitMove(worldX, worldY) },
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                worldX += dragAmount.x
-                                                worldY += dragAmount.y
-                                            }
-                                        )
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val ch = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!ch.pressed) {
+                                        if (!dragging) {
+                                            currentOnSelect()
+                                        } else if (!module.isLocked) {
+                                            currentOnCommitMove(worldX, worldY)
+                                        }
+                                        break
                                     }
-                                    .clickable { currentOnSelect() },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.OpenWith,
-                                    contentDescription = "Geser Video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                    val delta = ch.position - ch.previousPosition
+                                    if (!dragging) {
+                                        totalDragX += delta.x
+                                        totalDragY += delta.y
+                                        if (kotlin.math.hypot(totalDragX.toDouble(), totalDragY.toDouble()) > slop) {
+                                            dragging = true
+                                            currentOnSelect()
+                                            if (!module.isLocked) {
+                                                ch.consume()
+                                                worldX += totalDragX
+                                                worldY += totalDragY
+                                            }
+                                        }
+                                    } else if (!module.isLocked) {
+                                        ch.consume()
+                                        worldX += delta.x
+                                        worldY += delta.y
+                                    }
+                                }
                             }
                         }
-                    } else {
-                        // Clean 16:9 Canva-style YouTube thumbnail + center Play button
-                        if (ytThumb != null) {
-                            Image(
-                                bitmap = ytThumb!!.asImageBitmap(),
-                                contentDescription = displayTitle,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(width = 68.dp, height = 46.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(Color(0xFFFF0000).copy(alpha = 0.94f))
-                                .clickable {
-                                    currentOnSelect()
-                                    isPlayingInline = true
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PlayArrow,
-                                contentDescription = "Putar Video",
-                                tint = Color.White,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    }
-                }
-            } else {
-                // Web Article Card (clean, compact)
-                Column(
+                )
+            }
+
+            // Center YouTube Play Button ABOVE the gesture overlay so tapping Play always works!
+            if (youtubeId != null && !isPlayingInline) {
+                Box(
                     modifier = Modifier
-                        .fillMaxSize()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .align(Alignment.Center)
+                        .size(width = 68.dp, height = 46.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFFFF0000).copy(alpha = 0.94f))
+                        .clickable {
+                            currentOnSelect()
+                            isPlayingInline = true
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = null,
-                            tint = AccentBlue,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = displayTitle,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = titleColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    Text(
-                        text = module.subtitle.ifBlank { url },
-                        fontSize = 12.sp,
-                        color = subColor,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        lineHeight = 17.sp
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = "Putar Video",
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
                     )
-                    Text(
-                        text = hostLabel,
-                        fontSize = 10.5.sp,
-                        color = AccentBlue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                }
+            }
+
+            // Canva-style selection outline when selected
+            if (module.isSelected) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val strokeW = (2.dp.toPx() * invScale).coerceIn(1.5f, 4f)
+                    val dashLen = (6.dp.toPx() * invScale).coerceIn(4f, 16f)
+                    drawRect(
+                        color = canvaBlue,
+                        style = Stroke(
+                            width = strokeW,
+                            pathEffect = if (module.isLocked) {
+                                PathEffect.dashPathEffect(floatArrayOf(dashLen, dashLen), 0f)
+                            } else null
+                        )
                     )
                 }
             }
         }
 
+        // Canva-style 4 Corner Resize Handles (when selected & unlocked)
+        if (module.isSelected && !module.isLocked) {
+            val dotVisualSize = (14.dp * invScale).coerceIn(10.dp, 22.dp)
+            val hitSize = (24.dp * invScale).coerceIn(20.dp, 32.dp)
+
+            @Composable
+            fun CanvaCornerHandle(
+                alignment: Alignment,
+                signX: Float,
+                signY: Float
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(alignment)
+                        .padding(
+                            top = if (alignment == Alignment.TopStart || alignment == Alignment.TopEnd) pillTopDp else 0.dp
+                        )
+                        .size(hitSize)
+                        .pointerInput(module.id, signX, signY) {
+                            detectDragGestures(
+                                onDragEnd = {
+                                    currentOnCommitMove(worldX, worldY)
+                                    currentOnCommitResize(worldWidth, worldHeight)
+                                },
+                                onDragCancel = {
+                                    worldX = module.x
+                                    worldY = module.y
+                                    worldWidth = module.width
+                                    worldHeight = module.height
+                                }
+                            ) { change, dragAmount ->
+                                change.consume()
+                                val minW = 260f
+                                val maxW = 1200f
+                                val minH = 140f
+                                val maxH = 900f
+                                if (signX < 0f) {
+                                    val newW = (worldWidth - dragAmount.x).coerceIn(minW, maxW)
+                                    worldX += (worldWidth - newW)
+                                    worldWidth = newW
+                                } else {
+                                    worldWidth = (worldWidth + dragAmount.x).coerceIn(minW, maxW)
+                                }
+                                if (signY < 0f) {
+                                    val newH = (worldHeight - dragAmount.y).coerceIn(minH, maxH)
+                                    worldY += (worldHeight - newH)
+                                    worldHeight = newH
+                                } else {
+                                    worldHeight = (worldHeight + dragAmount.y).coerceIn(minH, maxH)
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(dotVisualSize)
+                            .clip(CircleShape)
+                            .background(Color.White)
+                            .border(2.dp, canvaBlue, CircleShape)
+                    )
+                }
+            }
+
+            CanvaCornerHandle(Alignment.TopStart, signX = -1f, signY = -1f)
+            CanvaCornerHandle(Alignment.TopEnd, signX = 1f, signY = -1f)
+            CanvaCornerHandle(Alignment.BottomStart, signX = -1f, signY = 1f)
+            CanvaCornerHandle(Alignment.BottomEnd, signX = 1f, signY = 1f)
+        }
+
         // Canva-style Floating Pill Toolbar ABOVE the card when selected
         if (module.isSelected) {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(999.dp),
                 color = if (isDarkTheme) Color(0xFF1E293B) else Color.White,
                 border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFF334155) else LernspaceBorder),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 6.dp, end = handlePadDp)
+                    .padding(top = 2.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = url.removePrefix("https://").removePrefix("www.").take(26),
-                        fontSize = 11.sp,
-                        color = AccentBlue,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.clickable { onOpenInBrowser(url) }
-                    )
                     if (!module.isLocked) {
-                        Box(
+                        Row(
                             modifier = Modifier
-                                .size(24.dp)
-                                .clip(CircleShape)
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
                                 .pointerInput(module.id) {
                                     detectDragGestures(
                                         onDragEnd = { currentOnCommitMove(worldX, worldY) },
@@ -378,70 +489,86 @@ fun EmbeddedLinkModule(
                                             worldY += dragAmount.y
                                         }
                                     )
-                                },
-                            contentAlignment = Alignment.Center
+                                }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            Icon(Icons.Filled.OpenWith, "Geser", tint = titleColor, modifier = Modifier.size(15.dp))
+                            Icon(Icons.Filled.OpenWith, "Geser", tint = titleColor, modifier = Modifier.size(18.dp))
+                            Text("Geser", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = titleColor)
                         }
                     }
-                    if (youtubeId != null && isPlayingInline) {
-                        Icon(
-                            imageVector = Icons.Filled.StopCircle,
-                            contentDescription = "Tutup Player",
-                            tint = subColor,
+                    if (youtubeId != null) {
+                        Row(
                             modifier = Modifier
-                                .size(16.dp)
-                                .clickable { isPlayingInline = false }
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { isPlayingInline = !isPlayingInline }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPlayingInline) Icons.Filled.StopCircle else Icons.Filled.PlayCircle,
+                                contentDescription = if (isPlayingInline) "Tutup Player" else "Putar Video",
+                                tint = if (isPlayingInline) subColor else Color(0xFFEF4444),
+                                modifier = Modifier.size(19.dp)
+                            )
+                            Text(
+                                text = if (isPlayingInline) "Stop" else "Putar",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isPlayingInline) subColor else Color(0xFFEF4444)
+                            )
+                        }
+                    }
+                    Row(
+                        modifier = Modifier
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .clickable { onOpenInBrowser(url) }
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = "Buka di Browser",
+                            tint = AccentBlue,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text("Buka", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AccentBlue)
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onToggleLock),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (module.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = "Lock",
+                            tint = subColor,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.OpenInNew,
-                        contentDescription = "Buka di Browser",
-                        tint = AccentBlue,
+                    Box(
                         modifier = Modifier
-                            .size(16.dp)
-                            .clickable { onOpenInBrowser(url) }
-                    )
-                    Icon(
-                        imageVector = if (module.isLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                        contentDescription = "Lock",
-                        tint = subColor,
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable(onClick = onToggleLock)
-                    )
-                    Icon(
-                        imageVector = Icons.Filled.DeleteOutline,
-                        contentDescription = "Hapus",
-                        tint = Color(0xFFEF4444),
-                        modifier = Modifier
-                            .size(16.dp)
-                            .clickable(onClick = onDelete)
-                    )
+                            .size(36.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDelete),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = "Hapus",
+                            tint = Color(0xFFEF4444),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
             }
-        }
-
-        // Bottom-Right Resize Handle (when selected & unlocked)
-        if (module.isSelected && !module.isLocked) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(end = 2.dp, bottom = 2.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.White)
-                    .border(2.dp, AccentBlue, CircleShape)
-                    .pointerInput(module.id) {
-                        detectDragGestures(
-                            onDragEnd = { currentOnCommitResize(worldWidth, worldHeight) }
-                        ) { change, dragAmount ->
-                            change.consume()
-                            worldWidth = (worldWidth + dragAmount.x).coerceIn(280f, 1200f)
-                            worldHeight = (worldHeight + dragAmount.y).coerceIn(140f, 900f)
-                        }
-                    }
-            )
         }
     }
 }

@@ -184,7 +184,7 @@ fun AiAssistantSidePanel(
     var currentSnapshotBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var isCapturingSnapshot by remember { mutableStateOf(false) }
     var hasFreshManualSnapshot by remember { mutableStateOf(false) }
-    var isAgentMode by remember { mutableStateOf(true) }
+    val isAgentMode = true
     var autonomyMode by remember { mutableStateOf(MimoAutonomyMode.REVIEW_FOR_ME) }
     var showAutonomyMenu by remember { mutableStateOf(false) }
     var applyingActionId by remember { mutableStateOf<String?>(null) }
@@ -588,207 +588,179 @@ fun AiAssistantSidePanel(
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // ── 1. COMPACT SINGLE-LINE HEADER ──
-            Row(
+            // ── Header Bar (2 clean rows so controls never crowd) ──
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    .background(LernspaceSurfaceCard)
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = null,
-                    tint = AccentBlue,
-                    modifier = Modifier.size(16.dp)
-                )
-                Text(
-                    text = "Mimo",
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = LernspaceTextPrimary
-                )
-                Text(
-                    text = "· Hal $currentPage/$totalPages",
-                    fontSize = 11.sp,
-                    color = LernspaceTextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                // ── Chat | Learn | Transcript Mode Switcher ──
                 Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(LernspaceSurfaceLow)
-                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
-                        .padding(2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    listOf("Chat", "Learn", "Transcript").forEachIndexed { idx, label ->
-                        val selected = activePanelTab == idx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (selected) Color.White else Color.Transparent)
-                                .clickable { setActiveTab(idx) }
-                                .padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 11.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) AccentBlue else LernspaceTextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        tint = AccentBlue,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = "Mimo",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceTextPrimary
+                    )
+                    Text(
+                        text = "· Hal $currentPage/$totalPages",
+                        fontSize = 11.5.sp,
+                        color = LernspaceTextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
 
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (onSwitchToBrowser != null) {
-                    IconButton(
-                        onClick = onSwitchToBrowser,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Language,
-                            contentDescription = "Buka Study Browser",
-                            tint = AccentBlue,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-
-                if (activePanelTab == 0) {
-                    // Agentic Mode Toggle Pill
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (isAgentMode) AccentBlue.copy(alpha = 0.12f) else LernspaceSurfaceLow,
-                        border = BorderStroke(1.dp, if (isAgentMode) AccentBlue.copy(alpha = 0.4f) else LernspaceBorder),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                isAgentMode = !isAgentMode
-                                Toast.makeText(
-                                    context,
-                                    if (isAgentMode) "Mode Agentic aktif (bisa akses workspace & aksi)" else "Mode Chat Vision standar",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    if (onSwitchToBrowser != null) {
+                        IconButton(
+                            onClick = onSwitchToBrowser,
+                            modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Bolt,
-                                contentDescription = "Toggle Agent Mode",
-                                tint = if (isAgentMode) AccentBlue else LernspaceTextSecondary,
-                                modifier = Modifier.size(12.dp)
-                            )
-                            Text(
-                                text = if (isAgentMode) "Agent" else "Chat",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isAgentMode) AccentBlue else LernspaceTextSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-
-                    // Toggle Visual Page Snapshot
-                    IconButton(
-                        onClick = {
-                            includePageSnapshot = !includePageSnapshot
-                            Toast.makeText(
-                                context,
-                                if (includePageSnapshot) "Snapshot visual aktif" else "Mode teks saja",
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
-                            contentDescription = "Toggle Snapshot Visual",
-                            tint = if (includePageSnapshot) AccentBlue else LernspaceTextSecondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-
-                    // Refresh Page Snapshot Button
-                    IconButton(
-                        onClick = { refreshSnapshot { Toast.makeText(context, "Tangkapan halaman diperbarui", Toast.LENGTH_SHORT).show() } },
-                        modifier = Modifier.size(28.dp),
-                        enabled = !isGenerating && !isCapturingSnapshot
-                    ) {
-                        if (isCapturingSnapshot) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
-                        } else {
-                            Icon(
-                                imageVector = Icons.Filled.Sync,
-                                contentDescription = "Perbarui Tangkapan Halaman",
-                                tint = LernspaceTextSecondary,
+                                imageVector = Icons.Filled.Language,
+                                contentDescription = "Buka Study Browser",
+                                tint = AccentBlue,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
                     }
 
-                    // Clear Chat History Button
                     IconButton(
-                        onClick = {
-                            messages.clear()
-                            messages.add(
-                                AiChatMessage(
-                                    role = "model",
-                                    content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
-                                    pageNumber = currentPage
-                                )
-                            )
-                        },
-                        modifier = Modifier.size(28.dp),
-                        enabled = !isGenerating
+                        onClick = onToggleExpand,
+                        modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.DeleteSweep,
-                            contentDescription = "Reset Chat",
-                            tint = LernspaceTextSecondary,
+                            imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                            contentDescription = if (isExpanded) "Perkecil Panel" else "Perbesar Fullscreen",
+                            tint = LernspaceTextPrimary,
                             modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Tutup Panel",
+                            tint = LernspaceTextPrimary,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
 
-                // Expand / Collapse Fullscreen Button
-                IconButton(
-                    onClick = onToggleExpand,
-                    modifier = Modifier.size(28.dp)
+                // Sub-row: Chat | Learn | Transcript + Compact Chat Controls
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
-                        contentDescription = if (isExpanded) "Perkecil Panel" else "Perbesar Fullscreen",
-                        tint = LernspaceTextPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LernspaceSurfaceLow)
+                            .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        listOf("Chat", "Learn", "Transcript").forEachIndexed { idx, label ->
+                            val selected = activePanelTab == idx
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (selected) Color.White else Color.Transparent)
+                                    .clickable { setActiveTab(idx) }
+                                    .padding(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) AccentBlue else LernspaceTextSecondary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
 
-                // Close Side Panel Button
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.size(28.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "Tutup Panel",
-                        tint = LernspaceTextPrimary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (activePanelTab == 0) {
+                        // Toggle Visual Page Snapshot
+                        IconButton(
+                            onClick = {
+                                includePageSnapshot = !includePageSnapshot
+                                Toast.makeText(
+                                    context,
+                                    if (includePageSnapshot) "Snapshot visual aktif" else "Mode teks saja",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (includePageSnapshot) Icons.Filled.Visibility else Icons.Filled.VisibilityOff,
+                                contentDescription = "Toggle Snapshot Visual",
+                                tint = if (includePageSnapshot) AccentBlue else LernspaceTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+
+                        // Refresh Page Snapshot Button
+                        IconButton(
+                            onClick = { refreshSnapshot { Toast.makeText(context, "Tangkapan halaman diperbarui", Toast.LENGTH_SHORT).show() } },
+                            modifier = Modifier.size(28.dp),
+                            enabled = !isGenerating && !isCapturingSnapshot
+                        ) {
+                            if (isCapturingSnapshot) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp, color = AccentBlue)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Filled.Sync,
+                                    contentDescription = "Perbarui Tangkapan Halaman",
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+
+                        // Clear Chat History Button
+                        IconButton(
+                            onClick = {
+                                messages.clear()
+                                messages.add(
+                                    AiChatMessage(
+                                        role = "model",
+                                        content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
+                                        pageNumber = currentPage
+                                    )
+                                )
+                            },
+                            modifier = Modifier.size(28.dp),
+                            enabled = !isGenerating
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = "Reset Chat",
+                                tint = LernspaceTextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
             }
 
@@ -842,41 +814,7 @@ fun AiAssistantSidePanel(
                 )
             } else {
 
-            // ── 2. QUICK ACTION CHIPS (Neutral, clean palette) ──
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                AiQuickAction.entries.forEach { action ->
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LernspaceSurfaceLow,
-                        border = BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier.clickable(enabled = !isGenerating) {
-                            sendMessage(action.title, action.defaultPrompt)
-                        }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = action.title,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = LernspaceTextPrimary
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
-
-            // ── 4. CHAT MESSAGES LIST ──
+            // ── CHAT MESSAGES LIST ──
             LazyColumn(
                 state = listState,
                 modifier = Modifier
@@ -947,6 +885,62 @@ fun AiAssistantSidePanel(
                             Toast.makeText(context, "${cards.size} flashcards disimpan ke Deck!", Toast.LENGTH_SHORT).show()
                         }
                     )
+                }
+
+                // Starter Quick-Action Cards inside Chat (replaces top chip strip)
+                if (messages.size <= 1 && !isGenerating) {
+                    item(key = "quick_actions_chat_cards") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Mulai cepat",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceTextSecondary
+                            )
+                            AiQuickAction.entries.chunked(2).forEach { rowActions ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    rowActions.forEach { action ->
+                                        Surface(
+                                            shape = RoundedCornerShape(12.dp),
+                                            color = LernspaceSurfaceLow,
+                                            border = BorderStroke(1.dp, LernspaceBorder),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .clickable { sendMessage(action.title, action.defaultPrompt) }
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(text = action.emoji, fontSize = 13.sp)
+                                                Text(
+                                                    text = action.title,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = LernspaceTextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (rowActions.size == 1) {
+                                        Spacer(modifier = Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 

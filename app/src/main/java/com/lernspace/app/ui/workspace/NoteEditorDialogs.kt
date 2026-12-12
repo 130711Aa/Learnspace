@@ -883,3 +883,192 @@ internal fun SplitNotePickerDialog(
         containerColor = Color.White
     )
 }
+
+internal enum class ShareNoteFormat(val label: String, val extHint: String) {
+    PDF("PDF", "Dokumen siap cetak"),
+    LEARNSPACE("Note", "File .learnspace (bisa diedit di device lain)"),
+    JPG("JPG", "Gambar terkompresi"),
+    PNG("PNG", "Gambar resolusi tinggi")
+}
+
+internal enum class SharePageScope(val label: String) {
+    ALL("Semua Halaman"),
+    CURRENT("Halaman Ini"),
+    BOOKMARKED("Halaman Bookmark")
+}
+
+@Composable
+internal fun ShareNoteDialog(
+    noteTitle: String,
+    totalPages: Int,
+    currentPageNumber: Int,
+    bookmarkedCount: Int,
+    isDocMode: Boolean,
+    isExporting: Boolean,
+    onDismiss: () -> Unit,
+    onShare: (format: ShareNoteFormat, scope: SharePageScope) -> Unit,
+    onSaveToDownloads: (format: ShareNoteFormat, scope: SharePageScope) -> Unit
+) {
+    var selectedFormat by remember { mutableStateOf(ShareNoteFormat.LEARNSPACE) }
+    var selectedScope by remember { mutableStateOf(SharePageScope.ALL) }
+
+    val availableFormats = if (isDocMode) {
+        listOf(ShareNoteFormat.LEARNSPACE, ShareNoteFormat.PDF)
+    } else {
+        ShareNoteFormat.entries
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!isExporting) onDismiss() },
+        shape = RoundedCornerShape(22.dp),
+        containerColor = Color.White,
+        title = {
+            Text(
+                text = "Share \"${noteTitle.ifBlank { "Catatan" }}\"",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                // Format selector chips (PDF, Note (.learnspace), JPG, PNG)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    availableFormats.forEach { fmt ->
+                        val isSelected = fmt == selectedFormat
+                        val icon = when (fmt) {
+                            ShareNoteFormat.PDF -> Icons.Filled.PictureAsPdf
+                            ShareNoteFormat.LEARNSPACE -> Icons.Filled.EditNote
+                            ShareNoteFormat.JPG -> Icons.Filled.Image
+                            ShareNoteFormat.PNG -> Icons.Filled.PhotoLibrary
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (isSelected) Color(0xFFEFF6FF) else Color(0xFFF8FAFC),
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) AccentBlue else LernspaceBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(enabled = !isExporting) { selectedFormat = fmt }
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = icon,
+                                    contentDescription = fmt.label,
+                                    tint = if (isSelected) AccentBlue else LernspaceDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = fmt.label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) AccentBlue else LernspaceDark,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Page scope (for PDF / JPG / PNG on multi-page notes)
+                if (selectedFormat != ShareNoteFormat.LEARNSPACE && !isDocMode && totalPages > 1) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "Cakupan Halaman",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceTextSecondary
+                        )
+                        val scopes = buildList {
+                            add(SharePageScope.ALL to "Semua ($totalPages)")
+                            add(SharePageScope.CURRENT to "Hal. $currentPageNumber")
+                            if (bookmarkedCount > 0) {
+                                add(SharePageScope.BOOKMARKED to "Bookmark ($bookmarkedCount)")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            scopes.forEach { (scope, label) ->
+                                val isSel = scope == selectedScope
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isSel) AccentBlue.copy(alpha = 0.1f) else Color.White,
+                                    border = BorderStroke(1.dp, if (isSel) AccentBlue else LernspaceBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(enabled = !isExporting) { selectedScope = scope }
+                                ) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSel) AccentBlue else LernspaceDark,
+                                        textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = { onSaveToDownloads(selectedFormat, selectedScope) },
+                    enabled = !isExporting,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Icon(Icons.Filled.Download, null, tint = LernspaceDark, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text("Simpan", fontSize = 12.5.sp, color = LernspaceDark)
+                }
+                Button(
+                    onClick = { onShare(selectedFormat, selectedScope) },
+                    enabled = !isExporting,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = AccentBlue)
+                ) {
+                    if (isExporting) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    } else {
+                        Icon(Icons.Filled.Share, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(Modifier.width(6.dp))
+                    Text(if (isExporting) "Memproses..." else "Share", fontSize = 12.5.sp, color = Color.White)
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isExporting) {
+                Text("Batal", color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    )
+}

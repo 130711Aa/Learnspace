@@ -444,12 +444,12 @@ fun GoodnotesNavigationBar(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // ── LEFT SECTION: Sidebar (hidden in Document & Scratchpad mode) ──
-            if (!isDocMode && leftCanvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+            // ── LEFT SECTION: Page/Canvas & Reference Panels (Sidebar, Add Page / Paper Style, Handbook, Browser) ──
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!isDocMode && leftCanvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
                     NavBarIconButton(
                         painter = painterResource(R.drawable.ic_fn_sidebar),
                         contentDescription = "Sidebar Halaman",
@@ -457,6 +457,163 @@ fun GoodnotesNavigationBar(
                         onClick = onTogglePageSidebar
                     )
                 }
+
+                // Add Page (with Before / After / End dropdown)
+                if (canAddPage) {
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (showAddPageMenu) NotabilityActivePillBg else Color.Transparent)
+                                .then(
+                                    if (showAddPageMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
+                                    else Modifier
+                                )
+                                .clickable { showAddPageMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painter = painterResource(R.drawable.ic_fn_add_document),
+                                contentDescription = "Tambah Halaman",
+                                tint = if (showAddPageMenu) AccentBlue else NotabilityBarIcon,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showAddPageMenu,
+                            onDismissRequest = { showAddPageMenu = false },
+                            containerColor = Color.White
+                        ) {
+                            Text(
+                                text = "Tambah Halaman",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sebelum halaman ini", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ArrowUpward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.BEFORE)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sesudah halaman ini", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.ArrowDownward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.AFTER)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Di halaman paling akhir", fontSize = 13.sp, color = LernspaceDark) },
+                                leadingIcon = {
+                                    Icon(Icons.Filled.VerticalAlignBottom, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
+                                },
+                                onClick = {
+                                    showAddPageMenu = false
+                                    onAddPageAt(AddPagePosition.END)
+                                }
+                            )
+                        }
+                    }
+                }
+
+                // Paper Style Picker (Scratchpad mode)
+                if (leftCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
+                    Box {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(if (showPaperStyleMenu) NotabilityActivePillBg else Color.Transparent)
+                                .then(
+                                    if (showPaperStyleMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
+                                    else Modifier
+                                )
+                                .clickable { showPaperStyleMenu = true },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.GridOn,
+                                contentDescription = "Tipe Kertas Scratchpad",
+                                tint = if (showPaperStyleMenu) AccentBlue else NotabilityBarIcon,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = showPaperStyleMenu,
+                            onDismissRequest = { showPaperStyleMenu = false },
+                            containerColor = Color.White
+                        ) {
+                            Text(
+                                text = "Jenis Kertas Scratchpad",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFF64748B),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                            PaperStyle.values().forEach { style ->
+                                val isSelected = style == leftPaperStyle
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = style.displayName,
+                                            fontSize = 13.sp,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (isSelected) AccentBlue else LernspaceDark
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        if (isSelected) {
+                                            Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                                        }
+                                    },
+                                    onClick = {
+                                        onLeftChangePaperStyle(style)
+                                    }
+                                )
+                            }
+                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                            PaperColorControlSection(
+                                paperColor = leftPaperColor,
+                                onPaperColorChange = onLeftChangePaperColor
+                            )
+                            if (leftPaperStyle != PaperStyle.BLANK) {
+                                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
+                                LineSpacingControlSection(
+                                    spacing = leftPaperLineSpacing,
+                                    onSpacingChange = onLeftChangePaperLineSpacing
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Handbook (Periodic Table & Formulas)
+                NavBarIconButton(
+                    icon = Icons.Filled.AutoStories,
+                    contentDescription = "Handbook",
+                    isActive = isHandbookOpen,
+                    onClick = onToggleHandbook
+                )
+
+                // Study Browser
+                NavBarIconButton(
+                    icon = Icons.Filled.Language,
+                    contentDescription = "Study Browser",
+                    isActive = isBrowserOpen,
+                    onClick = onToggleBrowser
+                )
             }
 
             // ── MIDDLE SECTION: Scrollable Tool Strip (never overlaps when split-screened) ──
@@ -710,163 +867,6 @@ fun GoodnotesNavigationBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                // Add Page (with Before / After / End dropdown)
-                if (canAddPage) {
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (showAddPageMenu) NotabilityActivePillBg else Color.Transparent)
-                                .then(
-                                    if (showAddPageMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
-                                    else Modifier
-                                )
-                                .clickable { showAddPageMenu = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                painter = painterResource(R.drawable.ic_fn_add_document),
-                                contentDescription = "Tambah Halaman",
-                                tint = if (showAddPageMenu) AccentBlue else NotabilityBarIcon,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showAddPageMenu,
-                            onDismissRequest = { showAddPageMenu = false },
-                            containerColor = Color.White
-                        ) {
-                            Text(
-                                text = "Tambah Halaman",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64748B),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sebelum halaman ini", fontSize = 13.sp, color = LernspaceDark) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.ArrowUpward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showAddPageMenu = false
-                                    onAddPageAt(AddPagePosition.BEFORE)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sesudah halaman ini", fontSize = 13.sp, color = LernspaceDark) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.ArrowDownward, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showAddPageMenu = false
-                                    onAddPageAt(AddPagePosition.AFTER)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Di halaman paling akhir", fontSize = 13.sp, color = LernspaceDark) },
-                                leadingIcon = {
-                                    Icon(Icons.Filled.VerticalAlignBottom, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-                                },
-                                onClick = {
-                                    showAddPageMenu = false
-                                    onAddPageAt(AddPagePosition.END)
-                                }
-                            )
-                        }
-                    }
-                }
-
-                // Paper Style Picker (Scratchpad mode)
-                if (leftCanvasType == NoteCanvasType.INFINITE_SCRATCHPAD) {
-                    Box {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(if (showPaperStyleMenu) NotabilityActivePillBg else Color.Transparent)
-                                .then(
-                                    if (showPaperStyleMenu) Modifier.border(1.dp, NotabilityActivePillBorder, CircleShape)
-                                    else Modifier
-                                )
-                                .clickable { showPaperStyleMenu = true },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.GridOn,
-                                contentDescription = "Tipe Kertas Scratchpad",
-                                tint = if (showPaperStyleMenu) AccentBlue else NotabilityBarIcon,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-
-                        DropdownMenu(
-                            expanded = showPaperStyleMenu,
-                            onDismissRequest = { showPaperStyleMenu = false },
-                            containerColor = Color.White
-                        ) {
-                            Text(
-                                text = "Jenis Kertas Scratchpad",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFF64748B),
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                            )
-                            PaperStyle.values().forEach { style ->
-                                val isSelected = style == leftPaperStyle
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            text = style.displayName,
-                                            fontSize = 13.sp,
-                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                                            color = if (isSelected) AccentBlue else LernspaceDark
-                                        )
-                                    },
-                                    trailingIcon = {
-                                        if (isSelected) {
-                                            Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
-                                        }
-                                    },
-                                    onClick = {
-                                        onLeftChangePaperStyle(style)
-                                    }
-                                )
-                            }
-                            HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
-                            PaperColorControlSection(
-                                paperColor = leftPaperColor,
-                                onPaperColorChange = onLeftChangePaperColor
-                            )
-                            if (leftPaperStyle != PaperStyle.BLANK) {
-                                HorizontalDivider(color = Color(0xFFE2E8F0), modifier = Modifier.padding(vertical = 4.dp))
-                                LineSpacingControlSection(
-                                    spacing = leftPaperLineSpacing,
-                                    onSpacingChange = onLeftChangePaperLineSpacing
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // Handbook (Periodic Table & Formulas)
-                NavBarIconButton(
-                    icon = Icons.Filled.AutoStories,
-                    contentDescription = "Handbook",
-                    isActive = isHandbookOpen,
-                    onClick = onToggleHandbook
-                )
-
-                // Study Browser
-                NavBarIconButton(
-                    icon = Icons.Filled.Language,
-                    contentDescription = "Study Browser",
-                    isActive = isBrowserOpen,
-                    onClick = onToggleBrowser
-                )
-
                 // Mimo AI
                 NavBarIconButton(
                     icon = Icons.Filled.AutoAwesome,
