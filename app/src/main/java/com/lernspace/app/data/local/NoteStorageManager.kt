@@ -477,6 +477,49 @@ class NoteStorageManager(private val context: Context) {
                 }
                 pageObj.put("strokes", strokesArray)
 
+                // 3b. Connector Bindings (referenced by stroke index)
+                if (page.connectorBindings.isNotEmpty()) {
+                    val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(page.strokes.size)
+                    page.strokes.forEachIndexed { sIdx, st -> strokeIndexMap[st] = sIdx }
+                    val bindingsArray = JSONArray()
+
+                    fun encodeAnchor(a: com.lernspace.app.ui.workspace.model.ShapeAnchorPoint?): JSONObject? {
+                        if (a == null) return null
+                        val targetStrokeIdx = a.targetStroke?.let { strokeIndexMap[it] } ?: -1
+                        if (targetStrokeIdx < 0 && a.targetTextBoxId == null && a.targetImageId == null) return null
+                        return JSONObject().apply {
+                            put("targetStrokeIndex", targetStrokeIdx)
+                            if (a.targetTextBoxId != null) put("targetTextBoxId", a.targetTextBoxId)
+                            if (a.targetImageId != null) put("targetImageId", a.targetImageId)
+                            put("anchorIndex", a.anchorIndex)
+                            put("posX", a.position.x.toDouble())
+                            put("posY", a.position.y.toDouble())
+                            put("normX", a.normal.x.toDouble())
+                            put("normY", a.normal.y.toDouble())
+                        }
+                    }
+
+                    page.connectorBindings.forEach { b ->
+                        val connIdx = strokeIndexMap[b.connectorStroke] ?: return@forEach
+                        val bObj = JSONObject().apply {
+                            put("connectorStrokeIndex", connIdx)
+                            put("lineType", b.lineType.name)
+                            put("startEndpoint", b.startEndpoint.name)
+                            put("endEndpoint", b.endEndpoint.name)
+                            put("startFreeX", b.startFreePoint.x.toDouble())
+                            put("startFreeY", b.startFreePoint.y.toDouble())
+                            put("endFreeX", b.endFreePoint.x.toDouble())
+                            put("endFreeY", b.endFreePoint.y.toDouble())
+                            encodeAnchor(b.startAnchor)?.let { put("startAnchor", it) }
+                            encodeAnchor(b.endAnchor)?.let { put("endAnchor", it) }
+                        }
+                        bindingsArray.put(bObj)
+                    }
+                    if (bindingsArray.length() > 0) {
+                        pageObj.put("connectorBindings", bindingsArray)
+                    }
+                }
+
                 pagesArray.put(pageObj)
             }
 
@@ -728,6 +771,54 @@ class NoteStorageManager(private val context: Context) {
                                 }
                             }
                         }
+                    }
+                }
+
+                // 3b. Connector Bindings
+                val bindingsArray = pageObj.optJSONArray("connectorBindings")
+                if (bindingsArray != null) {
+                    fun decodeAnchor(obj: JSONObject?): com.lernspace.app.ui.workspace.model.ShapeAnchorPoint? {
+                        if (obj == null) return null
+                        val sIdx = obj.optInt("targetStrokeIndex", -1)
+                        val targetStroke = if (sIdx in pageData.strokes.indices) pageData.strokes[sIdx] else null
+                        val tbId = obj.optString("targetTextBoxId", "").takeIf { it.isNotBlank() }
+                        val imgId = obj.optString("targetImageId", "").takeIf { it.isNotBlank() }
+                        if (targetStroke == null && tbId == null && imgId == null) return null
+                        return com.lernspace.app.ui.workspace.model.ShapeAnchorPoint(
+                            position = Offset(obj.optDouble("posX", 0.0).toFloat(), obj.optDouble("posY", 0.0).toFloat()),
+                            normal = Offset(obj.optDouble("normX", 0.0).toFloat(), obj.optDouble("normY", 0.0).toFloat()),
+                            targetStroke = targetStroke,
+                            targetTextBoxId = tbId,
+                            targetImageId = imgId,
+                            anchorIndex = obj.optInt("anchorIndex", 0)
+                        )
+                    }
+                    for (j in 0 until bindingsArray.length()) {
+                        val bObj = bindingsArray.optJSONObject(j) ?: continue
+                        val connIdx = bObj.optInt("connectorStrokeIndex", -1)
+                        val connStroke = if (connIdx in pageData.strokes.indices) pageData.strokes[connIdx] else null
+                        if (connStroke == null) continue
+                        val lineType = runCatching {
+                            com.lernspace.app.ui.workspace.model.ConnectorLineType.valueOf(bObj.optString("lineType", "CURVED"))
+                        }.getOrDefault(com.lernspace.app.ui.workspace.model.ConnectorLineType.CURVED)
+                        val startEp = runCatching {
+                            com.lernspace.app.ui.workspace.model.ConnectorEndpoint.valueOf(bObj.optString("startEndpoint", "NONE"))
+                        }.getOrDefault(com.lernspace.app.ui.workspace.model.ConnectorEndpoint.NONE)
+                        val endEp = runCatching {
+                            com.lernspace.app.ui.workspace.model.ConnectorEndpoint.valueOf(bObj.optString("endEndpoint", "ARROW"))
+                        }.getOrDefault(com.lernspace.app.ui.workspace.model.ConnectorEndpoint.ARROW)
+                        pageData.connectorBindings.add(
+                            com.lernspace.app.ui.workspace.model.ConnectorBinding(
+                                connectorStroke = connStroke,
+                                lineType = lineType,
+                                startEndpoint = startEp,
+                                endEndpoint = endEp,
+                                startAnchor = decodeAnchor(bObj.optJSONObject("startAnchor")),
+                                endAnchor = decodeAnchor(bObj.optJSONObject("endAnchor")),
+                                startFreePoint = Offset(bObj.optDouble("startFreeX", 0.0).toFloat(), bObj.optDouble("startFreeY", 0.0).toFloat()),
+                                endFreePoint = Offset(bObj.optDouble("endFreeX", 0.0).toFloat(), bObj.optDouble("endFreeY", 0.0).toFloat())
+                            )
+                        )
                     }
                 }
 

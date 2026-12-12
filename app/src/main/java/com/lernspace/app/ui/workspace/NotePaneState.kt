@@ -294,6 +294,7 @@ class NotePaneState(
     val strokes = mutableStateListOf<Stroke>()
     val strokeAudioTimestamps = java.util.IdentityHashMap<Stroke, Long>()
     val strokeLineStyles = java.util.IdentityHashMap<Stroke, com.lernspace.app.ui.workspace.model.PenStrokeStyle>()
+    val connectorBindings = mutableListOf<com.lernspace.app.ui.workspace.model.ConnectorBinding>()
     val autoMathGeneratedStrokes = java.util.IdentityHashMap<Stroke, Boolean>()
     val canvasStrokeRenderer = CanvasStrokeRenderer.create(true)
 
@@ -387,6 +388,7 @@ class NotePaneState(
             textBoxes.addAll(pageToLoad.textBoxes)
             imageElements.addAll(pageToLoad.imageElements)
             interactiveModules.addAll(pageToLoad.interactiveModules)
+            connectorBindings.addAll(pageToLoad.connectorBindings)
         }
     }
 
@@ -504,6 +506,8 @@ class NotePaneState(
         target.imageElements.addAll(imageElements)
         target.interactiveModules.clear()
         target.interactiveModules.addAll(interactiveModules)
+        target.connectorBindings.clear()
+        target.connectorBindings.addAll(connectorBindings)
         note.isDarkPaper = isDarkPaper
         note.paperStyle = paperStyle
         note.lastOpenedPageIndex = currentPageIndex
@@ -519,6 +523,7 @@ class NotePaneState(
         textBoxes.clear()
         imageElements.clear()
         interactiveModules.clear()
+        connectorBindings.clear()
         lassoSelection = null
         currentLassoLoop.clear()
         shapeDrawStart = null
@@ -538,6 +543,7 @@ class NotePaneState(
         textBoxes.addAll(source.textBoxes)
         imageElements.addAll(source.imageElements)
         interactiveModules.addAll(source.interactiveModules)
+        connectorBindings.addAll(source.connectorBindings)
     }
 
     suspend fun loadFromDiskAsync() {
@@ -850,6 +856,7 @@ class NotePaneState(
         textBoxes.clear()
         imageElements.clear()
         interactiveModules.clear()
+        connectorBindings.clear()
         lassoSelection = null
         clearRedPenSession()
         saveActivePageData(immediate = true)

@@ -26,8 +26,40 @@ enum class GeometricShapeType(val label: String) {
     RECTANGLE("Kotak / Persegi"),
     CIRCLE("Lingkaran / Oval"),
     TRIANGLE("Segitiga"),
-    ARROW("Panah")
+    ARROW("Konektor / Panah")
 }
+
+enum class ConnectorLineType(val label: String) {
+    STRAIGHT("Lurus"),
+    ELBOW("Siku"),
+    CURVED("Lengkung")
+}
+
+enum class ConnectorEndpoint(val label: String) {
+    NONE("Garis"),
+    ARROW("Panah"),
+    DOT("Titik")
+}
+
+data class ShapeAnchorPoint(
+    val position: androidx.compose.ui.geometry.Offset,
+    val normal: androidx.compose.ui.geometry.Offset,
+    val targetStroke: Stroke? = null,
+    val targetTextBoxId: String? = null,
+    val targetImageId: String? = null,
+    val anchorIndex: Int = 0
+)
+
+data class ConnectorBinding(
+    val connectorStroke: Stroke,
+    val lineType: ConnectorLineType,
+    val startEndpoint: ConnectorEndpoint,
+    val endEndpoint: ConnectorEndpoint,
+    val startAnchor: ShapeAnchorPoint?,
+    val endAnchor: ShapeAnchorPoint?,
+    val startFreePoint: androidx.compose.ui.geometry.Offset,
+    val endFreePoint: androidx.compose.ui.geometry.Offset
+)
 
 enum class PenBrushType(val displayName: String) {
     PRESSURE_PEN("Fountain Pen"),
@@ -144,6 +176,7 @@ data class NotePageData(
     val textBoxes: MutableList<TextBoxElement> = mutableListOf(),
     val imageElements: MutableList<ImageElement> = mutableListOf(),
     val interactiveModules: MutableList<InteractiveModuleElement> = mutableListOf(),
+    val connectorBindings: MutableList<ConnectorBinding> = mutableListOf(),
     val strokeAudioTimestamps: MutableMap<Int, Long> = mutableMapOf(),
     var isBookmarked: Boolean = false,
     var label: String = ""

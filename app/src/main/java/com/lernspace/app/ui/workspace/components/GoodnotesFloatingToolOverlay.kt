@@ -66,6 +66,8 @@ import com.lernspace.app.data.local.EraserMode
 import com.lernspace.app.data.local.ShapeSnapSensitivity
 import com.lernspace.app.ui.theme.AccentBlue
 import com.lernspace.app.ui.theme.LernspaceDark
+import com.lernspace.app.ui.workspace.model.ConnectorEndpoint
+import com.lernspace.app.ui.workspace.model.ConnectorLineType
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
 import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteCanvasType
@@ -1291,13 +1293,280 @@ private fun ActiveToolMenuContent(
         }
 
         NoteTool.SHAPE -> {
-            // 5 Shape Type Buttons
+            var showConnectorMenu by remember { mutableStateOf(false) }
+
+            // Connector / Arrow Button (with Type & Endpoints Popover)
+            Box {
+                val isArrowSelected = selectedShapeType == GeometricShapeType.ARROW
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (isArrowSelected) LernspaceDark else Color.Transparent)
+                        .clickable {
+                            if (isArrowSelected) {
+                                showConnectorMenu = !showConnectorMenu
+                            } else {
+                                onSelectShapeType(GeometricShapeType.ARROW)
+                            }
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.TrendingFlat,
+                        contentDescription = GeometricShapeType.ARROW.label,
+                        tint = if (isArrowSelected) Color.White else Color(0xFF475569),
+                        modifier = Modifier.size(16.dp)
+                    )
+                    // Small corner indicator showing popover is available
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(2.dp)
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(if (isArrowSelected) Color(0xFF60A5FA) else Color(0xFF94A3B8))
+                    )
+                }
+
+                DropdownMenu(
+                    expanded = showConnectorMenu,
+                    onDismissRequest = { showConnectorMenu = false },
+                    shape = RoundedCornerShape(14.dp),
+                    containerColor = Color.White
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .width(248.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "TIPE KONEKTOR",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF94A3B8),
+                            letterSpacing = 0.5.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(
+                                ConnectorLineType.STRAIGHT to "Lurus",
+                                ConnectorLineType.ELBOW to "Siku",
+                                ConnectorLineType.CURVED to "Lengkung"
+                            ).forEach { (lineType, label) ->
+                                val isSel = AppSettingsManager.connectorLineType == lineType
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSel) Color(0xFFF1F5F9) else Color.Transparent,
+                                    border = BorderStroke(
+                                        width = if (isSel) 1.5.dp else 1.dp,
+                                        color = if (isSel) AccentBlue else Color(0xFFE2E8F0)
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { AppSettingsManager.updateConnectorLineType(lineType) }
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Canvas(
+                                            modifier = Modifier
+                                                .width(24.dp)
+                                                .height(16.dp)
+                                        ) {
+                                            val iconColor = if (isSel) AccentBlue else Color(0xFF475569)
+                                            val sw = 2.dp.toPx()
+                                            when (lineType) {
+                                                ConnectorLineType.STRAIGHT -> {
+                                                    drawLine(
+                                                        color = iconColor,
+                                                        start = Offset(2f, size.height - 2f),
+                                                        end = Offset(size.width - 2f, 2f),
+                                                        strokeWidth = sw,
+                                                        cap = StrokeCap.Round
+                                                    )
+                                                }
+                                                ConnectorLineType.ELBOW -> {
+                                                    val p = Path().apply {
+                                                        moveTo(2f, size.height - 2f)
+                                                        lineTo(size.width * 0.5f, size.height - 2f)
+                                                        lineTo(size.width * 0.5f, 2f)
+                                                        lineTo(size.width - 2f, 2f)
+                                                    }
+                                                    drawPath(
+                                                        path = p,
+                                                        color = iconColor,
+                                                        style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                                                    )
+                                                }
+                                                ConnectorLineType.CURVED -> {
+                                                    val p = Path().apply {
+                                                        moveTo(2f, size.height - 2f)
+                                                        cubicTo(
+                                                            size.width * 0.45f, size.height - 2f,
+                                                            size.width * 0.55f, 2f,
+                                                            size.width - 2f, 2f
+                                                        )
+                                                    }
+                                                    drawPath(
+                                                        path = p,
+                                                        color = iconColor,
+                                                        style = Stroke(width = sw, cap = StrokeCap.Round)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Text(
+                                            text = label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isSel) LernspaceDark else Color(0xFF64748B)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Color(0xFFE2E8F0))
+
+                        Text(
+                            text = "UJUNG GARIS",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color(0xFF94A3B8),
+                            letterSpacing = 0.5.sp
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            fun nextEndpoint(cur: ConnectorEndpoint): ConnectorEndpoint = when (cur) {
+                                ConnectorEndpoint.NONE -> ConnectorEndpoint.ARROW
+                                ConnectorEndpoint.ARROW -> ConnectorEndpoint.DOT
+                                ConnectorEndpoint.DOT -> ConnectorEndpoint.NONE
+                            }
+
+                            @Composable
+                            fun EndpointCard(
+                                title: String,
+                                endpoint: ConnectorEndpoint,
+                                isStart: Boolean,
+                                onClick: () -> Unit,
+                                modifier: Modifier = Modifier
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = Color(0xFFF8FAFC),
+                                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                    modifier = modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onClick)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = title,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = Color(0xFF64748B)
+                                        )
+                                        Canvas(
+                                            modifier = Modifier
+                                                .width(24.dp)
+                                                .height(12.dp)
+                                        ) {
+                                            val c = Color(0xFF0F172A)
+                                            val sw = 2.dp.toPx()
+                                            val cy = size.height * 0.5f
+                                            drawLine(
+                                                color = c,
+                                                start = Offset(2f, cy),
+                                                end = Offset(size.width - 2f, cy),
+                                                strokeWidth = sw,
+                                                cap = StrokeCap.Round
+                                            )
+                                            when (endpoint) {
+                                                ConnectorEndpoint.NONE -> Unit
+                                                ConnectorEndpoint.DOT -> {
+                                                    val cx = if (isStart) 4f else size.width - 4f
+                                                    drawCircle(color = c, radius = 3.2.dp.toPx(), center = Offset(cx, cy))
+                                                }
+                                                ConnectorEndpoint.ARROW -> {
+                                                    val tipX = if (isStart) 2f else size.width - 2f
+                                                    val dir = if (isStart) 1f else -1f
+                                                    val ah = 4.dp.toPx()
+                                                    drawLine(c, Offset(tipX, cy), Offset(tipX + dir * ah, cy - ah), sw, StrokeCap.Round)
+                                                    drawLine(c, Offset(tipX, cy), Offset(tipX + dir * ah, cy + ah), sw, StrokeCap.Round)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            EndpointCard(
+                                title = "Awal",
+                                endpoint = AppSettingsManager.connectorStartEndpoint,
+                                isStart = true,
+                                onClick = {
+                                    AppSettingsManager.updateConnectorStartEndpoint(
+                                        nextEndpoint(AppSettingsManager.connectorStartEndpoint)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFF8FAFC),
+                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { AppSettingsManager.swapConnectorEndpoints() }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.SwapHoriz,
+                                        contentDescription = "Tukar Ujung",
+                                        tint = Color(0xFF334155),
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                }
+                            }
+
+                            EndpointCard(
+                                title = "Akhir",
+                                endpoint = AppSettingsManager.connectorEndEndpoint,
+                                isStart = false,
+                                onClick = {
+                                    AppSettingsManager.updateConnectorEndEndpoint(
+                                        nextEndpoint(AppSettingsManager.connectorEndEndpoint)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Remaining 4 Shape Type Buttons
             listOf(
                 GeometricShapeType.LINE to Icons.Filled.HorizontalRule,
                 GeometricShapeType.RECTANGLE to Icons.Filled.CropSquare,
                 GeometricShapeType.CIRCLE to Icons.Filled.RadioButtonUnchecked,
-                GeometricShapeType.TRIANGLE to Icons.Filled.ChangeHistory,
-                GeometricShapeType.ARROW to Icons.AutoMirrored.Filled.TrendingFlat
+                GeometricShapeType.TRIANGLE to Icons.Filled.ChangeHistory
             ).forEach { (shape, icon) ->
                 val selected = selectedShapeType == shape
                 Box(
@@ -1319,7 +1588,7 @@ private fun ActiveToolMenuContent(
 
             MenuDivider(isVertical = isVertical)
 
-            // 3 Thickness Presets
+            // 3 Thickness Presets (tap active again to open Stroke Settings with line style + slider, just like Pen)
             listOf(2.5f to 1.5.dp, 5.5f to 2.5.dp, 10f to 4.5.dp).forEach { (size, strokeDp) ->
                 val isNear = kotlin.math.abs(penThickness - size) < 1.6f
                 Box(
@@ -1327,7 +1596,9 @@ private fun ActiveToolMenuContent(
                         .size(width = 28.dp, height = 26.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (isNear) Color(0xFFE2E8F0) else Color.Transparent)
-                        .clickable { onSelectPenThickness(size) },
+                        .clickable {
+                            if (isNear) onToggleStrokeSettings() else onSelectPenThickness(size)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
@@ -1354,24 +1625,6 @@ private fun ActiveToolMenuContent(
             }
 
             CustomColorPlusButton(onClick = onToggleColorPicker)
-
-            MenuDivider(isVertical = isVertical)
-
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(CircleShape)
-                    .background(if (showDetailConfig) AccentBlue.copy(alpha = 0.14f) else Color.Transparent)
-                    .clickable(onClick = onToggleDetailConfig),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Filled.Tune,
-                    contentDescription = "Pengaturan Shapes",
-                    tint = if (showDetailConfig) AccentBlue else Color(0xFF475569),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
         }
 
         else -> {

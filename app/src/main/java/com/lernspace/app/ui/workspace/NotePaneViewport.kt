@@ -1049,6 +1049,39 @@ internal fun NotePaneViewport(
         val isFingerDrawing = AppSettingsManager.touchInputMode == TouchInputMode.FINGER_AND_STYLUS
         var transformGeneration by remember { mutableIntStateOf(0) }
         var lastTransformTime by remember { mutableLongStateOf(0L) }
+        var selectedShapeStroke by remember(state.note.id, state.currentPageIndex) { mutableStateOf<Stroke?>(null) }
+        var selectedConnectorBinding by remember(state.note.id, state.currentPageIndex) { mutableStateOf<ConnectorBinding?>(null) }
+
+        val trySelectDiagramElement: (Offset) -> Boolean = { worldPt ->
+            val connHit = ShapeRecognizer.findConnectorAt(
+                worldPt = worldPt,
+                bindings = state.connectorBindings,
+                hitRadius = 28f / state.scale.coerceAtLeast(0.25f)
+            )
+            if (connHit != null) {
+                state.deselectAll()
+                selectedShapeStroke = null
+                selectedConnectorBinding = connHit
+                true
+            } else {
+                val shapeHit = ShapeRecognizer.findClosedShapeStrokeAt(
+                    worldPt = worldPt,
+                    strokes = state.strokes,
+                    bindings = state.connectorBindings,
+                    hitPad = 18f / state.scale.coerceAtLeast(0.25f)
+                )
+                if (shapeHit != null) {
+                    state.deselectAll()
+                    selectedConnectorBinding = null
+                    selectedShapeStroke = shapeHit.first
+                    true
+                } else {
+                    selectedShapeStroke = null
+                    selectedConnectorBinding = null
+                    false
+                }
+            }
+        }
 
         // ── 1. Pan & Zoom Gesture Detector (Stylus-Only or Hand-Touch Mode) ──
         Box(
@@ -1158,6 +1191,28 @@ internal fun NotePaneViewport(
                                         worldDownY in (mod.y - pillHeight)..mod.y
                                 } else false
                                 hitBody || hitTopPill
+                            } || run {
+                                val selShape = selectedShapeStroke
+                                val selConn = selectedConnectorBinding
+                                val shapeHit = if (selShape != null) {
+                                    val sb = ShapeRecognizer.getStrokeBounds(selShape)
+                                    if (sb != null) {
+                                        val pad = with(density) { 56.dp.toPx() } / state.scale
+                                        val topPad = with(density) { 92.dp.toPx() } / state.scale
+                                        worldDownX in (sb.left - pad)..(sb.right + pad) &&
+                                            worldDownY in (sb.top - topPad)..(sb.bottom + pad)
+                                    } else false
+                                } else false
+                                val connHit = if (selConn != null) {
+                                    val cb = ShapeRecognizer.getStrokeBounds(selConn.connectorStroke)
+                                    if (cb != null) {
+                                        val pad = with(density) { 64.dp.toPx() } / state.scale
+                                        val topPad = with(density) { 80.dp.toPx() } / state.scale
+                                        worldDownX in (cb.left - pad)..(cb.right + pad) &&
+                                            worldDownY in (cb.top - topPad)..(cb.bottom + pad)
+                                    } else false
+                                } else false
+                                shapeHit || connHit
                             }
                         }
 
@@ -1262,7 +1317,11 @@ internal fun NotePaneViewport(
                             hitBody || hitTopPill
                         }
 
-                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.IMAGE || hitInteractiveModule) {
+                        val hitDiagramElement = down.type == PointerType.Touch &&
+                            (selectedShapeStroke != null || selectedConnectorBinding != null) &&
+                            isHittingPlacedElement(down.position)
+
+                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.IMAGE || hitInteractiveModule || hitDiagramElement) {
                             // ── MODE HANYA STYLUS (Palm Rejection Maksimal) ──
                             // 1 Jari = Geser (Pan), 2 Jari = Zoom & Pan, Stylus = Tulis
                             // Pengecualian: sentuhan 1 jari di atas TextBox/Gambar tetap diteruskan agar bisa dipindah pakai tangan!
@@ -1345,6 +1404,8 @@ internal fun NotePaneViewport(
                                             state.deselectAll()
                                             state.textBoxes[hitTextIdx] = state.textBoxes[hitTextIdx].copy(isSelected = true)
                                             AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                                        } else {
+                                            trySelectDiagramElement(Offset(worldDownX, worldDownY))
                                         }
                                     }
                                     return@awaitEachGesture
@@ -1408,7 +1469,13 @@ internal fun NotePaneViewport(
                                                 try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
                                             }
                                         } else if (!isTransforming && accumulatedPan.getDistance() < touchSlop) {
-                                            state.deselectAll()
+                                            val worldTap = Offset(
+                                                (down.position.x - state.panX) / state.scale,
+                                                (down.position.y - state.panY) / state.scale
+                                            )
+                                            if (!trySelectDiagramElement(worldTap)) {
+                                                state.deselectAll()
+                                            }
                                         }
                                         if (isTransforming) {
                                             coroutineScope.launch {
@@ -1777,6 +1844,71 @@ internal fun NotePaneViewport(
             var lassoRotationPivot by remember { mutableStateOf(Offset.Zero) }
             var lassoRectStart by remember { mutableStateOf<Offset?>(null) }
             var lassoRectCurrent by remember { mutableStateOf<Offset?>(null) }
+
+            val rebindAndRegenerateConnectors: (Map<Stroke, Stroke>, Float, Float) -> Unit = { strokeRemap, freeDx, freeDy ->
+                if (state.connectorBindings.isNotEmpty()) {
+                    val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
+                    for (idx in state.strokes.indices) {
+                        strokeIndexMap[state.strokes[idx]] = idx
+                    }
+                    state.connectorBindings.removeAll { !strokeIndexMap.containsKey(it.connectorStroke) }
+                    for (bi in state.connectorBindings.indices) {
+                        var b = state.connectorBindings[bi]
+                        val remappedConn = strokeRemap[b.connectorStroke]
+                        val newStartAnchor = b.startAnchor?.let { sa ->
+                            val remappedTarget = sa.targetStroke?.let { strokeRemap[it] }
+                            if (remappedTarget != null) sa.copy(targetStroke = remappedTarget) else sa
+                        }
+                        val newEndAnchor = b.endAnchor?.let { ea ->
+                            val remappedTarget = ea.targetStroke?.let { strokeRemap[it] }
+                            if (remappedTarget != null) ea.copy(targetStroke = remappedTarget) else ea
+                        }
+                        val newFreeStart = if (remappedConn != null) b.startFreePoint + Offset(freeDx, freeDy) else b.startFreePoint
+                        val newFreeEnd = if (remappedConn != null) b.endFreePoint + Offset(freeDx, freeDy) else b.endFreePoint
+                        b = b.copy(
+                            connectorStroke = remappedConn ?: b.connectorStroke,
+                            startAnchor = newStartAnchor,
+                            endAnchor = newEndAnchor,
+                            startFreePoint = newFreeStart,
+                            endFreePoint = newFreeEnd
+                        )
+
+                        val idxInMain = strokeIndexMap[b.connectorStroke]
+                        if (idxInMain != null && (b.startAnchor != null || b.endAnchor != null)) {
+                            val resolvedStart = b.startAnchor?.let {
+                                ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
+                            }
+                            val resolvedEnd = b.endAnchor?.let {
+                                ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
+                            }
+                            val pStart = resolvedStart?.position ?: b.startFreePoint
+                            val pEnd = resolvedEnd?.position ?: b.endFreePoint
+                            val newConn = ShapeRecognizer.generateConnectorStroke(
+                                start = pStart,
+                                end = pEnd,
+                                lineType = b.lineType,
+                                startEndpoint = b.startEndpoint,
+                                endEndpoint = b.endEndpoint,
+                                startNormal = resolvedStart?.normal,
+                                endNormal = resolvedEnd?.normal,
+                                brush = b.connectorStroke.brush
+                            )
+                            val oldConn = b.connectorStroke
+                            state.strokeLineStyles[oldConn]?.let { state.strokeLineStyles[newConn] = it }
+                            state.strokeAudioTimestamps[oldConn]?.let { state.strokeAudioTimestamps[newConn] = it }
+                            state.strokes[idxInMain] = newConn
+                            b = b.copy(
+                                connectorStroke = newConn,
+                                startAnchor = resolvedStart ?: b.startAnchor,
+                                endAnchor = resolvedEnd ?: b.endAnchor,
+                                startFreePoint = pStart,
+                                endFreePoint = pEnd
+                            )
+                        }
+                        state.connectorBindings[bi] = b
+                    }
+                }
+            }
 
             // Placed Images Layer (Rendered inside pane on top of paper surface, below inking layer)
             state.imageElements.forEachIndexed { index, img ->
@@ -2423,11 +2555,29 @@ internal fun NotePaneViewport(
 
             // Shape Tool Drawing & Live Preview Layer (Strictly clipped)
             if (activeTool == NoteTool.SHAPE && isActive) {
+                val isConnectorTool = selectedShapeType == GeometricShapeType.ARROW
+                val canvasAnchors = remember(
+                    state.strokes.size,
+                    state.textBoxes.size,
+                    state.imageElements.size,
+                    isConnectorTool
+                ) {
+                    if (isConnectorTool) {
+                        ShapeRecognizer.extractCanvasAnchors(
+                            strokes = state.strokes,
+                            textBoxes = state.textBoxes,
+                            imageElements = state.imageElements
+                        )
+                    } else emptyList()
+                }
+                var snappedStartAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
+                var snappedEndAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .clipToBounds()
-                        .pointerInput(state.note.id, selectedShapeType, currentBrush, isFingerDrawing) {
+                        .pointerInput(state.note.id, selectedShapeType, currentBrush, isFingerDrawing, canvasAnchors) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
                                 val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
@@ -2435,7 +2585,12 @@ internal fun NotePaneViewport(
                                     return@awaitEachGesture
                                 }
 
-                                val worldStart = Offset((down.position.x - state.panX) / state.scale, (down.position.y - state.panY) / state.scale)
+                                val snapRadius = 42f / state.scale.coerceAtLeast(0.25f)
+                                val rawStart = Offset((down.position.x - state.panX) / state.scale, (down.position.y - state.panY) / state.scale)
+                                val startHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawStart, canvasAnchors, snapRadius) else null
+                                snappedStartAnchor = startHit
+                                snappedEndAnchor = null
+                                val worldStart = startHit?.position ?: rawStart
                                 state.shapeDrawStart = worldStart
                                 state.shapeDrawCurrent = worldStart
 
@@ -2443,36 +2598,89 @@ internal fun NotePaneViewport(
                                     val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
                                     if (isChangeAllowed) {
                                         change.consume()
-                                        state.shapeDrawCurrent = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
+                                        val rawCur = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
+                                        val endHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawCur, canvasAnchors, snapRadius) else null
+                                        snappedEndAnchor = endHit
+                                        state.shapeDrawCurrent = endHit?.position ?: rawCur
                                     }
                                 }
 
                                 val start = state.shapeDrawStart
                                 val end = state.shapeDrawCurrent
                                 if (start != null && end != null && (end - start).getDistance() > 15f) {
-                                    val newStroke = ShapeRecognizer.generateGeometricShape(
-                                        type = selectedShapeType,
-                                        start = start,
-                                        end = end,
-                                        brush = currentBrush
-                                    )
+                                    val newStroke = if (isConnectorTool) {
+                                        ShapeRecognizer.generateConnectorStroke(
+                                            start = start,
+                                            end = end,
+                                            lineType = AppSettingsManager.connectorLineType,
+                                            startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                                            endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                                            startNormal = snappedStartAnchor?.normal,
+                                            endNormal = snappedEndAnchor?.normal,
+                                            brush = currentBrush
+                                        )
+                                    } else {
+                                        ShapeRecognizer.generateGeometricShape(
+                                            type = selectedShapeType,
+                                            start = start,
+                                            end = end,
+                                            brush = currentBrush
+                                        )
+                                    }
                                     val recTs = audioRecordingElapsedMsProvider()
                                     if (recTs >= 0L) {
                                         state.strokeAudioTimestamps[newStroke] = recTs
                                     }
                                     state.pushUndoSnapshot()
+                                    if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
+                                        state.strokeLineStyles[newStroke] = AppSettingsManager.penStrokeStyle
+                                    }
                                     state.strokes.add(newStroke)
+                                    if (isConnectorTool) {
+                                        state.connectorBindings.add(
+                                            ConnectorBinding(
+                                                connectorStroke = newStroke,
+                                                lineType = AppSettingsManager.connectorLineType,
+                                                startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                                                endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                                                startAnchor = snappedStartAnchor,
+                                                endAnchor = snappedEndAnchor,
+                                                startFreePoint = start,
+                                                endFreePoint = end
+                                            )
+                                        )
+                                    }
                                     state.saveActivePageData()
                                 }
                                 state.shapeDrawStart = null
                                 state.shapeDrawCurrent = null
+                                snappedStartAnchor = null
+                                snappedEndAnchor = null
                             }
                         }
                 )
 
-                // Live Preview Canvas
+                // Live Preview Canvas (+ Box Anchor Points when Connector tool is active)
                 Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
                     clipRect(0f, 0f, size.width, size.height) {
+                        if (isConnectorTool && canvasAnchors.isNotEmpty()) {
+                            val dotR = 4.5.dp.toPx()
+                            val activeR = 7.5.dp.toPx()
+                            for (a in canvasAnchors) {
+                                val ax = a.position.x * state.scale + state.panX
+                                val ay = a.position.y * state.scale + state.panY
+                                if (ax < -24f || ax > size.width + 24f || ay < -24f || ay > size.height + 24f) continue
+                                val isSnapped = a == snappedStartAnchor || a == snappedEndAnchor
+                                if (isSnapped) {
+                                    drawCircle(color = AccentBlue.copy(alpha = 0.28f), radius = activeR * 1.45f, center = Offset(ax, ay))
+                                    drawCircle(color = AccentBlue, radius = activeR * 0.7f, center = Offset(ax, ay))
+                                } else {
+                                    drawCircle(color = Color.White, radius = dotR, center = Offset(ax, ay))
+                                    drawCircle(color = AccentBlue.copy(alpha = 0.7f), radius = dotR, center = Offset(ax, ay), style = DrawStroke(width = 1.5.dp.toPx()))
+                                }
+                            }
+                        }
+
                         val start = state.shapeDrawStart
                         val end = state.shapeDrawCurrent
                         if (start != null && end != null) {
@@ -2510,24 +2718,62 @@ internal fun NotePaneViewport(
                                     drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
                                 }
                                 GeometricShapeType.ARROW -> {
-                                    drawLine(color = shapePreviewColor, start = Offset(sX, sY), end = Offset(eX, eY), strokeWidth = strokeW)
-                                    val dx = eX - sX
-                                    val dy = eY - sY
-                                    val angle = kotlin.math.atan2(dy, dx)
-                                    val headLen = minOf(36f * state.scale, kotlin.math.hypot(dx, dy) * 0.35f)
-                                    val headAngle = Math.toRadians(30.0).toFloat()
-                                    drawLine(
-                                        color = shapePreviewColor,
-                                        start = Offset(eX, eY),
-                                        end = Offset(eX - headLen * kotlin.math.cos(angle - headAngle), eY - headLen * kotlin.math.sin(angle - headAngle)),
-                                        strokeWidth = strokeW
+                                    val worldPts = ShapeRecognizer.buildConnectorPathPoints(
+                                        start = start,
+                                        end = end,
+                                        lineType = AppSettingsManager.connectorLineType,
+                                        startNormal = snappedStartAnchor?.normal,
+                                        endNormal = snappedEndAnchor?.normal
                                     )
-                                    drawLine(
-                                        color = shapePreviewColor,
-                                        start = Offset(eX, eY),
-                                        end = Offset(eX - headLen * kotlin.math.cos(angle + headAngle), eY - headLen * kotlin.math.sin(angle + headAngle)),
-                                        strokeWidth = strokeW
-                                    )
+                                    if (worldPts.size >= 2) {
+                                        val path = Path().apply {
+                                            val first = worldPts.first()
+                                            moveTo(first.x * state.scale + state.panX, first.y * state.scale + state.panY)
+                                            for (i in 1 until worldPts.size) {
+                                                val p = worldPts[i]
+                                                lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
+                                            }
+                                        }
+                                        drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
+
+                                        val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
+                                        val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
+                                        val headAngle = Math.toRadians(32.0).toFloat()
+
+                                        fun drawPreviewEndpoint(tipWorld: Offset, prevWorld: Offset, ep: ConnectorEndpoint) {
+                                            val tx = tipWorld.x * state.scale + state.panX
+                                            val ty = tipWorld.y * state.scale + state.panY
+                                            val px = prevWorld.x * state.scale + state.panX
+                                            val py = prevWorld.y * state.scale + state.panY
+                                            when (ep) {
+                                                ConnectorEndpoint.NONE -> Unit
+                                                ConnectorEndpoint.ARROW -> {
+                                                    val angle = kotlin.math.atan2(ty - py, tx - px)
+                                                    drawLine(
+                                                        color = shapePreviewColor,
+                                                        start = Offset(tx, ty),
+                                                        end = Offset(tx - headLen * kotlin.math.cos(angle - headAngle), ty - headLen * kotlin.math.sin(angle - headAngle)),
+                                                        strokeWidth = strokeW
+                                                    )
+                                                    drawLine(
+                                                        color = shapePreviewColor,
+                                                        start = Offset(tx, ty),
+                                                        end = Offset(tx - headLen * kotlin.math.cos(angle + headAngle), ty - headLen * kotlin.math.sin(angle + headAngle)),
+                                                        strokeWidth = strokeW
+                                                    )
+                                                }
+                                                ConnectorEndpoint.DOT -> {
+                                                    drawCircle(
+                                                        color = shapePreviewColor,
+                                                        radius = maxOf(5f * state.scale, strokeW * 1.2f),
+                                                        center = Offset(tx, ty)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        drawPreviewEndpoint(worldPts.first(), worldPts[1], AppSettingsManager.connectorStartEndpoint)
+                                        drawPreviewEndpoint(worldPts.last(), worldPts[worldPts.size - 2], AppSettingsManager.connectorEndEndpoint)
+                                    }
                                 }
                             }
                         }
@@ -2661,12 +2907,40 @@ internal fun NotePaneViewport(
                         lassoCommitJob = null
                     } else {
                         state.beginUndoTransaction()
-                        if (sel.selectedStrokes.isNotEmpty()) {
-                            val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                            hidden.addAll(sel.selectedStrokes)
-                            lassoHiddenStrokes = hidden
-                            lassoMovingStrokes = sel.selectedStrokes.toList()
+                        val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                        val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                        sel.selectedStrokes.forEach { selStrokeSet.add(it) }
+                        val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                        val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
+
+                        val stretchConnectors = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                        if (state.connectorBindings.isNotEmpty()) {
+                            val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                            state.strokes.forEach { activeStrokeSet.add(it) }
+                            state.connectorBindings.removeAll { it.connectorStroke !in activeStrokeSet }
+                            for (b in state.connectorBindings) {
+                                val startAttached = b.startAnchor?.let { a ->
+                                    (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                                        (a.targetImageId != null && a.targetImageId in selImgIds)
+                                } == true
+                                val endAttached = b.endAnchor?.let { a ->
+                                    (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                                        (a.targetImageId != null && a.targetImageId in selImgIds)
+                                } == true
+                                // If only one end is attached to the moving selection, stretch it live instead of moving rigidly
+                                if (startAttached xor endAttached) {
+                                    stretchConnectors.add(b.connectorStroke)
+                                    hidden.add(b.connectorStroke)
+                                }
+                            }
                         }
+                        if (sel.selectedStrokes.isNotEmpty()) {
+                            hidden.addAll(sel.selectedStrokes)
+                            lassoMovingStrokes = sel.selectedStrokes.filter { it !in stretchConnectors }
+                        }
+                        lassoHiddenStrokes = hidden
                         lassoDragOffset = Offset.Zero
                     }
                 }
@@ -2698,6 +2972,7 @@ internal fun NotePaneViewport(
                     } else if (sel.selectedStrokes.isEmpty()) {
                         Snapshot.withMutableSnapshot {
                             applyLassoOffsetToItems(sel, totalDx, totalDy)
+                            rebindAndRegenerateConnectors(emptyMap(), 0f, 0f)
                             val latestSel = state.lassoSelection ?: sel
                             state.lassoSelection = latestSel.copy(
                                 bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
@@ -2726,9 +3001,12 @@ internal fun NotePaneViewport(
                                 for (idx in state.strokes.indices) {
                                     indexMap[state.strokes[idx]] = idx
                                 }
+                                val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
                                 for (i in oldStrokes.indices) {
                                     val oldStroke = oldStrokes[i]
                                     val newStroke = translatedStrokes[i]
+                                    strokeRemap[oldStroke] = newStroke
+                                    state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
                                     state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
                                     val idxInMain = indexMap[oldStroke]
                                     if (idxInMain != null) {
@@ -2740,6 +3018,7 @@ internal fun NotePaneViewport(
                                 }
                                 val latestSel = state.lassoSelection
                                 applyLassoOffsetToItems(latestSel ?: sel, totalDx, totalDy)
+                                rebindAndRegenerateConnectors(strokeRemap, totalDx, totalDy)
                                 if (latestSel != null) {
                                     state.lassoSelection = latestSel.copy(
                                         bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
@@ -2977,6 +3256,7 @@ internal fun NotePaneViewport(
                                                 }
                                             } else {
                                                 state.lassoSelection = null
+                                                trySelectDiagramElement(worldPoint)
                                             }
                                         }
                                     }
@@ -3059,6 +3339,81 @@ internal fun NotePaneViewport(
                         val sHeight = maxOf(40f, sBottom - sTop)
 
                         clipRect(0f, 0f, size.width, size.height) {
+                            if (dragOff != Offset.Zero && state.connectorBindings.isNotEmpty()) {
+                                val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                                state.strokes.forEach { activeStrokeSet.add(it) }
+                                val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                                sel.selectedStrokes.forEach { selStrokeSet.add(it) }
+                                val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                                val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
+
+                                fun isAnchorSelected(a: ShapeAnchorPoint?): Boolean {
+                                    if (a == null) return false
+                                    return (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                                        (a.targetImageId != null && a.targetImageId in selImgIds)
+                                }
+
+                                for (b in state.connectorBindings) {
+                                    if (b.connectorStroke !in activeStrokeSet) continue
+                                    val startMoved = isAnchorSelected(b.startAnchor)
+                                    val endMoved = isAnchorSelected(b.endAnchor)
+                                    if (!(startMoved xor endMoved)) continue
+
+                                    val baseStart = b.startAnchor?.position ?: b.startFreePoint
+                                    val baseEnd = b.endAnchor?.position ?: b.endFreePoint
+                                    val liveStart = if (startMoved) baseStart + dragOff else baseStart
+                                    val liveEnd = if (endMoved) baseEnd + dragOff else baseEnd
+                                    val worldPts = ShapeRecognizer.buildConnectorPathPoints(
+                                        start = liveStart,
+                                        end = liveEnd,
+                                        lineType = b.lineType,
+                                        startNormal = b.startAnchor?.normal,
+                                        endNormal = b.endAnchor?.normal
+                                    )
+                                    if (worldPts.size >= 2) {
+                                        val connColor = Color(b.connectorStroke.brush.colorIntArgb)
+                                        val connW = b.connectorStroke.brush.size * state.scale
+                                        val path = Path().apply {
+                                            moveTo(worldPts.first().x * state.scale + state.panX, worldPts.first().y * state.scale + state.panY)
+                                            for (pi in 1 until worldPts.size) {
+                                                val p = worldPts[pi]
+                                                lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
+                                            }
+                                        }
+                                        drawPath(path = path, color = connColor, style = DrawStroke(width = connW))
+
+                                        val sX = liveStart.x * state.scale + state.panX
+                                        val sY = liveStart.y * state.scale + state.panY
+                                        val eX = liveEnd.x * state.scale + state.panX
+                                        val eY = liveEnd.y * state.scale + state.panY
+                                        val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
+                                        val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
+                                        val headAngle = Math.toRadians(32.0).toFloat()
+
+                                        fun drawLiveEp(tipW: Offset, prevW: Offset, ep: ConnectorEndpoint) {
+                                            val tx = tipW.x * state.scale + state.panX
+                                            val ty = tipW.y * state.scale + state.panY
+                                            val px = prevW.x * state.scale + state.panX
+                                            val py = prevW.y * state.scale + state.panY
+                                            when (ep) {
+                                                ConnectorEndpoint.NONE -> Unit
+                                                ConnectorEndpoint.ARROW -> {
+                                                    val ang = kotlin.math.atan2(ty - py, tx - px)
+                                                    drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang - headAngle), ty - headLen * kotlin.math.sin(ang - headAngle)), connW)
+                                                    drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang + headAngle), ty - headLen * kotlin.math.sin(ang + headAngle)), connW)
+                                                }
+                                                ConnectorEndpoint.DOT -> {
+                                                    drawCircle(connColor, radius = maxOf(5f * state.scale, connW * 1.2f), center = Offset(tx, ty))
+                                                }
+                                            }
+                                        }
+                                        drawLiveEp(worldPts.first(), worldPts[1], b.startEndpoint)
+                                        drawLiveEp(worldPts.last(), worldPts[worldPts.size - 2], b.endEndpoint)
+                                    }
+                                }
+                            }
+
                             val rotPivotScreen = Offset(
                                 piv.x * state.scale + state.panX,
                                 piv.y * state.scale + state.panY
@@ -3171,9 +3526,12 @@ internal fun NotePaneViewport(
                                             for (idx in state.strokes.indices) {
                                                 indexMap[state.strokes[idx]] = idx
                                             }
+                                            val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
                                             for (i in oldStrokes.indices) {
                                                 val oldStroke = oldStrokes[i]
                                                 val newStroke = transformedStrokes[i]
+                                                strokeRemap[oldStroke] = newStroke
+                                                state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
                                                 state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
                                                 val idxInMain = indexMap[oldStroke]
                                                 if (idxInMain != null) {
@@ -3183,6 +3541,7 @@ internal fun NotePaneViewport(
                                                     sel.selectedStrokes[i] = newStroke
                                                 }
                                             }
+                                            rebindAndRegenerateConnectors(strokeRemap, 0f, 0f)
                                             val latestSel = state.lassoSelection
                                             if (latestSel != null) {
                                                 val newBounds = LassoHelper.computeCombinedBounds(
@@ -3982,6 +4341,222 @@ internal fun NotePaneViewport(
                     }
                     }
                 }
+            }
+
+            val activeSelShape = selectedShapeStroke?.takeIf { st -> state.strokes.any { it === st } }
+            val activeSelShapeBounds = activeSelShape?.let { ShapeRecognizer.getStrokeBounds(it) }
+            if (isActive && activeSelShape != null && activeSelShapeBounds != null) {
+                val allAnchors = remember(
+                    state.strokes.size,
+                    state.textBoxes.size,
+                    state.imageElements.size,
+                    activeSelShape
+                ) {
+                    ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+                }
+                com.lernspace.app.ui.workspace.components.DiagramShapeSelectionOverlay(
+                    shapeStroke = activeSelShape,
+                    shapeBounds = activeSelShapeBounds,
+                    scale = state.scale,
+                    panX = state.panX,
+                    panY = state.panY,
+                    allCanvasAnchors = allAnchors,
+                    connectorBindings = state.connectorBindings,
+                    onMoveShapeLive = { dragOff ->
+                        val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                        hidden.add(activeSelShape)
+                        state.connectorBindings.forEach { b ->
+                            if (b.startAnchor?.targetStroke === activeSelShape || b.endAnchor?.targetStroke === activeSelShape) {
+                                hidden.add(b.connectorStroke)
+                            }
+                        }
+                        lassoHiddenStrokes = hidden
+                        lassoMovingStrokes = listOf(activeSelShape)
+                        lassoDragOffset = dragOff
+                    },
+                    onCommitMoveShape = { finalOff ->
+                        if (finalOff != Offset.Zero) {
+                            state.pushUndoSnapshot()
+                            val translated = ShapeRecognizer.translateStroke(activeSelShape, finalOff.x, finalOff.y)
+                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                            if (idx != -1) {
+                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[translated] = it }
+                                state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[translated] = it }
+                                state.strokes[idx] = translated
+                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, translated) }
+                                rebindAndRegenerateConnectors(remap, 0f, 0f)
+                                selectedShapeStroke = translated
+                                state.saveActivePageData()
+                            }
+                        }
+                        lassoHiddenStrokes = emptySet()
+                        lassoMovingStrokes = emptyList()
+                        lassoDragOffset = Offset.Zero
+                    },
+                    onCommitResizeShape = { factor, pivot ->
+                        if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                            state.pushUndoSnapshot()
+                            val scaled = ShapeRecognizer.scaleStroke(activeSelShape, factor, pivot)
+                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                            if (idx != -1) {
+                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[scaled] = it }
+                                state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[scaled] = it }
+                                state.strokes[idx] = scaled
+                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, scaled) }
+                                rebindAndRegenerateConnectors(remap, 0f, 0f)
+                                selectedShapeStroke = scaled
+                                state.saveActivePageData()
+                            }
+                        }
+                    },
+                    onStartConnectorDrag = {},
+                    onCreateConnectorFromAnchor = { startAnchor, endPoint, endAnchor ->
+                        val newConn = ShapeRecognizer.generateConnectorStroke(
+                            start = startAnchor.position,
+                            end = endPoint,
+                            lineType = AppSettingsManager.connectorLineType,
+                            startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                            endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                            startNormal = startAnchor.normal,
+                            endNormal = endAnchor?.normal,
+                            brush = activeSelShape.brush
+                        )
+                        state.pushUndoSnapshot()
+                        if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
+                            state.strokeLineStyles[newConn] = AppSettingsManager.penStrokeStyle
+                        }
+                        state.strokes.add(newConn)
+                        state.connectorBindings.add(
+                            ConnectorBinding(
+                                connectorStroke = newConn,
+                                lineType = AppSettingsManager.connectorLineType,
+                                startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                                endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                                startAnchor = startAnchor,
+                                endAnchor = endAnchor,
+                                startFreePoint = startAnchor.position,
+                                endFreePoint = endPoint
+                            )
+                        )
+                        state.saveActivePageData()
+                    },
+                    onAddTextInsideShape = { bounds ->
+                        state.pushUndoSnapshot()
+                        state.deselectAll()
+                        selectedShapeStroke = null
+                        val tbW = (bounds.width * 0.85f).coerceAtLeast(160f)
+                        val tbH = (bounds.height * 0.6f).coerceAtLeast(80f)
+                        val newTb = TextBoxElement(
+                            x = bounds.center.x - tbW * 0.5f,
+                            y = bounds.center.y - tbH * 0.5f,
+                            width = tbW,
+                            height = tbH,
+                            text = "",
+                            isSelected = true
+                        )
+                        state.textBoxes.add(newTb)
+                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                        state.saveActivePageData()
+                    },
+                    onDuplicateShape = {
+                        state.pushUndoSnapshot()
+                        val dup = ShapeRecognizer.translateStroke(activeSelShape, 40f, 40f)
+                        state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[dup] = it }
+                        state.strokes.add(dup)
+                        selectedShapeStroke = dup
+                        state.saveActivePageData()
+                    },
+                    onChangeShapeThickness = { newThickness ->
+                        val oldBrush = activeSelShape.brush
+                        val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
+                            family = oldBrush.family,
+                            colorIntArgb = oldBrush.colorIntArgb,
+                            size = newThickness,
+                            epsilon = oldBrush.epsilon
+                        )
+                        val pts = ShapeRecognizer.extractPoints(activeSelShape)
+                        if (pts.isNotEmpty()) {
+                            state.pushUndoSnapshot()
+                            val updated = ShapeRecognizer.createStrokeFromPoints(pts, newBrush)
+                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                            if (idx != -1) {
+                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[updated] = it }
+                                state.strokes[idx] = updated
+                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, updated) }
+                                rebindAndRegenerateConnectors(remap, 0f, 0f)
+                                selectedShapeStroke = updated
+                                state.saveActivePageData()
+                            }
+                        }
+                    },
+                    onDeleteShape = {
+                        state.pushUndoSnapshot()
+                        state.strokes.removeAll { it === activeSelShape }
+                        state.connectorBindings.removeAll { b ->
+                            b.startAnchor?.targetStroke === activeSelShape || b.endAnchor?.targetStroke === activeSelShape
+                        }
+                        selectedShapeStroke = null
+                        state.saveActivePageData()
+                    },
+                    modifier = Modifier.zIndex(16.8f)
+                )
+            }
+
+            val activeSelConn = selectedConnectorBinding?.takeIf { b -> state.strokes.any { it === b.connectorStroke } }
+            if (isActive && activeSelConn != null) {
+                com.lernspace.app.ui.workspace.components.DiagramConnectorSelectionOverlay(
+                    binding = activeSelConn,
+                    scale = state.scale,
+                    panX = state.panX,
+                    panY = state.panY,
+                    onUpdateConnector = { newLt, newStartEp, newEndEp, newThickness ->
+                        val oldBrush = activeSelConn.connectorStroke.brush
+                        val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
+                            family = oldBrush.family,
+                            colorIntArgb = oldBrush.colorIntArgb,
+                            size = newThickness,
+                            epsilon = oldBrush.epsilon
+                        )
+                        val pStart = activeSelConn.startAnchor?.position ?: activeSelConn.startFreePoint
+                        val pEnd = activeSelConn.endAnchor?.position ?: activeSelConn.endFreePoint
+                        val newConn = ShapeRecognizer.generateConnectorStroke(
+                            start = pStart,
+                            end = pEnd,
+                            lineType = newLt,
+                            startEndpoint = newStartEp,
+                            endEndpoint = newEndEp,
+                            startNormal = activeSelConn.startAnchor?.normal,
+                            endNormal = activeSelConn.endAnchor?.normal,
+                            brush = newBrush
+                        )
+                        state.pushUndoSnapshot()
+                        val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
+                        if (idx != -1) {
+                            state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
+                            state.strokes[idx] = newConn
+                        }
+                        val updatedBinding = activeSelConn.copy(
+                            connectorStroke = newConn,
+                            lineType = newLt,
+                            startEndpoint = newStartEp,
+                            endEndpoint = newEndEp
+                        )
+                        val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
+                        if (bIdx != -1) {
+                            state.connectorBindings[bIdx] = updatedBinding
+                        }
+                        selectedConnectorBinding = updatedBinding
+                        state.saveActivePageData()
+                    },
+                    onDeleteConnector = {
+                        state.pushUndoSnapshot()
+                        state.strokes.removeAll { it === activeSelConn.connectorStroke }
+                        state.connectorBindings.removeAll { it === activeSelConn }
+                        selectedConnectorBinding = null
+                        state.saveActivePageData()
+                    },
+                    modifier = Modifier.zIndex(16.8f)
+                )
             }
         }
 

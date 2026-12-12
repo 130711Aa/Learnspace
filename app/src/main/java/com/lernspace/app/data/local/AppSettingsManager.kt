@@ -9,6 +9,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import com.lernspace.app.ui.workspace.model.ConnectorEndpoint
+import com.lernspace.app.ui.workspace.model.ConnectorLineType
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
 import com.lernspace.app.ui.workspace.model.LassoMode
 import com.lernspace.app.ui.workspace.model.NoteTool
@@ -161,6 +163,9 @@ object AppSettingsManager {
     var highlighterColor by mutableStateOf(DEFAULT_HIGHLIGHTER_COLOR)
     var highlighterThickness by mutableFloatStateOf(24f)
     var selectedShapeType by mutableStateOf(GeometricShapeType.RECTANGLE)
+    var connectorLineType by mutableStateOf(ConnectorLineType.CURVED)
+    var connectorStartEndpoint by mutableStateOf(ConnectorEndpoint.NONE)
+    var connectorEndEndpoint by mutableStateOf(ConnectorEndpoint.ARROW)
     var pinnedNoteIds by mutableStateOf<Set<String>>(emptySet())
     var workspaceSortOrder by mutableStateOf(WorkspaceSortOrder.RECENT)
 
@@ -418,6 +423,24 @@ object AppSettingsManager {
     fun updateSelectedShapeType(value: GeometricShapeType) {
         selectedShapeType = value
         prefs?.edit()?.putString(KEY_SELECTED_SHAPE_TYPE, value.name)?.apply()
+    }
+
+    fun updateConnectorLineType(value: ConnectorLineType) {
+        connectorLineType = value
+    }
+
+    fun updateConnectorStartEndpoint(value: ConnectorEndpoint) {
+        connectorStartEndpoint = value
+    }
+
+    fun updateConnectorEndEndpoint(value: ConnectorEndpoint) {
+        connectorEndEndpoint = value
+    }
+
+    fun swapConnectorEndpoints() {
+        val tmp = connectorStartEndpoint
+        connectorStartEndpoint = connectorEndEndpoint
+        connectorEndEndpoint = tmp
     }
 
     fun updateHandedness(value: Handedness) {

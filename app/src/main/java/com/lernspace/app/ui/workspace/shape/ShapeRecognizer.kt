@@ -9,7 +9,12 @@ import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
+import com.lernspace.app.ui.workspace.model.ConnectorEndpoint
+import com.lernspace.app.ui.workspace.model.ConnectorLineType
 import com.lernspace.app.ui.workspace.model.GeometricShapeType
+import com.lernspace.app.ui.workspace.model.ImageElement
+import com.lernspace.app.ui.workspace.model.ShapeAnchorPoint
+import com.lernspace.app.ui.workspace.model.TextBoxElement
 import kotlin.math.*
 
 object ShapeRecognizer {
@@ -388,6 +393,359 @@ object ShapeRecognizer {
                 sampleTriangle(pTop, pBottomRight, pBottomLeft)
             }
             GeometricShapeType.ARROW -> sampleArrow(start, end)
+        }
+        return createStrokeFromPoints(points, brush)
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // SMART CONNECTORS & BOX ANCHOR POINTS
+    // ─────────────────────────────────────────────────────────────────────────
+
+    fun extractCanvasAnchors(
+        strokes: List<Stroke>,
+        textBoxes: List<TextBoxElement>,
+        imageElements: List<ImageElement>
+    ): List<ShapeAnchorPoint> {
+        val anchors = ArrayList<ShapeAnchorPoint>(
+            (textBoxes.size + imageElements.size) * 4 + 16
+        )
+
+        fun addBoxAnchors(
+            minX: Float,
+            minY: Float,
+            maxX: Float,
+            maxY: Float,
+            targetStroke: Stroke? = null,
+            targetTextBoxId: String? = null,
+            targetImageId: String? = null
+        ) {
+            val cx = (minX + maxX) * 0.5f
+            val cy = (minY + maxY) * 0.5f
+            anchors.add(ShapeAnchorPoint(Offset(cx, minY), Offset(0f, -1f), targetStroke, targetTextBoxId, targetImageId, 0))
+            anchors.add(ShapeAnchorPoint(Offset(maxX, cy), Offset(1f, 0f), targetStroke, targetTextBoxId, targetImageId, 1))
+            anchors.add(ShapeAnchorPoint(Offset(cx, maxY), Offset(0f, 1f), targetStroke, targetTextBoxId, targetImageId, 2))
+            anchors.add(ShapeAnchorPoint(Offset(minX, cy), Offset(-1f, 0f), targetStroke, targetTextBoxId, targetImageId, 3))
+        }
+
+        for (tb in textBoxes) {
+            addBoxAnchors(tb.x, tb.y, tb.x + tb.width, tb.y + tb.height, targetTextBoxId = tb.id)
+        }
+        for (img in imageElements) {
+            addBoxAnchors(img.x, img.y, img.x + img.width, img.y + img.height, targetImageId = img.id)
+        }
+
+        val tmp = StrokeInput()
+        for (stroke in strokes) {
+            val cnt = stroke.inputs.size
+            if (cnt < 4) continue
+            var minX = Float.MAX_VALUE
+            var maxX = -Float.MAX_VALUE
+            var minY = Float.MAX_VALUE
+            var maxY = -Float.MAX_VALUE
+            stroke.inputs.populate(0, tmp)
+            val firstX = tmp.x
+            val firstY = tmp.y
+            for (i in 0 until cnt) {
+                stroke.inputs.populate(i, tmp)
+                if (tmp.x < minX) minX = tmp.x
+                if (tmp.x > maxX) maxX = tmp.x
+                if (tmp.y < minY) minY = tmp.y
+                if (tmp.y > maxY) maxY = tmp.y
+            }
+            val lastX = tmp.x
+            val lastY = tmp.y
+            val w = maxX - minX
+            val h = maxY - minY
+            if (w >= 65f && h >= 45f) {
+                val closeDist = hypot(lastX - firstX, lastY - firstY)
+                if (closeDist <= max(45f, min(w, h) * 0.35f)) {
+                    addBoxAnchors(minX, minY, maxX, maxY, targetStroke = stroke)
+                }
+            }
+        }
+        return anchors
+    }
+
+    fun resolveAnchorPoint(
+        anchor: ShapeAnchorPoint,
+        textBoxes: List<TextBoxElement>,
+        imageElements: List<ImageElement>
+    ): ShapeAnchorPoint? {
+        fun anchorFromBounds(minX: Float, minY: Float, maxX: Float, maxY: Float): ShapeAnchorPoint {
+            val cx = (minX + maxX) * 0.5f
+            val cy = (minY + maxY) * 0.5f
+            val (pos, norm) = when (anchor.anchorIndex) {
+                0 -> Offset(cx, minY) to Offset(0f, -1f)
+                1 -> Offset(maxX, cy) to Offset(1f, 0f)
+                2 -> Offset(cx, maxY) to Offset(0f, 1f)
+                else -> Offset(minX, cy) to Offset(-1f, 0f)
+            }
+            return anchor.copy(position = pos, normal = norm)
+        }
+
+        anchor.targetTextBoxId?.let { tbId ->
+            val tb = textBoxes.firstOrNull { it.id == tbId } ?: return null
+            return anchorFromBounds(tb.x, tb.y, tb.x + tb.width, tb.y + tb.height)
+        }
+        anchor.targetImageId?.let { imgId ->
+            val img = imageElements.firstOrNull { it.id == imgId } ?: return null
+            return anchorFromBounds(img.x, img.y, img.x + img.width, img.y + img.height)
+        }
+        val st = anchor.targetStroke ?: return null
+        val cnt = st.inputs.size
+        if (cnt <= 0) return null
+        val tmp = StrokeInput()
+        var minX = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (i in 0 until cnt) {
+            st.inputs.populate(i, tmp)
+            if (tmp.x < minX) minX = tmp.x
+            if (tmp.x > maxX) maxX = tmp.x
+            if (tmp.y < minY) minY = tmp.y
+            if (tmp.y > maxY) maxY = tmp.y
+        }
+        return anchorFromBounds(minX, minY, maxX, maxY)
+    }
+
+    fun getStrokeBounds(stroke: Stroke): Rect? {
+        val cnt = stroke.inputs.size
+        if (cnt <= 0) return null
+        val tmp = StrokeInput()
+        var minX = Float.MAX_VALUE
+        var maxX = -Float.MAX_VALUE
+        var minY = Float.MAX_VALUE
+        var maxY = -Float.MAX_VALUE
+        for (i in 0 until cnt) {
+            stroke.inputs.populate(i, tmp)
+            if (tmp.x < minX) minX = tmp.x
+            if (tmp.x > maxX) maxX = tmp.x
+            if (tmp.y < minY) minY = tmp.y
+            if (tmp.y > maxY) maxY = tmp.y
+        }
+        return Rect(minX, minY, maxX, maxY)
+    }
+
+    private fun pointToSegmentDist(p: Offset, a: Offset, b: Offset): Float {
+        val abx = b.x - a.x
+        val aby = b.y - a.y
+        val lenSq = abx * abx + aby * aby
+        if (lenSq < 0.0001f) return (p - a).getDistance()
+        val t = (((p.x - a.x) * abx + (p.y - a.y) * aby) / lenSq).coerceIn(0f, 1f)
+        val proj = Offset(a.x + abx * t, a.y + aby * t)
+        return (p - proj).getDistance()
+    }
+
+    fun findConnectorAt(
+        worldPt: Offset,
+        bindings: List<com.lernspace.app.ui.workspace.model.ConnectorBinding>,
+        hitRadius: Float
+    ): com.lernspace.app.ui.workspace.model.ConnectorBinding? {
+        val tmp = StrokeInput()
+        var best: com.lernspace.app.ui.workspace.model.ConnectorBinding? = null
+        var bestDist = hitRadius
+        for (i in bindings.indices.reversed()) {
+            val b = bindings[i]
+            val pts = b.connectorStroke.inputs
+            if (pts.size < 2) continue
+            pts.populate(0, tmp)
+            var prev = Offset(tmp.x, tmp.y)
+            for (k in 1 until pts.size) {
+                pts.populate(k, tmp)
+                val cur = Offset(tmp.x, tmp.y)
+                val d = pointToSegmentDist(worldPt, prev, cur)
+                if (d <= bestDist) {
+                    bestDist = d
+                    best = b
+                }
+                prev = cur
+            }
+        }
+        return best
+    }
+
+    fun findClosedShapeStrokeAt(
+        worldPt: Offset,
+        strokes: List<Stroke>,
+        bindings: List<com.lernspace.app.ui.workspace.model.ConnectorBinding>,
+        hitPad: Float
+    ): Pair<Stroke, Rect>? {
+        val connSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+        bindings.forEach { connSet.add(it.connectorStroke) }
+        val tmp = StrokeInput()
+        for (i in strokes.indices.reversed()) {
+            val st = strokes[i]
+            if (st in connSet) continue
+            val cnt = st.inputs.size
+            if (cnt < 4) continue
+            val bounds = getStrokeBounds(st) ?: continue
+            if (bounds.width < 65f || bounds.height < 45f) continue
+            st.inputs.populate(0, tmp)
+            val fx = tmp.x
+            val fy = tmp.y
+            st.inputs.populate(cnt - 1, tmp)
+            val closeDist = hypot(tmp.x - fx, tmp.y - fy)
+            if (closeDist > max(45f, min(bounds.width, bounds.height) * 0.35f)) continue
+            if (worldPt.x in (bounds.left - hitPad)..(bounds.right + hitPad) &&
+                worldPt.y in (bounds.top - hitPad)..(bounds.bottom + hitPad)
+            ) {
+                return st to bounds
+            }
+        }
+        return null
+    }
+
+    fun findNearestAnchor(
+        worldPt: Offset,
+        anchors: List<ShapeAnchorPoint>,
+        snapRadius: Float
+    ): ShapeAnchorPoint? {
+        var best: ShapeAnchorPoint? = null
+        var bestDist = snapRadius
+        for (a in anchors) {
+            val d = (a.position - worldPt).getDistance()
+            if (d <= bestDist) {
+                bestDist = d
+                best = a
+            }
+        }
+        return best
+    }
+
+    fun buildConnectorPathPoints(
+        start: Offset,
+        end: Offset,
+        lineType: ConnectorLineType,
+        startNormal: Offset? = null,
+        endNormal: Offset? = null
+    ): List<Offset> {
+        val dist = (end - start).getDistance()
+        if (dist < 2f) return listOf(start, end)
+
+        return when (lineType) {
+            ConnectorLineType.STRAIGHT -> sampleLine(start, end)
+            ConnectorLineType.ELBOW -> {
+                val dx = end.x - start.x
+                val dy = end.y - start.y
+                val horizontalFirst = when {
+                    startNormal != null && abs(startNormal.x) > abs(startNormal.y) -> true
+                    startNormal != null && abs(startNormal.y) > abs(startNormal.x) -> false
+                    else -> abs(dx) >= abs(dy)
+                }
+                val pts = mutableListOf<Offset>()
+                if (horizontalFirst) {
+                    val midX = (start.x + end.x) * 0.5f
+                    val p1 = Offset(midX, start.y)
+                    val p2 = Offset(midX, end.y)
+                    pts.addAll(sampleLine(start, p1))
+                    pts.addAll(sampleLine(p1, p2).drop(1))
+                    pts.addAll(sampleLine(p2, end).drop(1))
+                } else {
+                    val midY = (start.y + end.y) * 0.5f
+                    val p1 = Offset(start.x, midY)
+                    val p2 = Offset(end.x, midY)
+                    pts.addAll(sampleLine(start, p1))
+                    pts.addAll(sampleLine(p1, p2).drop(1))
+                    pts.addAll(sampleLine(p2, end).drop(1))
+                }
+                pts
+            }
+            ConnectorLineType.CURVED -> {
+                val handleLen = (dist * 0.42f).coerceIn(36f, 220f)
+                val dx = end.x - start.x
+                val dy = end.y - start.y
+                val autoStartNormal = if (abs(dx) >= abs(dy)) {
+                    Offset(if (dx >= 0f) 1f else -1f, 0f)
+                } else {
+                    Offset(0f, if (dy >= 0f) 1f else -1f)
+                }
+                val autoEndNormal = if (abs(dx) >= abs(dy)) {
+                    Offset(if (dx >= 0f) -1f else 1f, 0f)
+                } else {
+                    Offset(0f, if (dy >= 0f) -1f else 1f)
+                }
+                val n1 = startNormal ?: autoStartNormal
+                val n2 = endNormal ?: autoEndNormal
+                val c1 = start + n1 * handleLen
+                val c2 = end + n2 * handleLen
+                val steps = max(24, (dist / 8f).toInt().coerceAtMost(96))
+                val pts = ArrayList<Offset>(steps + 1)
+                for (i in 0..steps) {
+                    val t = i.toFloat() / steps
+                    val u = 1f - t
+                    val uu = u * u
+                    val tt = t * t
+                    val p = Offset(
+                        x = uu * u * start.x + 3f * uu * t * c1.x + 3f * u * tt * c2.x + tt * t * end.x,
+                        y = uu * u * start.y + 3f * uu * t * c1.y + 3f * u * tt * c2.y + tt * t * end.y
+                    )
+                    pts.add(p)
+                }
+                pts
+            }
+        }
+    }
+
+    private fun appendEndpointPoints(
+        out: MutableList<Offset>,
+        tip: Offset,
+        tangentOut: Offset,
+        endpoint: ConnectorEndpoint,
+        arrowLen: Float,
+        dotRadius: Float
+    ) {
+        when (endpoint) {
+            ConnectorEndpoint.NONE -> Unit
+            ConnectorEndpoint.ARROW -> {
+                val angle = atan2(tangentOut.y, tangentOut.x)
+                val headAngle = Math.toRadians(32.0).toFloat()
+                val leftWing = Offset(
+                    tip.x - arrowLen * cos(angle - headAngle),
+                    tip.y - arrowLen * sin(angle - headAngle)
+                )
+                val rightWing = Offset(
+                    tip.x - arrowLen * cos(angle + headAngle),
+                    tip.y - arrowLen * sin(angle + headAngle)
+                )
+                out.addAll(sampleLine(tip, leftWing).drop(1))
+                out.addAll(sampleLine(leftWing, tip).drop(1))
+                out.addAll(sampleLine(tip, rightWing).drop(1))
+                out.addAll(sampleLine(rightWing, tip).drop(1))
+            }
+            ConnectorEndpoint.DOT -> {
+                val circlePts = sampleCircle(tip.x, tip.y, dotRadius, dotRadius)
+                out.addAll(circlePts)
+                out.add(tip)
+            }
+        }
+    }
+
+    fun generateConnectorStroke(
+        start: Offset,
+        end: Offset,
+        lineType: ConnectorLineType,
+        startEndpoint: ConnectorEndpoint,
+        endEndpoint: ConnectorEndpoint,
+        startNormal: Offset? = null,
+        endNormal: Offset? = null,
+        brush: Brush
+    ): Stroke {
+        val body = buildConnectorPathPoints(start, end, lineType, startNormal, endNormal)
+        val dist = (end - start).getDistance()
+        val arrowLen = min(32f, max(16f, dist * 0.2f))
+        val dotRadius = max(5f, brush.size * 1.1f)
+
+        val points = mutableListOf<Offset>()
+        if (startEndpoint != ConnectorEndpoint.NONE && body.size >= 2) {
+            val startTangent = (body.first() - body[1])
+            points.add(start)
+            appendEndpointPoints(points, start, startTangent, startEndpoint, arrowLen, dotRadius)
+        }
+        points.addAll(body)
+        if (endEndpoint != ConnectorEndpoint.NONE && body.size >= 2) {
+            val endTangent = (body.last() - body[body.size - 2])
+            appendEndpointPoints(points, end, endTangent, endEndpoint, arrowLen, dotRadius)
         }
         return createStrokeFromPoints(points, brush)
     }
