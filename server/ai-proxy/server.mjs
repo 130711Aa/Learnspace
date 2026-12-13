@@ -49,11 +49,11 @@ const SAMBANOVA_TEXT_MODELS = parseModelList(
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const GEMINI_TEXT_MODELS = parseModelList(
   process.env.GEMINI_TEXT_MODELS || process.env.GEMINI_TEXT_MODEL,
-  ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
+  ["gemini-3.5-flash-lite", "gemini-3.6-flash"],
 );
 const GEMINI_VISION_MODELS = parseModelList(
   process.env.GEMINI_VISION_MODELS || process.env.GEMINI_VISION_MODEL,
-  ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
+  ["gemini-3.5-flash-lite", "gemini-3.6-flash"],
 );
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
