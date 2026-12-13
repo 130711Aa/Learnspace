@@ -303,6 +303,10 @@ object AcademicDatabaseManager {
                     }
                 }
 
+                val noteLinksDeferred = async {
+                    database.noteLinkDao().getAllLinksOnce()
+                }
+
                 val (sessions, focusMins) = sessionsDeferred.await()
                 LoadedSnapshot(
                     learningFolders = foldersDeferred.await(),
@@ -310,6 +314,7 @@ object AcademicDatabaseManager {
                     topics = topicsDeferred.await(),
                     tasks = tasksDeferred.await(),
                     notes = notesDeferred.await(),
+                    noteLinks = noteLinksDeferred.await(),
                     planner = plannerDeferred.await(),
                     weekly = weeklyDeferred.await(),
                     sessions = sessions,
@@ -338,6 +343,9 @@ object AcademicDatabaseManager {
 
                 AcademicWorkspaceState.notes.clear()
                 AcademicWorkspaceState.notes.addAll(snapshot.notes)
+
+                AcademicWorkspaceState.noteLinks.clear()
+                AcademicWorkspaceState.noteLinks.addAll(snapshot.noteLinks)
 
                 AcademicWorkspaceState.scheduleItems.clear()
                 AcademicWorkspaceState.scheduleItems.addAll(snapshot.planner)
@@ -381,6 +389,7 @@ object AcademicDatabaseManager {
         val topics: List<TopicUi>,
         val tasks: List<TaskUiModel>,
         val notes: List<NoteUiModel>,
+        val noteLinks: List<NoteLinkEntity> = emptyList(),
         val planner: List<PlannerItemUi>,
         val weekly: List<WeeklyClassUi>,
         val sessions: List<FocusSessionRecord>,
@@ -398,11 +407,16 @@ object AcademicDatabaseManager {
         // Take a thread-safe snapshot of mutable page lists on the calling thread before hopping to IO
         val pagesSnapshot = note.pages.map { page ->
             NotePageData(
+                id = page.id,
                 pageIndex = page.pageIndex,
-                textBoxes = page.textBoxes.toMutableList(),
                 strokes = page.strokes.toMutableList(),
+                textBoxes = page.textBoxes.toMutableList(),
                 imageElements = page.imageElements.toMutableList(),
-                interactiveModules = page.interactiveModules.toMutableList()
+                interactiveModules = page.interactiveModules.toMutableList(),
+                connectorBindings = page.connectorBindings.toMutableList(),
+                strokeAudioTimestamps = page.strokeAudioTimestamps.toMutableMap(),
+                isBookmarked = page.isBookmarked,
+                label = page.label
             )
         }
         val isDark = note.isDarkPaper
@@ -1038,6 +1052,104 @@ object AcademicDatabaseManager {
         }
     }
 
+    // ── Second Brain: Note-to-Note Links & Graph-RAG Context ─────────────────
+
+    fun addNoteLink(
+        sourceNoteId: String,
+        targetNoteId: String,
+        relationType: NoteLinkRelationType = NoteLinkRelationType.RELATED
+    ) {
+        if (sourceNoteId == targetNoteId) return
+        val existingIdx = AcademicWorkspaceState.noteLinks.indexOfFirst {
+            it.sourceNoteId == sourceNoteId && it.targetNoteId == targetNoteId
+        }
+        val link = if (existingIdx != -1) {
+            AcademicWorkspaceState.noteLinks[existingIdx].copy(relationType = relationType.name)
+        } else {
+            NoteLinkEntity(
+                sourceNoteId = sourceNoteId,
+                targetNoteId = targetNoteId,
+                relationType = relationType.name
+            )
+        }
+        if (existingIdx != -1) {
+            AcademicWorkspaceState.noteLinks[existingIdx] = link
+        } else {
+            AcademicWorkspaceState.noteLinks.add(0, link)
+        }
+        val database = db ?: return
+        scope.launch {
+            database.noteLinkDao().insertLink(link)
+        }
+    }
+
+    fun removeNoteLink(linkId: String) {
+        AcademicWorkspaceState.noteLinks.removeAll { it.id == linkId }
+        val database = db ?: return
+        scope.launch {
+            database.noteLinkDao().deleteLinkById(linkId)
+        }
+    }
+
+    /**
+     * Builds a concise Graph-RAG context string from 1-hop connected notes (both outgoing and backlinks).
+     * Loads lightweight text/document excerpts from RAM or disk without mutating LRU note cache.
+     */
+    suspend fun buildLinkedNotesContext(noteId: String, maxNeighbors: Int = 5): String {
+        val links = AcademicWorkspaceState.noteLinks.filter {
+            it.sourceNoteId == noteId || it.targetNoteId == noteId
+        }
+        if (links.isEmpty()) return ""
+
+        val notesById = AcademicWorkspaceState.notes.associateBy { it.id }
+        val entries = links.take(maxNeighbors).mapNotNull { link ->
+            val isOutgoing = link.sourceNoteId == noteId
+            val neighborId = if (isOutgoing) link.targetNoteId else link.sourceNoteId
+            val neighbor = notesById[neighborId] ?: return@mapNotNull null
+            val rel = NoteLinkRelationType.fromString(link.relationType)
+            val directionLabel = if (isOutgoing) {
+                "Terhubung ke (${rel.label})"
+            } else {
+                "Direferensikan oleh (${rel.label})"
+            }
+
+            val excerpt = withContext(Dispatchers.IO) {
+                val docText = neighbor.documentContent?.takeIf { it.isNotBlank() }
+                    ?: storageManager?.loadNoteWithMeta(neighbor.id)?.documentContent
+                if (!docText.isNullOrBlank()) {
+                    docText.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().take(650)
+                } else {
+                    val pages = if (neighbor.isContentLoaded && neighbor.pages.isNotEmpty()) {
+                        neighbor.pages
+                    } else {
+                        storageManager?.loadNoteWithMeta(neighbor.id)?.pages.orEmpty()
+                    }
+                    val textBoxContent = pages.flatMap { it.textBoxes }
+                        .joinToString(" | ") { it.text.trim() }
+                        .trim()
+                    when {
+                        textBoxContent.isNotBlank() -> textBoxContent.take(650)
+                        neighbor.snippet.isNotBlank() -> neighbor.snippet.take(300)
+                        else -> "(Catatan kanvas / tulisan tangan)"
+                    }
+                }
+            }
+
+            buildString {
+                append("• [").append(directionLabel).append("] ")
+                append(neighbor.title)
+                if (neighbor.subject.isNotBlank()) append(" (${neighbor.subject})")
+                append("\n  Ringkasan/Isi: ").append(excerpt)
+            }
+        }
+
+        if (entries.isEmpty()) return ""
+        return buildString {
+            append("[SECOND BRAIN - CATATAN TERHUBUNG (1-HOP)]\n")
+            entries.forEach { append(it).append("\n") }
+        }.trim()
+    }
+
     /**
      * Wipes all data from Room tables and local disk files, resetting state to clean empty.
      */
@@ -1051,6 +1163,7 @@ object AcademicDatabaseManager {
                 AcademicWorkspaceState.topics.clear()
                 AcademicWorkspaceState.tasks.clear()
                 AcademicWorkspaceState.notes.clear()
+                AcademicWorkspaceState.noteLinks.clear()
                 AcademicWorkspaceState.scheduleItems.clear()
                 AcademicWorkspaceState.weeklyClasses.clear()
                 AcademicWorkspaceState.focusSessionHistory.clear()

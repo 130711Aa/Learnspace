@@ -374,6 +374,8 @@ fun GoodnotesNavigationBar(
     onTogglePageSidebar: () -> Unit,
     isAiAssistantOpen: Boolean,
     onToggleAiAssistant: () -> Unit,
+    isSecondBrainOpen: Boolean = false,
+    onOpenSecondBrain: () -> Unit = {},
     isBrowserOpen: Boolean = false,
     onToggleBrowser: () -> Unit = {},
     isHandbookOpen: Boolean = false,
@@ -867,6 +869,14 @@ fun GoodnotesNavigationBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                // Second Brain (Note Network & Backlinks)
+                NavBarIconButton(
+                    icon = Icons.Filled.Hub,
+                    contentDescription = "Second Brain & Network",
+                    isActive = isSecondBrainOpen,
+                    onClick = onOpenSecondBrain
+                )
+
                 // Mimo AI
                 NavBarIconButton(
                     icon = Icons.Filled.AutoAwesome,

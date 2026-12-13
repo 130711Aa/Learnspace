@@ -375,7 +375,7 @@ fun DiagramShapeSelectionOverlay(
         // 5. Floating Pill Toolbar above the selected shape
         val pillY = (sTop - with(density) { 82.dp.toPx() }).coerceAtLeast(with(density) { 12.dp.toPx() })
         val pillCenterX = (sLeft + sRight) * 0.5f
-        val pillWidthPx = with(density) { 230.dp.toPx() }
+        val pillWidthPx = with(density) { 194.dp.toPx() }
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = Color.White,
@@ -412,17 +412,6 @@ fun DiagramShapeSelectionOverlay(
 
                 Box(modifier = Modifier.width(1.dp).height(20.dp).background(LernspaceBorder))
 
-                // Add Text (Tt)
-                Box(
-                    modifier = Modifier
-                        .size(32.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onAddTextInsideShape(shapeBounds) },
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("Tt", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
-                }
-
                 // Duplicate
                 Box(
                     modifier = Modifier
@@ -455,6 +444,9 @@ fun DiagramConnectorSelectionOverlay(
     scale: Float,
     panX: Float,
     panY: Float,
+    allCanvasAnchors: List<ShapeAnchorPoint>,
+    onEndpointDragStateChanged: (isDragging: Boolean) -> Unit,
+    onCommitMoveEndpoint: (isStart: Boolean, newFreePoint: Offset, newAnchor: ShapeAnchorPoint?) -> Unit,
     onUpdateConnector: (
         lineType: ConnectorLineType,
         startEndpoint: ConnectorEndpoint,
@@ -465,12 +457,25 @@ fun DiagramConnectorSelectionOverlay(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
+    var draggingIsStart by remember(binding.connectorStroke) { mutableStateOf<Boolean?>(null) }
+    var liveDragPoint by remember(binding.connectorStroke) { mutableStateOf<Offset?>(null) }
+    var liveSnapAnchor by remember(binding.connectorStroke) { mutableStateOf<ShapeAnchorPoint?>(null) }
+
+    val curBinding by rememberUpdatedState(binding)
+    val curScale by rememberUpdatedState(scale)
+    val curPanX by rememberUpdatedState(panX)
+    val curPanY by rememberUpdatedState(panY)
+    val curAnchors by rememberUpdatedState(allCanvasAnchors)
+
     val pStart = binding.startAnchor?.position ?: binding.startFreePoint
     val pEnd = binding.endAnchor?.position ?: binding.endFreePoint
-    val sX = pStart.x * scale + panX
-    val sY = pStart.y * scale + panY
-    val eX = pEnd.x * scale + panX
-    val eY = pEnd.y * scale + panY
+    val dispStart = if (draggingIsStart == true && liveDragPoint != null) liveDragPoint!! else pStart
+    val dispEnd = if (draggingIsStart == false && liveDragPoint != null) liveDragPoint!! else pEnd
+
+    val sX = dispStart.x * scale + panX
+    val sY = dispStart.y * scale + panY
+    val eX = dispEnd.x * scale + panX
+    val eY = dispEnd.y * scale + panY
     val midX = (sX + eX) * 0.5f
     val midY = minOf(sY, eY)
 
@@ -481,13 +486,138 @@ fun DiagramConnectorSelectionOverlay(
     }
 
     Box(modifier = modifier.fillMaxSize()) {
-        // Endpoint highlight dots
+        // Endpoint highlight dots + live drag preview + snap target anchors
         Canvas(modifier = Modifier.fillMaxSize()) {
+            if (draggingIsStart != null && liveDragPoint != null) {
+                val anchorDotR = 4.5.dp.toPx()
+                val activeR = 7.5.dp.toPx()
+                for (a in curAnchors) {
+                    val ax = a.position.x * curScale + curPanX
+                    val ay = a.position.y * curScale + curPanY
+                    val isSnapped = a == liveSnapAnchor
+                    if (isSnapped) {
+                        drawCircle(color = DiagramBlue.copy(alpha = 0.28f), radius = activeR * 1.45f, center = Offset(ax, ay))
+                        drawCircle(color = DiagramBlue, radius = activeR * 0.7f, center = Offset(ax, ay))
+                    } else {
+                        drawCircle(color = Color.White, radius = anchorDotR, center = Offset(ax, ay))
+                        drawCircle(color = DiagramBlue.copy(alpha = 0.75f), radius = anchorDotR, center = Offset(ax, ay), style = DrawStroke(width = 1.5.dp.toPx()))
+                    }
+                }
+
+                val startNorm = if (draggingIsStart == true) liveSnapAnchor?.normal else binding.startAnchor?.normal
+                val endNorm = if (draggingIsStart == false) liveSnapAnchor?.normal else binding.endAnchor?.normal
+                val worldPts = ShapeRecognizer.buildConnectorPathPoints(
+                    start = dispStart,
+                    end = dispEnd,
+                    lineType = binding.lineType,
+                    startNormal = startNorm,
+                    endNormal = endNorm
+                )
+                if (worldPts.size >= 2) {
+                    val connColor = Color(binding.connectorStroke.brush.colorIntArgb)
+                    val connW = binding.connectorStroke.brush.size * curScale
+                    val path = Path().apply {
+                        moveTo(worldPts.first().x * curScale + curPanX, worldPts.first().y * curScale + curPanY)
+                        for (pi in 1 until worldPts.size) {
+                            val p = worldPts[pi]
+                            lineTo(p.x * curScale + curPanX, p.y * curScale + curPanY)
+                        }
+                    }
+                    drawPath(path = path, color = connColor, style = DrawStroke(width = connW))
+
+                    val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
+                    val headLen = minOf(32f * curScale, maxOf(14f * curScale, screenDist * 0.25f))
+                    val headAngle = Math.toRadians(32.0).toFloat()
+
+                    fun drawEp(tipW: Offset, prevW: Offset, ep: ConnectorEndpoint) {
+                        val tx = tipW.x * curScale + curPanX
+                        val ty = tipW.y * curScale + curPanY
+                        val px = prevW.x * curScale + curPanX
+                        val py = prevW.y * curScale + curPanY
+                        when (ep) {
+                            ConnectorEndpoint.NONE -> Unit
+                            ConnectorEndpoint.ARROW -> {
+                                val ang = kotlin.math.atan2(ty - py, tx - px)
+                                drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang - headAngle), ty - headLen * kotlin.math.sin(ang - headAngle)), connW)
+                                drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang + headAngle), ty - headLen * kotlin.math.sin(ang + headAngle)), connW)
+                            }
+                            ConnectorEndpoint.DOT -> {
+                                drawCircle(connColor, radius = maxOf(5f * curScale, connW * 1.2f), center = Offset(tx, ty))
+                            }
+                        }
+                    }
+                    drawEp(worldPts.first(), worldPts[1], binding.startEndpoint)
+                    drawEp(worldPts.last(), worldPts[worldPts.size - 2], binding.endEndpoint)
+                }
+            }
+
             val r = 6.dp.toPx()
             drawCircle(color = Color.White, radius = r, center = Offset(sX, sY))
             drawCircle(color = DiagramBlue, radius = r, center = Offset(sX, sY), style = DrawStroke(width = 2.dp.toPx()))
             drawCircle(color = Color.White, radius = r, center = Offset(eX, eY))
             drawCircle(color = DiagramBlue, radius = r, center = Offset(eX, eY), style = DrawStroke(width = 2.dp.toPx()))
+        }
+
+        // Draggable touch targets for start and end endpoints
+        val handleHitPx = with(density) { 32.dp.toPx() }
+        listOf(
+            true to Offset(sX, sY),
+            false to Offset(eX, eY)
+        ).forEach { (isStart, screenCenter) ->
+            val boxLeft = screenCenter.x - handleHitPx * 0.5f
+            val boxTop = screenCenter.y - handleHitPx * 0.5f
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(boxLeft.roundToInt(), boxTop.roundToInt()) }
+                    .size(32.dp)
+                    .pointerInput(isStart) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            down.consume()
+                            val b = curBinding
+                            val initPt = if (isStart) {
+                                b.startAnchor?.position ?: b.startFreePoint
+                            } else {
+                                b.endAnchor?.position ?: b.endFreePoint
+                            }
+                            draggingIsStart = isStart
+                            liveDragPoint = initPt
+                            liveSnapAnchor = if (isStart) b.startAnchor else b.endAnchor
+                            onEndpointDragStateChanged(true)
+                            val snapRadius = 44f / curScale.coerceAtLeast(0.25f)
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!ch.pressed) {
+                                    val finalPt = liveDragPoint
+                                    val finalAnchor = liveSnapAnchor
+                                    draggingIsStart = null
+                                    liveDragPoint = null
+                                    liveSnapAnchor = null
+                                    onEndpointDragStateChanged(false)
+                                    if (finalPt != null) {
+                                        onCommitMoveEndpoint(isStart, finalPt, finalAnchor)
+                                    }
+                                    break
+                                }
+                                ch.consume()
+                                val curScreenCenter = if (isStart) {
+                                    val pt = liveDragPoint ?: initPt
+                                    Offset(pt.x * curScale + curPanX, pt.y * curScale + curPanY)
+                                } else {
+                                    val pt = liveDragPoint ?: initPt
+                                    Offset(pt.x * curScale + curPanX, pt.y * curScale + curPanY)
+                                }
+                                val worldX = (curScreenCenter.x - handleHitPx * 0.5f + ch.position.x - curPanX) / curScale
+                                val worldY = (curScreenCenter.y - handleHitPx * 0.5f + ch.position.y - curPanY) / curScale
+                                val rawPt = Offset(worldX, worldY)
+                                val hit = ShapeRecognizer.findNearestAnchor(rawPt, curAnchors, snapRadius)
+                                liveSnapAnchor = hit
+                                liveDragPoint = hit?.position ?: rawPt
+                            }
+                        }
+                    }
+            )
         }
 
         // Floating Connector Edit Pill

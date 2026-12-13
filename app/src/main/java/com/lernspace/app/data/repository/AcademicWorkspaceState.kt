@@ -59,6 +59,8 @@ object AcademicWorkspaceState {
 
     val notes = mutableStateListOf<NoteUiModel>()
 
+    val noteLinks = mutableStateListOf<com.lernspace.app.data.local.entity.NoteLinkEntity>()
+
     // Helper queries
     fun getNotesForTopic(topicId: String): List<NoteUiModel> {
         return notes.filter { it.topicId == topicId }

@@ -241,6 +241,7 @@ fun NoteEditorScreen(
     // Split ratio: 0.20f to 0.80f (Default 50:50)
     var splitRatio by remember { mutableFloatStateOf(0.5f) }
     var showSplitNoteDialog by remember { mutableStateOf(false) }
+    var showSecondBrainPanel by remember { mutableStateOf(false) }
     var isLoadingSplitNote by remember { mutableStateOf(false) }
     var showNewTabDialog by remember { mutableStateOf(false) }
 
@@ -407,8 +408,8 @@ fun NoteEditorScreen(
     LaunchedEffect(showAudioBar) { if (showAudioBar) bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR) }
     LaunchedEffect(showInteractiveGraphDialog) { if (showInteractiveGraphDialog) bringFloatingWindowToFront(NoteFloatingWindowId.GRAPH) }
     LaunchedEffect(showHandbookWindow) { if (showHandbookWindow) bringFloatingWindowToFront(NoteFloatingWindowId.HANDBOOK) }
-    LaunchedEffect(showAiAssistantPanel, showBrowserPanel) {
-        if (showAiAssistantPanel || showBrowserPanel) bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+    LaunchedEffect(showAiAssistantPanel, showBrowserPanel, showSecondBrainPanel) {
+        if (showAiAssistantPanel || showBrowserPanel || showSecondBrainPanel) bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
     }
     LaunchedEffect(MimoLabActiveSession.activeFloatingSimulation) {
         if (MimoLabActiveSession.activeFloatingSimulation != null) {
@@ -419,6 +420,8 @@ fun NoteEditorScreen(
     BackHandler {
         if (showAiAssistantPanel) {
             showAiAssistantPanel = false
+        } else if (showSecondBrainPanel) {
+            showSecondBrainPanel = false
         } else if (secondaryNote != null) {
             handleCloseSplit()
         } else {
@@ -652,7 +655,7 @@ fun NoteEditorScreen(
         val effectiveToolBarOnBottom = showFloatingToolOverlay && isActiveToolBarOnBottom
         val topBarBottomDp = if (topBarHeightPx > 0) with(density) { topBarHeightPx.toDp() } else 92.dp
         val aiPanelUiState = remember(activeState.note.id) { com.lernspace.app.ui.workspace.ai.NoteAiPanelUiState() }
-        val isRightPaneOpen = showAiAssistantPanel || showBrowserPanel
+        val isRightPaneOpen = showAiAssistantPanel || showBrowserPanel || showSecondBrainPanel
         val isAiDockedSplit = isRightPaneOpen && !isAiPanelExpanded && (secondaryNote == null || rightState == null)
         val animatedAiSplitRatio by animateFloatAsState(
             targetValue = if (isAiDockedSplit) aiSplitRatio.coerceIn(0.26f, 0.68f) else 0f,
@@ -738,6 +741,7 @@ fun NoteEditorScreen(
         val openUrlInStudyBrowser: (String) -> Unit = { url ->
             com.lernspace.app.ui.workspace.browser.StudyBrowserState.openUrl(url, openInNewTab = true)
             showAiAssistantPanel = false
+            showSecondBrainPanel = false
             showBrowserPanel = true
             hasOpenedBrowser = true
         }
@@ -770,6 +774,57 @@ fun NoteEditorScreen(
                         },
                         onClipToNote = { title, url, snippet ->
                             embedLinkToActiveNote(url, title, snippet)
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (showSecondBrainPanel) {
+                    com.lernspace.app.ui.workspace.components.SecondBrainSidePanel(
+                        currentNote = activeState.note,
+                        isExpanded = isAiPanelExpanded,
+                        onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                        onClose = {
+                            isAiPanelExpanded = false
+                            showSecondBrainPanel = false
+                        },
+                        onOpenNote = { targetNote ->
+                            primaryState.saveActivePageData(immediate = false)
+                            secondaryState?.saveActivePageData(immediate = false)
+                            if (openTabs.none { it.id == targetNote.id }) {
+                                openTabs.add(targetNote)
+                            }
+                            activeTabNoteId = targetNote.id
+                            activeNoteId = targetNote.id
+                        },
+                        onOpenNoteInSplit = { targetNote ->
+                            isAiPanelExpanded = false
+                            showSecondBrainPanel = false
+                            isLoadingSplitNote = true
+                            coroutineScope.launch {
+                                try {
+                                    primaryState.saveActivePageData()
+                                    val pages = withContext(Dispatchers.IO) {
+                                        AcademicDatabaseManager.loadPagesForNote(targetNote.id)
+                                    }
+                                    if (pages != null && pages.isNotEmpty()) {
+                                        targetNote.pages.clear()
+                                        targetNote.pages.addAll(pages)
+                                    }
+                                    tabSecondaryNotes[currentTabNote.id] = targetNote
+                                    tabSwapped[currentTabNote.id] = false
+                                    activeNoteId = targetNote.id
+                                } finally {
+                                    isLoadingSplitNote = false
+                                }
+                            }
+                        },
+                        onSynthesizeClusterWithAi = {
+                            if (secondaryNote != null) handleCloseSplit()
+                            showBrowserPanel = false
+                            showSecondBrainPanel = false
+                            showAiAssistantPanel = true
+                            pendingAiAction = AiQuickAction.SYNTHESIZE_CLUSTER
                         },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -1005,11 +1060,23 @@ fun NoteEditorScreen(
                     rulerState = rulerState.copy(isVisible = !rulerState.isVisible)
                 },
                 isAiAssistantOpen = showAiAssistantPanel,
+                isSecondBrainOpen = showSecondBrainPanel,
+                onOpenSecondBrain = {
+                    if (showSecondBrainPanel) {
+                        isAiPanelExpanded = false
+                        showSecondBrainPanel = false
+                    } else {
+                        showAiAssistantPanel = false
+                        showBrowserPanel = false
+                        showSecondBrainPanel = true
+                    }
+                },
                 onToggleAiAssistant = {
                     if (showAiAssistantPanel) {
                         showAiAssistantPanel = false
                     } else {
                         showBrowserPanel = false
+                        showSecondBrainPanel = false
                         showAiAssistantPanel = true
                     }
                 },
@@ -1019,6 +1086,7 @@ fun NoteEditorScreen(
                         showBrowserPanel = false
                     } else {
                         showAiAssistantPanel = false
+                        showSecondBrainPanel = false
                         showBrowserPanel = true
                         hasOpenedBrowser = true
                     }

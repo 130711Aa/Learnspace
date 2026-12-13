@@ -81,7 +81,7 @@ object ShapeRecognizer {
     /**
      * Scales an existing [Stroke] around a center origin [pivot], preserving pressure and timing.
      */
-    fun scaleStroke(stroke: Stroke, scaleFactor: Float, pivot: Offset): Stroke {
+    fun scaleStroke(stroke: Stroke, scaleFactor: Float, pivot: Offset, scaleBrushSize: Boolean = true): Stroke {
         val oldInputs = stroke.inputs
         val newBatch = MutableStrokeInputBatch()
         val temp = StrokeInput()
@@ -105,7 +105,7 @@ object ShapeRecognizer {
         val newBrush = Brush.createWithColorIntArgb(
             family = stroke.brush.family,
             colorIntArgb = stroke.brush.colorIntArgb,
-            size = (stroke.brush.size * scaleFactor).coerceIn(1f, 100f),
+            size = if (scaleBrushSize) (stroke.brush.size * scaleFactor).coerceIn(1f, 100f) else stroke.brush.size,
             epsilon = stroke.brush.epsilon
         )
         return Stroke(newBrush, newBatch)

@@ -2556,19 +2556,16 @@ internal fun NotePaneViewport(
             // Shape Tool Drawing & Live Preview Layer (Strictly clipped)
             if (activeTool == NoteTool.SHAPE && isActive) {
                 val isConnectorTool = selectedShapeType == GeometricShapeType.ARROW
-                val canvasAnchors = remember(
-                    state.strokes.size,
-                    state.textBoxes.size,
-                    state.imageElements.size,
-                    isConnectorTool
-                ) {
-                    if (isConnectorTool) {
-                        ShapeRecognizer.extractCanvasAnchors(
-                            strokes = state.strokes,
-                            textBoxes = state.textBoxes,
-                            imageElements = state.imageElements
-                        )
-                    } else emptyList()
+                val canvasAnchors by remember(state, isConnectorTool) {
+                    derivedStateOf {
+                        if (isConnectorTool) {
+                            ShapeRecognizer.extractCanvasAnchors(
+                                strokes = state.strokes,
+                                textBoxes = state.textBoxes,
+                                imageElements = state.imageElements
+                            )
+                        } else emptyList()
+                    }
                 }
                 var snappedStartAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
                 var snappedEndAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
@@ -2667,8 +2664,10 @@ internal fun NotePaneViewport(
                             val dotR = 4.5.dp.toPx()
                             val activeR = 7.5.dp.toPx()
                             for (a in canvasAnchors) {
-                                val ax = a.position.x * state.scale + state.panX
-                                val ay = a.position.y * state.scale + state.panY
+                                val isMoving = a.targetStroke != null && lassoMovingStrokes.any { it === a.targetStroke }
+                                val worldPos = if (isMoving) a.position + lassoDragOffset else a.position
+                                val ax = worldPos.x * state.scale + state.panX
+                                val ay = worldPos.y * state.scale + state.panY
                                 if (ax < -24f || ax > size.width + 24f || ay < -24f || ay > size.height + 24f) continue
                                 val isSnapped = a == snappedStartAnchor || a == snappedEndAnchor
                                 if (isSnapped) {
@@ -4346,13 +4345,10 @@ internal fun NotePaneViewport(
             val activeSelShape = selectedShapeStroke?.takeIf { st -> state.strokes.any { it === st } }
             val activeSelShapeBounds = activeSelShape?.let { ShapeRecognizer.getStrokeBounds(it) }
             if (isActive && activeSelShape != null && activeSelShapeBounds != null) {
-                val allAnchors = remember(
-                    state.strokes.size,
-                    state.textBoxes.size,
-                    state.imageElements.size,
-                    activeSelShape
-                ) {
-                    ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+                val allAnchors by remember(state, activeSelShape) {
+                    derivedStateOf {
+                        ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+                    }
                 }
                 com.lernspace.app.ui.workspace.components.DiagramShapeSelectionOverlay(
                     shapeStroke = activeSelShape,
@@ -4396,7 +4392,7 @@ internal fun NotePaneViewport(
                     onCommitResizeShape = { factor, pivot ->
                         if (kotlin.math.abs(factor - 1f) > 0.01f) {
                             state.pushUndoSnapshot()
-                            val scaled = ShapeRecognizer.scaleStroke(activeSelShape, factor, pivot)
+                            val scaled = ShapeRecognizer.scaleStroke(activeSelShape, factor, pivot, scaleBrushSize = false)
                             val idx = state.strokes.indexOfFirst { it === activeSelShape }
                             if (idx != -1) {
                                 state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[scaled] = it }
@@ -4492,8 +4488,18 @@ internal fun NotePaneViewport(
                     onDeleteShape = {
                         state.pushUndoSnapshot()
                         state.strokes.removeAll { it === activeSelShape }
-                        state.connectorBindings.removeAll { b ->
-                            b.startAnchor?.targetStroke === activeSelShape || b.endAnchor?.targetStroke === activeSelShape
+                        for (bi in state.connectorBindings.indices) {
+                            val b = state.connectorBindings[bi]
+                            val detachStart = b.startAnchor?.targetStroke === activeSelShape
+                            val detachEnd = b.endAnchor?.targetStroke === activeSelShape
+                            if (detachStart || detachEnd) {
+                                state.connectorBindings[bi] = b.copy(
+                                    startAnchor = if (detachStart) null else b.startAnchor,
+                                    startFreePoint = if (detachStart) b.startAnchor!!.position else b.startFreePoint,
+                                    endAnchor = if (detachEnd) null else b.endAnchor,
+                                    endFreePoint = if (detachEnd) b.endAnchor!!.position else b.endFreePoint
+                                )
+                            }
                         }
                         selectedShapeStroke = null
                         state.saveActivePageData()
@@ -4504,11 +4510,64 @@ internal fun NotePaneViewport(
 
             val activeSelConn = selectedConnectorBinding?.takeIf { b -> state.strokes.any { it === b.connectorStroke } }
             if (isActive && activeSelConn != null) {
+                val connAnchors by remember(state, activeSelConn) {
+                    derivedStateOf {
+                        ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+                    }
+                }
                 com.lernspace.app.ui.workspace.components.DiagramConnectorSelectionOverlay(
                     binding = activeSelConn,
                     scale = state.scale,
                     panX = state.panX,
                     panY = state.panY,
+                    allCanvasAnchors = connAnchors,
+                    onEndpointDragStateChanged = { isDragging ->
+                        lassoHiddenStrokes = if (isDragging) {
+                            java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>()).apply {
+                                add(activeSelConn.connectorStroke)
+                            }
+                        } else {
+                            emptySet()
+                        }
+                    },
+                    onCommitMoveEndpoint = { isStart, newFreePt, newAnchor ->
+                        val newStartAnchor = if (isStart) newAnchor else activeSelConn.startAnchor
+                        val newEndAnchor = if (!isStart) newAnchor else activeSelConn.endAnchor
+                        val newStartFree = if (isStart) newFreePt else activeSelConn.startFreePoint
+                        val newEndFree = if (!isStart) newFreePt else activeSelConn.endFreePoint
+                        val pStart = newStartAnchor?.position ?: newStartFree
+                        val pEnd = newEndAnchor?.position ?: newEndFree
+                        val newConn = ShapeRecognizer.generateConnectorStroke(
+                            start = pStart,
+                            end = pEnd,
+                            lineType = activeSelConn.lineType,
+                            startEndpoint = activeSelConn.startEndpoint,
+                            endEndpoint = activeSelConn.endEndpoint,
+                            startNormal = newStartAnchor?.normal,
+                            endNormal = newEndAnchor?.normal,
+                            brush = activeSelConn.connectorStroke.brush
+                        )
+                        state.pushUndoSnapshot()
+                        val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
+                        if (idx != -1) {
+                            state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
+                            state.strokeAudioTimestamps[activeSelConn.connectorStroke]?.let { state.strokeAudioTimestamps[newConn] = it }
+                            state.strokes[idx] = newConn
+                        }
+                        val updatedBinding = activeSelConn.copy(
+                            connectorStroke = newConn,
+                            startAnchor = newStartAnchor,
+                            endAnchor = newEndAnchor,
+                            startFreePoint = pStart,
+                            endFreePoint = pEnd
+                        )
+                        val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
+                        if (bIdx != -1) {
+                            state.connectorBindings[bIdx] = updatedBinding
+                        }
+                        selectedConnectorBinding = updatedBinding
+                        state.saveActivePageData()
+                    },
                     onUpdateConnector = { newLt, newStartEp, newEndEp, newThickness ->
                         val oldBrush = activeSelConn.connectorStroke.brush
                         val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(

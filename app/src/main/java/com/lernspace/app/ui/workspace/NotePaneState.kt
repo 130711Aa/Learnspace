@@ -294,7 +294,7 @@ class NotePaneState(
     val strokes = mutableStateListOf<Stroke>()
     val strokeAudioTimestamps = java.util.IdentityHashMap<Stroke, Long>()
     val strokeLineStyles = java.util.IdentityHashMap<Stroke, com.lernspace.app.ui.workspace.model.PenStrokeStyle>()
-    val connectorBindings = mutableListOf<com.lernspace.app.ui.workspace.model.ConnectorBinding>()
+    val connectorBindings = mutableStateListOf<com.lernspace.app.ui.workspace.model.ConnectorBinding>()
     val autoMathGeneratedStrokes = java.util.IdentityHashMap<Stroke, Boolean>()
     val canvasStrokeRenderer = CanvasStrokeRenderer.create(true)
 
@@ -307,7 +307,8 @@ class NotePaneState(
         val strokes: List<Stroke>,
         val textBoxes: List<TextBoxElement>,
         val imageElements: List<ImageElement>,
-        val interactiveModules: List<InteractiveModuleElement> = emptyList()
+        val interactiveModules: List<InteractiveModuleElement> = emptyList(),
+        val connectorBindings: List<com.lernspace.app.ui.workspace.model.ConnectorBinding> = emptyList()
     )
 
     val undoStack = mutableStateListOf<CanvasHistorySnapshot>()
@@ -318,7 +319,8 @@ class NotePaneState(
         strokes = strokes.toList(),
         textBoxes = textBoxes.map { it.copy(isSelected = false) },
         imageElements = imageElements.map { it.copy(isSelected = false) },
-        interactiveModules = interactiveModules.map { it.copy(isSelected = false) }
+        interactiveModules = interactiveModules.map { it.copy(isSelected = false) },
+        connectorBindings = connectorBindings.toList()
     )
 
     fun pushUndoSnapshot(before: CanvasHistorySnapshot = captureSnapshot()) {
@@ -342,7 +344,8 @@ class NotePaneState(
         if (before.strokes != now.strokes ||
             before.textBoxes != now.textBoxes ||
             before.imageElements != now.imageElements ||
-            before.interactiveModules != now.interactiveModules
+            before.interactiveModules != now.interactiveModules ||
+            before.connectorBindings != now.connectorBindings
         ) {
             pushUndoSnapshot(before)
         }
@@ -357,6 +360,8 @@ class NotePaneState(
         imageElements.addAll(snapshot.imageElements.map { it.copy(isSelected = false) })
         interactiveModules.clear()
         interactiveModules.addAll(snapshot.interactiveModules.map { it.copy(isSelected = false) })
+        connectorBindings.clear()
+        connectorBindings.addAll(snapshot.connectorBindings)
         lassoSelection = null
         if (searchHighlightPageIndex == currentPageIndex && searchHighlightBoxes.isNotEmpty()) {
             val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)

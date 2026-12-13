@@ -302,6 +302,9 @@ fun AiAssistantSidePanel(
             try {
                 val history = buildValidChatHistory(setOf(userMessageId, modelMessageId))
                 val isFollowUpChat = history.isNotEmpty() && overrideActionPrompt == null
+                val linkedNotesContext = if (noteId.isNotBlank() && (!isFollowUpChat || overrideActionPrompt != null)) {
+                    com.lernspace.app.data.local.AcademicDatabaseManager.buildLinkedNotesContext(noteId)
+                } else ""
 
                 val effectiveUserPrompt = if (isFollowUpChat) {
                     promptToSend
@@ -310,6 +313,10 @@ fun AiAssistantSidePanel(
                     buildString {
                         append("=== KONTEKS HALAMAN SAAT INI ===\n")
                         append(pageContextText)
+                        if (linkedNotesContext.isNotBlank()) {
+                            append("\n\n")
+                            append(linkedNotesContext)
+                        }
                         append("\n=== PERTANYAAN/INSTRUKSI USER ===\n")
                         append(promptToSend)
                     }
@@ -340,6 +347,10 @@ fun AiAssistantSidePanel(
                         append("Catatan: $noteTitle | Subjek: $subject | Media: $canvasTypeTitle | Halaman: $currentPage/$totalPages\n")
                         if (pageContextText.isNotBlank()) {
                             append(pageContextText)
+                        }
+                        if (linkedNotesContext.isNotBlank()) {
+                            append("\n\n")
+                            append(linkedNotesContext)
                         }
                     }
                     val turnRes = MimoAgentOrchestrator.runTurn(

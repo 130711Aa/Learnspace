@@ -85,6 +85,20 @@ Rangkum seluruh materi pada halaman ini menjadi Executive Summary yang terstrukt
         title = "Buat Flashcards",
         emoji = "🃏",
         defaultPrompt = "Ekstrak 3 sampai 5 kartu tanya-jawab (Flashcards) dari materi di halaman ini. Format output dalam JSON array valid dengan struktur: [{\"front\": \"pertanyaan\", \"back\": \"jawaban\", \"hint\": \"petunjuk singkat\"}]. Selain JSON, sertakan ulasan singkat."
+    ),
+    SYNTHESIZE_CLUSTER(
+        title = "Sintesis Second Brain",
+        emoji = "🧠",
+        defaultPrompt = """
+Sintesis materi dari catatan aktif ini BESERTA seluruh catatan yang terhubung di Second Brain (konteks 1-hop) menjadi satu ringkasan terpadu yang menyambungkan antar-konsep:
+
+### 🧠 SINTESIS LINTAS-CATATAN
+
+1. 🔗 **Peta Hubungan Konsep**: Jelaskan bagaimana konsep di catatan ini terhubung dengan catatan prasyarat/terkaitnya.
+2. 🎯 **Inti Gabungan (Unified Summary)**: Rangkuman menyeluruh yang menggabungkan poin penting dari seluruh cluster catatan terhubung.
+3. 💡 **Insight & Pola Penting**: Hal-hal kunci yang baru terlihat jelas ketika catatan-catatan ini digabungkan.
+        """.trimIndent(),
+        isFeatured = true
     )
 }
 

@@ -23,9 +23,10 @@ import com.lernspace.app.data.local.entity.*
         FlashcardDeckEntity::class,
         FlashcardEntity::class,
         MimoSimulationEntity::class,
-        LearningFolderEntity::class
+        LearningFolderEntity::class,
+        NoteLinkEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class LernspaceDatabase : RoomDatabase() {
@@ -40,6 +41,7 @@ abstract class LernspaceDatabase : RoomDatabase() {
     abstract fun noteDao(): NoteDao
     abstract fun flashcardDao(): FlashcardDao
     abstract fun mimoSimulationDao(): MimoSimulationDao
+    abstract fun noteLinkDao(): NoteLinkDao
 
     companion object {
         @Volatile
@@ -168,6 +170,28 @@ abstract class LernspaceDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `note_links` (
+                        `id` TEXT NOT NULL,
+                        `sourceNoteId` TEXT NOT NULL,
+                        `targetNoteId` TEXT NOT NULL,
+                        `relationType` TEXT NOT NULL DEFAULT 'RELATED',
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`sourceNoteId`) REFERENCES `notes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE,
+                        FOREIGN KEY(`targetNoteId`) REFERENCES `notes`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_links_sourceNoteId` ON `note_links` (`sourceNoteId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_note_links_targetNoteId` ON `note_links` (`targetNoteId`)")
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_note_links_sourceNoteId_targetNoteId` ON `note_links` (`sourceNoteId`, `targetNoteId`)")
+            }
+        }
+
         fun getInstance(context: Context): LernspaceDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -175,7 +199,7 @@ abstract class LernspaceDatabase : RoomDatabase() {
                     LernspaceDatabase::class.java,
                     "lernspace_database"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
                     .fallbackToDestructiveMigrationOnDowngrade(true)
                     .build()
                 INSTANCE = instance
