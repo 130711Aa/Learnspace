@@ -312,7 +312,7 @@ async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64
       model,
       stream: false,
       temperature: 0.0,
-      max_tokens: 2048,
+      max_tokens: isGroq ? 800 : 2048,
       messages: [
         { role: "system", content: OCR_INSTRUCTION },
         {
@@ -463,6 +463,14 @@ async function ocrImageCached(inlineData, requestedModel) {
   }
 
   const providers = [];
+  if (GEMINI_API_KEY) {
+    for (const model of GEMINI_VISION_MODELS) {
+      providers.push({
+        name: `gemini:${model}`,
+        run: () => ocrImageWithGemini(mime, base64Data, model),
+      });
+    }
+  }
   if (GROQ_API_KEY) {
     for (const model of GROQ_VISION_MODELS) {
       providers.push({
@@ -476,14 +484,6 @@ async function ocrImageCached(inlineData, requestedModel) {
       providers.push({
         name: `nvidia:${model}`,
         run: () => ocrImageWithOpenAiCompatible(NVIDIA_BASE_URL, NVIDIA_API_KEY, model, mime, base64Data, false),
-      });
-    }
-  }
-  if (GEMINI_API_KEY) {
-    for (const model of GEMINI_VISION_MODELS) {
-      providers.push({
-        name: `gemini:${model}`,
-        run: () => ocrImageWithGemini(mime, base64Data, model),
       });
     }
   }
@@ -1024,14 +1024,14 @@ const server = http.createServer(async (req, res) => {
   if (req.method === "GET" && reqPath === "/health") {
     const textChain = buildTextCandidates().map((c) => c.name);
     const visionChain = [];
+    if (GEMINI_API_KEY) {
+      for (const model of GEMINI_VISION_MODELS) visionChain.push(`gemini:${model}`);
+    }
     if (GROQ_API_KEY) {
       for (const model of GROQ_VISION_MODELS) visionChain.push(`groq:${model}`);
     }
     if (NVIDIA_API_KEY) {
       for (const model of NVIDIA_VISION_MODELS) visionChain.push(`nvidia:${model}`);
-    }
-    if (GEMINI_API_KEY) {
-      for (const model of GEMINI_VISION_MODELS) visionChain.push(`gemini:${model}`);
     }
 
     const activeCooldowns = {};
