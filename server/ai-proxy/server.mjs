@@ -4,24 +4,100 @@ import http from "node:http";
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "127.0.0.1";
 
+function parseModelList(rawValue, fallbackList) {
+  const items = String(rawValue || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  return items.length > 0 ? items : fallbackList;
+}
+
 const GROQ_BASE_URL = (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
-const GROQ_VISION_MODEL = (process.env.GROQ_VISION_MODEL || "qwen/qwen3.8-27b").trim();
-const GROQ_TEXT_MODEL = (process.env.GROQ_TEXT_MODEL || "openai/gpt-oss-120b").trim();
+const GROQ_VISION_MODELS = parseModelList(
+  process.env.GROQ_VISION_MODELS || process.env.GROQ_VISION_MODEL,
+  ["qwen/qwen3.8-27b"],
+);
+const GROQ_TEXT_MODELS = parseModelList(
+  process.env.GROQ_TEXT_MODELS || process.env.GROQ_TEXT_MODEL,
+  ["openai/gpt-oss-120b", "qwen/qwen3.8-27b"],
+);
 const GROQ_WHISPER_MODEL = (process.env.GROQ_WHISPER_MODEL || "whisper-large-v3-turbo").trim();
-const PREFER_GROQ_TEXT = (process.env.PREFER_GROQ_TEXT || "true").trim().toLowerCase() !== "false";
 const GROQ_MAX_TOKENS = Number(process.env.GROQ_MAX_TOKENS || 3072);
 const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "low").trim();
 const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS || 15000);
 const TEXT_TIMEOUT_MS = Number(process.env.TEXT_TIMEOUT_MS || 25000);
 
-const TOKENROUTER_BASE_URL = (process.env.TOKENROUTER_BASE_URL || "https://api.tokenrouter.com/v1").replace(/\/+$/, "");
-const TOKENROUTER_API_KEY = (process.env.TOKENROUTER_API_KEY || "").trim();
-const TOKENROUTER_TEXT_MODEL = (process.env.TOKENROUTER_TEXT_MODEL || "deepseek/deepseek-v4.1-flash-1017-free").trim();
-const TOKENROUTER_VISION_MODEL = (process.env.TOKENROUTER_VISION_MODEL || "").trim();
+const SAMBANOVA_BASE_URL = (process.env.SAMBANOVA_BASE_URL || "https://api.sambanova.ai/v1").replace(/\/+$/, "");
+const SAMBANOVA_API_KEY = (process.env.SAMBANOVA_API_KEY || "").trim();
+const SAMBANOVA_TEXT_MODELS = parseModelList(
+  process.env.SAMBANOVA_TEXT_MODELS || process.env.SAMBANOVA_TEXT_MODEL,
+  ["Meta-Llama-3.3-70B-Instruct"],
+);
 
 const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
+const GEMINI_TEXT_MODELS = parseModelList(
+  process.env.GEMINI_TEXT_MODELS || process.env.GEMINI_TEXT_MODEL,
+  ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
+);
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
+
+const COOLDOWN_429_MS = Number(process.env.COOLDOWN_429_MS || 60_000);
+const COOLDOWN_5XX_MS = Number(process.env.COOLDOWN_5XX_MS || 15_000);
+const providerCooldowns = new Map(); // providerName -> cooldownUntilMs
+
+function parseRetryAfterMs(retryAfterHeader) {
+  if (!retryAfterHeader) return null;
+  const seconds = Number(retryAfterHeader);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(Math.max(seconds * 1000, 5_000), 300_000);
+  }
+  const dateMs = Date.parse(retryAfterHeader);
+  if (Number.isFinite(dateMs)) {
+    const diff = dateMs - Date.now();
+    if (diff > 0) return Math.min(Math.max(diff, 5_000), 300_000);
+  }
+  return null;
+}
+
+function setProviderCooldown(providerName, status, retryAfterHeader = null) {
+  let durationMs = 0;
+  if (status === 429) {
+    durationMs = parseRetryAfterMs(retryAfterHeader) ?? COOLDOWN_429_MS;
+  } else if (status >= 500 || status === 408) {
+    durationMs = COOLDOWN_5XX_MS;
+  }
+  if (durationMs > 0) {
+    providerCooldowns.set(providerName, Date.now() + durationMs);
+  }
+}
+
+function getCooldownRemainingMs(providerName) {
+  const until = providerCooldowns.get(providerName);
+  if (!until) return 0;
+  const remaining = until - Date.now();
+  if (remaining <= 0) {
+    providerCooldowns.delete(providerName);
+    return 0;
+  }
+  return remaining;
+}
+
+function orderCandidatesByCooldown(candidates) {
+  const ready = [];
+  const cooling = [];
+  for (const c of candidates) {
+    const remaining = getCooldownRemainingMs(c.name);
+    if (remaining === 0) {
+      ready.push(c);
+    } else {
+      cooling.push({ candidate: c, remaining });
+    }
+  }
+  if (ready.length > 0) return ready;
+  cooling.sort((a, b) => a.remaining - b.remaining);
+  return cooling.map((x) => x.candidate);
+}
 
 const RATE_LIMIT_WINDOW_MS = Number(process.env.RATE_LIMIT_WINDOW_MS || 60_000);
 const RATE_LIMIT_MAX_REQUESTS = Number(process.env.RATE_LIMIT_MAX_REQUESTS || 60);
@@ -368,25 +444,13 @@ async function ocrImageCached(inlineData, requestedModel) {
 
   const safeGeminiModel = requestedModel === "gemini-3.5-flash" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
   const providers = [];
-  if (GROQ_API_KEY && GROQ_VISION_MODEL) {
-    providers.push({
-      name: `groq:${GROQ_VISION_MODEL}`,
-      run: () => ocrImageWithOpenAiCompatible(GROQ_BASE_URL, GROQ_API_KEY, GROQ_VISION_MODEL, mime, base64Data, true),
-    });
-  }
-  if (TOKENROUTER_API_KEY && TOKENROUTER_VISION_MODEL) {
-    providers.push({
-      name: `tokenrouter:${TOKENROUTER_VISION_MODEL}`,
-      run: () =>
-        ocrImageWithOpenAiCompatible(
-          TOKENROUTER_BASE_URL,
-          TOKENROUTER_API_KEY,
-          TOKENROUTER_VISION_MODEL,
-          mime,
-          base64Data,
-          false,
-        ),
-    });
+  if (GROQ_API_KEY) {
+    for (const model of GROQ_VISION_MODELS) {
+      providers.push({
+        name: `groq:${model}`,
+        run: () => ocrImageWithOpenAiCompatible(GROQ_BASE_URL, GROQ_API_KEY, model, mime, base64Data, true),
+      });
+    }
   }
   if (GEMINI_API_KEY) {
     providers.push({
@@ -404,7 +468,7 @@ async function ocrImageCached(inlineData, requestedModel) {
   }
 
   let lastErr = null;
-  for (const p of providers) {
+  for (const p of orderCandidatesByCooldown(providers)) {
     try {
       const extracted = await p.run();
       if (extracted) {
@@ -414,7 +478,9 @@ async function ocrImageCached(inlineData, requestedModel) {
       console.warn(`[OCR] provider=${p.name} returned empty text`);
     } catch (err) {
       lastErr = err;
-      console.warn(`[OCR] provider=${p.name} failed: ${err instanceof Error ? err.message : String(err)}`);
+      const status = err instanceof UpstreamHttpError ? err.status : 502;
+      setProviderCooldown(p.name, status);
+      console.warn(`[OCR] provider=${p.name} failed status=${status}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
 
@@ -588,6 +654,7 @@ async function tryOpenAiCompatible({
     return {
       ok: false,
       status: upstream.status,
+      retryAfter: upstream.headers.get("retry-after"),
       errText: errText || JSON.stringify({ error: { message: `Upstream HTTP ${upstream.status}` } }),
     };
   }
@@ -718,73 +785,162 @@ async function tryOpenAiCompatible({
   return { ok: true };
 }
 
-async function handleTextWithFallback({ res, stream, payload, visionProvider = "", startedAt = Date.now() }) {
-  const candidates = [];
-  if (PREFER_GROQ_TEXT) {
-    if (GROQ_API_KEY) {
-      candidates.push({
-        name: `groq:${GROQ_TEXT_MODEL}`,
-        baseUrl: GROQ_BASE_URL,
-        apiKey: GROQ_API_KEY,
-        model: GROQ_TEXT_MODEL,
-        allowThinkingFlag: false,
-        isGroq: true,
-      });
-    }
-    if (TOKENROUTER_API_KEY) {
-      candidates.push({
-        name: `tokenrouter:${TOKENROUTER_TEXT_MODEL}`,
-        baseUrl: TOKENROUTER_BASE_URL,
-        apiKey: TOKENROUTER_API_KEY,
-        model: TOKENROUTER_TEXT_MODEL,
-        allowThinkingFlag: true,
-        isGroq: false,
-      });
-    }
+async function tryGeminiText({ res, model, stream, payload, providerName = "", visionProvider = "" }) {
+  const action = stream ? "streamGenerateContent?alt=sse" : "generateContent";
+  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:${action}`;
+  const headers = {
+    "Content-Type": "application/json; charset=UTF-8",
+    "x-goog-api-key": GEMINI_API_KEY,
+    ...(stream ? { Accept: "text/event-stream" } : {}),
+  };
+
+  const extraHeaders = {
+    ...(providerName ? { "X-AI-Text-Provider": providerName } : {}),
+    ...(visionProvider ? { "X-AI-Vision-Provider": visionProvider } : {}),
+  };
+
+  let upstream;
+  if (stream) {
+    ({ response: upstream } = await fetchWithConnectTimeout(
+      upstreamUrl,
+      { method: "POST", headers, body: JSON.stringify(payload) },
+      TEXT_TIMEOUT_MS,
+    ));
   } else {
-    if (TOKENROUTER_API_KEY) {
-      candidates.push({
-        name: `tokenrouter:${TOKENROUTER_TEXT_MODEL}`,
-        baseUrl: TOKENROUTER_BASE_URL,
-        apiKey: TOKENROUTER_API_KEY,
-        model: TOKENROUTER_TEXT_MODEL,
-        allowThinkingFlag: true,
-        isGroq: false,
-      });
+    upstream = await fetch(upstreamUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(TEXT_TIMEOUT_MS),
+    });
+  }
+
+  if (!upstream.ok) {
+    const errText = await upstream.text();
+    return {
+      ok: false,
+      status: upstream.status,
+      retryAfter: upstream.headers.get("retry-after"),
+      errText: errText || JSON.stringify({ error: { message: `Gemini HTTP ${upstream.status}` } }),
+    };
+  }
+
+  if (stream) {
+    const reader = upstream.body?.getReader();
+    if (!reader) {
+      return {
+        ok: false,
+        status: 502,
+        errText: JSON.stringify({ error: { message: "Empty Gemini stream body" } }),
+      };
     }
-    if (GROQ_API_KEY) {
+    res.writeHead(200, {
+      ...CORS_HEADERS,
+      ...extraHeaders,
+      "Content-Type": "text/event-stream; charset=utf-8",
+      "Cache-Control": "no-cache",
+      Connection: "keep-alive",
+    });
+    const decoder = new TextDecoder();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        if (value) {
+          res.write(decoder.decode(value, { stream: true }));
+        }
+      }
+    } finally {
+      reader.releaseLock();
+      res.end();
+    }
+    return { ok: true };
+  }
+
+  const rawText = await upstream.text();
+  res.writeHead(200, {
+    ...CORS_HEADERS,
+    ...extraHeaders,
+    "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8",
+  });
+  res.end(rawText);
+  return { ok: true };
+}
+
+function buildTextCandidates() {
+  const candidates = [];
+  if (GROQ_API_KEY) {
+    for (const model of GROQ_TEXT_MODELS) {
       candidates.push({
-        name: `groq:${GROQ_TEXT_MODEL}`,
+        name: `groq:${model}`,
+        kind: "openai",
         baseUrl: GROQ_BASE_URL,
         apiKey: GROQ_API_KEY,
-        model: GROQ_TEXT_MODEL,
+        model,
         allowThinkingFlag: false,
         isGroq: true,
       });
     }
   }
+  if (SAMBANOVA_API_KEY) {
+    for (const model of SAMBANOVA_TEXT_MODELS) {
+      candidates.push({
+        name: `sambanova:${model}`,
+        kind: "openai",
+        baseUrl: SAMBANOVA_BASE_URL,
+        apiKey: SAMBANOVA_API_KEY,
+        model,
+        allowThinkingFlag: false,
+        isGroq: false,
+      });
+    }
+  }
+  if (GEMINI_API_KEY) {
+    for (const model of GEMINI_TEXT_MODELS) {
+      candidates.push({
+        name: `gemini:${model}`,
+        kind: "gemini",
+        model,
+      });
+    }
+  }
+  return candidates;
+}
+
+async function handleTextWithFallback({ res, stream, payload, visionProvider = "", startedAt = Date.now() }) {
+  const candidates = buildTextCandidates();
 
   if (candidates.length === 0) {
     return sendJson(res, 500, {
-      error: { message: "No AI text provider configured (GROQ_API_KEY or TOKENROUTER_API_KEY)." },
+      error: { message: "No AI text provider configured (GROQ_API_KEY, SAMBANOVA_API_KEY, or GEMINI_API_KEY)." },
     });
   }
 
   let lastFailure = null;
-  for (const cfg of candidates) {
+  for (const cfg of orderCandidatesByCooldown(candidates)) {
     try {
-      const result = await tryOpenAiCompatible({
-        res,
-        baseUrl: cfg.baseUrl,
-        apiKey: cfg.apiKey,
-        model: cfg.model,
-        stream,
-        payload,
-        allowThinkingFlag: cfg.allowThinkingFlag,
-        isGroq: cfg.isGroq,
-        providerName: cfg.name,
-        visionProvider,
-      });
+      const result =
+        cfg.kind === "gemini"
+          ? await tryGeminiText({
+              res,
+              model: cfg.model,
+              stream,
+              payload,
+              providerName: cfg.name,
+              visionProvider,
+            })
+          : await tryOpenAiCompatible({
+              res,
+              baseUrl: cfg.baseUrl,
+              apiKey: cfg.apiKey,
+              model: cfg.model,
+              stream,
+              payload,
+              allowThinkingFlag: cfg.allowThinkingFlag,
+              isGroq: cfg.isGroq,
+              providerName: cfg.name,
+              visionProvider,
+            });
       if (result.ok) {
         console.log(
           `[AI] ok stream=${stream} text=${cfg.name} vision=${visionProvider || "none"} ms=${Date.now() - startedAt}`,
@@ -792,11 +948,13 @@ async function handleTextWithFallback({ res, stream, payload, visionProvider = "
         return;
       }
       lastFailure = result;
+      setProviderCooldown(cfg.name, result.status, result.retryAfter);
       console.warn(
         `[AI] provider=${cfg.name} failed status=${result.status} msg=${String(result.errText || "").slice(0, 200)}`,
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Upstream request failed";
+      setProviderCooldown(cfg.name, 502);
       lastFailure = {
         status: 502,
         errText: JSON.stringify({ error: { message: msg } }),
@@ -822,22 +980,25 @@ const server = http.createServer(async (req, res) => {
   const reqPath = (req.url || "/").split("?")[0];
 
   if (req.method === "GET" && reqPath === "/health") {
-    const textMode = PREFER_GROQ_TEXT && GROQ_API_KEY
-      ? `groq:${GROQ_TEXT_MODEL} (fallback:${TOKENROUTER_API_KEY ? TOKENROUTER_TEXT_MODEL : "none"})`
-      : TOKENROUTER_API_KEY
-        ? `tokenrouter:${TOKENROUTER_TEXT_MODEL} (fallback:${GROQ_API_KEY ? GROQ_TEXT_MODEL : "none"})`
-        : "unconfigured";
-
+    const textChain = buildTextCandidates().map((c) => c.name);
     const visionChain = [];
-    if (GROQ_API_KEY) visionChain.push(`groq:${GROQ_VISION_MODEL}`);
-    if (TOKENROUTER_API_KEY && TOKENROUTER_VISION_MODEL) visionChain.push(`tokenrouter:${TOKENROUTER_VISION_MODEL}`);
+    if (GROQ_API_KEY) {
+      for (const model of GROQ_VISION_MODELS) visionChain.push(`groq:${model}`);
+    }
     if (GEMINI_API_KEY) visionChain.push("gemini-3.5-flash-lite");
+
+    const activeCooldowns = {};
+    for (const name of [...textChain, ...visionChain]) {
+      const remMs = getCooldownRemainingMs(name);
+      if (remMs > 0) activeCooldowns[name] = Math.ceil(remMs / 1000);
+    }
 
     return sendJson(res, 200, {
       status: "ok",
-      textMode,
+      textMode: textChain.length > 0 ? textChain.join(" -> ") : "unconfigured",
       visionMode: visionChain.length > 0 ? `ocr-cached(${visionChain.join(" -> ")})` : "unconfigured",
       ocrCacheSize: ocrCache.size,
+      cooldownsSec: activeCooldowns,
     });
   }
 
