@@ -496,15 +496,24 @@ async function ocrImageCached(inlineData, requestedModel) {
     );
   }
 
+function isOcrRefusal(text) {
+  const trimmed = String(text || "").trim();
+  if (!trimmed) return true;
+  if (trimmed.length > 260) return false;
+  return /^(i'?m sorry|sorry,?\s+i|i cannot|i can't|i am unable|as an ai|unable to assist|cannot help with that)/i.test(
+    trimmed,
+  );
+}
+
   let lastErr = null;
   for (const p of orderCandidatesByCooldown(providers)) {
     try {
       const extracted = await p.run();
-      if (extracted) {
+      if (extracted && !isOcrRefusal(extracted)) {
         setCachedOcr(hash, extracted);
         return { text: extracted, provider: p.name };
       }
-      console.warn(`[OCR] provider=${p.name} returned empty text`);
+      console.warn(`[OCR] provider=${p.name} returned empty or refusal text: ${String(extracted || "").slice(0, 80)}`);
     } catch (err) {
       lastErr = err;
       const status = err instanceof UpstreamHttpError ? err.status : 502;
