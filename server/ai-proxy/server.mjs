@@ -34,6 +34,10 @@ const NVIDIA_TEXT_MODELS = parseModelList(
   process.env.NVIDIA_TEXT_MODELS || process.env.NVIDIA_TEXT_MODEL,
   ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b"],
 );
+const NVIDIA_VISION_MODELS = parseModelList(
+  process.env.NVIDIA_VISION_MODELS || process.env.NVIDIA_VISION_MODEL,
+  ["nvidia/nemotron-3.5-super-vl-120b-a12b"],
+);
 
 const SAMBANOVA_BASE_URL = (process.env.SAMBANOVA_BASE_URL || "https://api.sambanova.ai/v1").replace(/\/+$/, "");
 const SAMBANOVA_API_KEY = (process.env.SAMBANOVA_API_KEY || "").trim();
@@ -47,10 +51,15 @@ const GEMINI_TEXT_MODELS = parseModelList(
   process.env.GEMINI_TEXT_MODELS || process.env.GEMINI_TEXT_MODEL,
   ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
 );
+const GEMINI_VISION_MODELS = parseModelList(
+  process.env.GEMINI_VISION_MODELS || process.env.GEMINI_VISION_MODEL,
+  ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
+);
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
 const COOLDOWN_429_MS = Number(process.env.COOLDOWN_429_MS || 60_000);
 const COOLDOWN_5XX_MS = Number(process.env.COOLDOWN_5XX_MS || 15_000);
+const COOLDOWN_UNAVAILABLE_MS = Number(process.env.COOLDOWN_UNAVAILABLE_MS || 600_000);
 const providerCooldowns = new Map(); // providerName -> cooldownUntilMs
 
 function parseRetryAfterMs(retryAfterHeader) {
@@ -71,6 +80,8 @@ function setProviderCooldown(providerName, status, retryAfterHeader = null) {
   let durationMs = 0;
   if (status === 429) {
     durationMs = parseRetryAfterMs(retryAfterHeader) ?? COOLDOWN_429_MS;
+  } else if (status === 402 || status === 404) {
+    durationMs = COOLDOWN_UNAVAILABLE_MS;
   } else if (status >= 500 || status === 408) {
     durationMs = COOLDOWN_5XX_MS;
   }
@@ -361,12 +372,14 @@ async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64
   }
 
   const root = await upstream.json();
-  return stripThinkTags(root?.choices?.[0]?.message?.content || "");
+  const msg0 = root?.choices?.[0]?.message;
+  const rawContent = typeof msg0?.content === "string" ? msg0.content : "";
+  const rawReasoning = typeof msg0?.reasoning_content === "string" ? msg0.reasoning_content : "";
+  return stripThinkTags(rawContent) || stripThinkTags(rawReasoning);
 }
 
-async function ocrImageWithGemini(mime, base64Data, requestedModel) {
-  const safeModel = requestedModel === "gemini-3.5-flash" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
-  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent`;
+async function ocrImageWithGemini(mime, base64Data, model) {
+  const upstreamUrl = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
 
   const buildOcrPayload = (withThinkingBudget) => ({
     system_instruction: {
@@ -449,7 +462,6 @@ async function ocrImageCached(inlineData, requestedModel) {
     return { text: cached, provider: "ocr-cache" };
   }
 
-  const safeGeminiModel = requestedModel === "gemini-3.5-flash" ? "gemini-3.5-flash" : "gemini-3.5-flash-lite";
   const providers = [];
   if (GROQ_API_KEY) {
     for (const model of GROQ_VISION_MODELS) {
@@ -459,17 +471,27 @@ async function ocrImageCached(inlineData, requestedModel) {
       });
     }
   }
+  if (NVIDIA_API_KEY) {
+    for (const model of NVIDIA_VISION_MODELS) {
+      providers.push({
+        name: `nvidia:${model}`,
+        run: () => ocrImageWithOpenAiCompatible(NVIDIA_BASE_URL, NVIDIA_API_KEY, model, mime, base64Data, false),
+      });
+    }
+  }
   if (GEMINI_API_KEY) {
-    providers.push({
-      name: `gemini:${safeGeminiModel}`,
-      run: () => ocrImageWithGemini(mime, base64Data, requestedModel),
-    });
+    for (const model of GEMINI_VISION_MODELS) {
+      providers.push({
+        name: `gemini:${model}`,
+        run: () => ocrImageWithGemini(mime, base64Data, model),
+      });
+    }
   }
 
   if (providers.length === 0) {
     throw new UpstreamHttpError(
       503,
-      JSON.stringify({ error: { message: "Belum ada provider Vision (GROQ_API_KEY / GEMINI_API_KEY) yang diatur di server." } }),
+      JSON.stringify({ error: { message: "Belum ada provider Vision (GROQ_API_KEY / NVIDIA_API_KEY / GEMINI_API_KEY) yang diatur di server." } }),
       "No Vision provider configured",
     );
   }
@@ -1005,7 +1027,12 @@ const server = http.createServer(async (req, res) => {
     if (GROQ_API_KEY) {
       for (const model of GROQ_VISION_MODELS) visionChain.push(`groq:${model}`);
     }
-    if (GEMINI_API_KEY) visionChain.push("gemini-3.5-flash-lite");
+    if (NVIDIA_API_KEY) {
+      for (const model of NVIDIA_VISION_MODELS) visionChain.push(`nvidia:${model}`);
+    }
+    if (GEMINI_API_KEY) {
+      for (const model of GEMINI_VISION_MODELS) visionChain.push(`gemini:${model}`);
+    }
 
     const activeCooldowns = {};
     for (const name of [...textChain, ...visionChain]) {
