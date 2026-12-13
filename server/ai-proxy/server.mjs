@@ -28,6 +28,13 @@ const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "l
 const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS || 15000);
 const TEXT_TIMEOUT_MS = Number(process.env.TEXT_TIMEOUT_MS || 25000);
 
+const NVIDIA_BASE_URL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").replace(/\/+$/, "");
+const NVIDIA_API_KEY = (process.env.NVIDIA_API_KEY || "").trim();
+const NVIDIA_TEXT_MODELS = parseModelList(
+  process.env.NVIDIA_TEXT_MODELS || process.env.NVIDIA_TEXT_MODEL,
+  ["nvidia/nemotron-3.5-super-vl-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b"],
+);
+
 const SAMBANOVA_BASE_URL = (process.env.SAMBANOVA_BASE_URL || "https://api.sambanova.ai/v1").replace(/\/+$/, "");
 const SAMBANOVA_API_KEY = (process.env.SAMBANOVA_API_KEY || "").trim();
 const SAMBANOVA_TEXT_MODELS = parseModelList(
@@ -39,6 +46,13 @@ const GEMINI_API_KEY = (process.env.GEMINI_API_KEY || "").trim();
 const GEMINI_TEXT_MODELS = parseModelList(
   process.env.GEMINI_TEXT_MODELS || process.env.GEMINI_TEXT_MODEL,
   ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
+);
+
+const OPENROUTER_BASE_URL = (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
+const OPENROUTER_API_KEY = (process.env.OPENROUTER_API_KEY || "").trim();
+const OPENROUTER_TEXT_MODELS = parseModelList(
+  process.env.OPENROUTER_TEXT_MODELS || process.env.OPENROUTER_TEXT_MODEL,
+  ["openrouter/free"],
 );
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
@@ -882,6 +896,19 @@ function buildTextCandidates() {
       });
     }
   }
+  if (NVIDIA_API_KEY) {
+    for (const model of NVIDIA_TEXT_MODELS) {
+      candidates.push({
+        name: `nvidia:${model}`,
+        kind: "openai",
+        baseUrl: NVIDIA_BASE_URL,
+        apiKey: NVIDIA_API_KEY,
+        model,
+        allowThinkingFlag: false,
+        isGroq: false,
+      });
+    }
+  }
   if (SAMBANOVA_API_KEY) {
     for (const model of SAMBANOVA_TEXT_MODELS) {
       candidates.push({
@@ -901,6 +928,19 @@ function buildTextCandidates() {
         name: `gemini:${model}`,
         kind: "gemini",
         model,
+      });
+    }
+  }
+  if (OPENROUTER_API_KEY) {
+    for (const model of OPENROUTER_TEXT_MODELS) {
+      candidates.push({
+        name: `openrouter:${model}`,
+        kind: "openai",
+        baseUrl: OPENROUTER_BASE_URL,
+        apiKey: OPENROUTER_API_KEY,
+        model,
+        allowThinkingFlag: false,
+        isGroq: false,
       });
     }
   }
