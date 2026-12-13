@@ -26,7 +26,7 @@ const GROQ_WHISPER_MODEL = (process.env.GROQ_WHISPER_MODEL || "whisper-large-v3-
 const GROQ_MAX_TOKENS = Number(process.env.GROQ_MAX_TOKENS || 3072);
 const GROQ_TEXT_REASONING_EFFORT = (process.env.GROQ_TEXT_REASONING_EFFORT || "low").trim();
 const OCR_TIMEOUT_MS = Number(process.env.OCR_TIMEOUT_MS || 15000);
-const TEXT_TIMEOUT_MS = Number(process.env.TEXT_TIMEOUT_MS || 25000);
+const TEXT_TIMEOUT_MS = Number(process.env.TEXT_TIMEOUT_MS || 12000);
 
 const NVIDIA_BASE_URL = (process.env.NVIDIA_BASE_URL || "https://integrate.api.nvidia.com/v1").replace(/\/+$/, "");
 const NVIDIA_API_KEY = (process.env.NVIDIA_API_KEY || "").trim();
@@ -58,7 +58,7 @@ const GEMINI_VISION_MODELS = parseModelList(
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
 const COOLDOWN_429_MS = Number(process.env.COOLDOWN_429_MS || 60_000);
-const COOLDOWN_5XX_MS = Number(process.env.COOLDOWN_5XX_MS || 15_000);
+const COOLDOWN_5XX_MS = Number(process.env.COOLDOWN_5XX_MS || 60_000);
 const COOLDOWN_UNAVAILABLE_MS = Number(process.env.COOLDOWN_UNAVAILABLE_MS || 600_000);
 const providerCooldowns = new Map(); // providerName -> cooldownUntilMs
 
