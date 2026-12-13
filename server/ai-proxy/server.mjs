@@ -47,13 +47,6 @@ const GEMINI_TEXT_MODELS = parseModelList(
   process.env.GEMINI_TEXT_MODELS || process.env.GEMINI_TEXT_MODEL,
   ["gemini-2.5-flash-lite", "gemini-2.5-flash"],
 );
-
-const OPENROUTER_BASE_URL = (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").replace(/\/+$/, "");
-const OPENROUTER_API_KEY = (process.env.OPENROUTER_API_KEY || "").trim();
-const OPENROUTER_TEXT_MODELS = parseModelList(
-  process.env.OPENROUTER_TEXT_MODELS || process.env.OPENROUTER_TEXT_MODEL,
-  ["openrouter/free"],
-);
 const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
 
 const COOLDOWN_429_MS = Number(process.env.COOLDOWN_429_MS || 60_000);
@@ -928,19 +921,6 @@ function buildTextCandidates() {
         name: `gemini:${model}`,
         kind: "gemini",
         model,
-      });
-    }
-  }
-  if (OPENROUTER_API_KEY) {
-    for (const model of OPENROUTER_TEXT_MODELS) {
-      candidates.push({
-        name: `openrouter:${model}`,
-        kind: "openai",
-        baseUrl: OPENROUTER_BASE_URL,
-        apiKey: OPENROUTER_API_KEY,
-        model,
-        allowThinkingFlag: false,
-        isGroq: false,
       });
     }
   }
