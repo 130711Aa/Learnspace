@@ -3,22 +3,18 @@ package com.lernspace.app.ui.workspace.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
@@ -33,6 +29,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.input.pointer.pointerInput
@@ -65,8 +62,81 @@ private data class GraphNodeLayout(
 private data class SuggestedLinkCandidate(
     val note: NoteUiModel,
     val reason: String,
+    val suggestedRelation: NoteLinkRelationType,
     val score: Int
 )
+
+private val EXAMPLE_RELATION_KEYWORDS = setOf(
+    "contoh", "latihan", "soal", "ulhar", "uts", "uas", "kuis", "quiz",
+    "praktik", "studi kasus", "kasus", "example", "exercise", "pembahasan", "drilling", "tugas"
+)
+
+private val PREREQ_RELATION_KEYWORDS = setOf(
+    "dasar", "pengantar", "intro", "konsep", "definisi", "teori",
+    "materi", "rangkuman", "ringkasan", "fundamental", "basic", "pendahuluan"
+)
+
+private val ADVANCED_RELATION_KEYWORDS = setOf(
+    "lanjutan", "lanjut", "advanced", "aplikasi", "penerapan",
+    "pendalaman", "eksplorasi", "kompleks"
+)
+
+private val CHAPTER_ORDER_REGEX = Regex(
+    """\b(?:bab|bagian|part|pertemuan|modul|chapter|sesi|minggu|week|unit|materi)\s*(\d+)\b"""
+)
+
+private fun containsAnyKeyword(text: String, keywords: Set<String>): Boolean =
+    keywords.any { kw -> text.contains(kw) }
+
+private fun extractOrderNumber(text: String): Int? =
+    CHAPTER_ORDER_REGEX.find(text)?.groupValues?.getOrNull(1)?.toIntOrNull()
+
+private fun inferSuggestedRelation(
+    currentNote: NoteUiModel,
+    candidate: NoteUiModel
+): NoteLinkRelationType {
+    val curTitle = currentNote.title.lowercase()
+    val candTitle = candidate.title.lowercase()
+    val candText = "$candTitle ${candidate.snippet.lowercase()}"
+
+    val candTitleIsExample = containsAnyKeyword(candTitle, EXAMPLE_RELATION_KEYWORDS)
+    val curTitleIsExample = containsAnyKeyword(curTitle, EXAMPLE_RELATION_KEYWORDS)
+
+    if (candTitleIsExample && !curTitleIsExample) {
+        return NoteLinkRelationType.EXAMPLE_OF
+    }
+    if (curTitleIsExample && !candTitleIsExample) {
+        return NoteLinkRelationType.PREREQUISITE
+    }
+
+    val curNum = extractOrderNumber(curTitle)
+    val candNum = extractOrderNumber(candTitle)
+    if (curNum != null && candNum != null && curNum != candNum) {
+        return if (candNum < curNum) NoteLinkRelationType.PREREQUISITE else NoteLinkRelationType.BUILDS_ON
+    }
+
+    if (containsAnyKeyword(candText, PREREQ_RELATION_KEYWORDS) && !curTitleIsExample) {
+        return NoteLinkRelationType.PREREQUISITE
+    }
+    if (containsAnyKeyword(candText, ADVANCED_RELATION_KEYWORDS)) {
+        return NoteLinkRelationType.BUILDS_ON
+    }
+    if (containsAnyKeyword(candText, EXAMPLE_RELATION_KEYWORDS)) {
+        return NoteLinkRelationType.EXAMPLE_OF
+    }
+    return NoteLinkRelationType.RELATED
+}
+
+@Composable
+private fun relationTintColor(relation: NoteLinkRelationType): Color {
+    val isDark = LocalIsDarkTheme.current
+    return when (relation) {
+        NoteLinkRelationType.RELATED -> if (isDark) Color(0xFF94A3B8) else Color(0xFF475569)
+        NoteLinkRelationType.PREREQUISITE -> if (isDark) Color(0xFFCBB08C) else Color(0xFF7C5D3B)
+        NoteLinkRelationType.BUILDS_ON -> if (isDark) Color(0xFF8AB5AC) else Color(0xFF2F5E55)
+        NoteLinkRelationType.EXAMPLE_OF -> if (isDark) Color(0xFF93AFC9) else Color(0xFF3E566E)
+    }
+}
 
 private val STOP_WORDS = setOf(
     "dan", "yang", "untuk", "dari", "pada", "dengan", "atau", "ini", "itu", "ada",
@@ -165,12 +235,21 @@ fun SecondBrainSidePanel(
                 }
 
                 if (score >= 2) {
-                    SuggestedLinkCandidate(cand, reasons.firstOrNull() ?: "Berkaitan", score)
+                    SuggestedLinkCandidate(
+                        note = cand,
+                        reason = reasons.firstOrNull() ?: "Berkaitan",
+                        suggestedRelation = inferSuggestedRelation(currentNote, cand),
+                        score = score
+                    )
                 } else null
             }
             .sortedByDescending { it.score }
             .take(3)
             .toList()
+    }
+
+    val suggestionRelationOverrides = remember(currentNote.id) {
+        mutableStateMapOf<String, NoteLinkRelationType>()
     }
 
     val candidateNotes = remember(allNotes.size, allNotes.toList(), linkedNoteIds, searchQuery) {
@@ -184,92 +263,72 @@ fun SecondBrainSidePanel(
         }.take(24)
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val invertedTextColor = if (isDark) Color.Black else Color.White
+
     Surface(
-        color = Color.White,
-        border = BorderStroke(1.dp, LernspaceBorder),
+        color = LernspaceSurfaceCard,
         modifier = modifier.fillMaxSize()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Header
+            // Slim Header
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LernspaceSurfaceLow)
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(32.dp)
-                            .clip(RoundedCornerShape(9.dp))
-                            .background(AccentBlue.copy(alpha = 0.12f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Filled.Hub, null, tint = AccentBlue, modifier = Modifier.size(18.dp))
-                    }
-                    Column {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                "Second Brain",
-                                fontSize = 14.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = LernspaceDark
-                            )
-                            Surface(
-                                shape = CircleShape,
-                                color = AccentBlue.copy(alpha = 0.1f)
-                            ) {
-                                Text(
-                                    "${outgoingLinks.size + incomingLinks.size} koneksi",
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = AccentBlue,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                        Text(
-                            currentNote.title,
-                            fontSize = 11.5.sp,
-                            color = LernspaceTextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.Hub,
+                        contentDescription = null,
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "Second Brain",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LernspaceDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     if (outgoingLinks.isNotEmpty() || incomingLinks.isNotEmpty()) {
                         Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFF7C3AED),
-                            modifier = Modifier.clickable {
-                                onSynthesizeClusterWithAi()
-                            }
+                            shape = RoundedCornerShape(6.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(0.5.dp, LernspaceBorder),
+                            modifier = Modifier
+                                .padding(end = 4.dp)
+                                .clickable { onSynthesizeClusterWithAi() }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Filled.AutoAwesome, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = LernspaceDark,
+                                    modifier = Modifier.size(13.dp)
+                                )
                                 Text(
-                                    "Sintesis",
+                                    text = "Sintesis",
                                     fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    fontWeight = FontWeight.Medium,
+                                    color = LernspaceDark
                                 )
                             }
                         }
@@ -279,65 +338,67 @@ fun SecondBrainSidePanel(
                             imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
                             contentDescription = if (isExpanded) "Perkecil Panel" else "Perbesar Panel",
                             tint = LernspaceTextSecondary,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                     }
                     IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Filled.Close, "Tutup", tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Tutup",
+                            tint = LernspaceTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
 
-            // Tab Bar
+            // Minimal Underline Tab Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 listOf("Koneksi & Backlinks", "Peta Network").forEachIndexed { idx, label ->
                     val selected = activeTab == idx
-                    Surface(
-                        shape = RoundedCornerShape(9.dp),
-                        color = if (selected) AccentBlue else LernspaceSurfaceLow,
-                        border = if (selected) null else BorderStroke(1.dp, LernspaceBorder),
-                        modifier = Modifier.clickable { activeTab = idx }
+                    Column(
+                        modifier = Modifier
+                            .width(IntrinsicSize.Max)
+                            .clickable { activeTab = idx }
                     ) {
                         Text(
                             text = label,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (selected) Color.White else LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) LernspaceDark else LernspaceTextSecondary,
+                            modifier = Modifier.padding(vertical = 7.dp)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .background(if (selected) LernspaceDark else Color.Transparent)
                         )
                     }
                 }
             }
 
-            HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.7f))
+            HorizontalDivider(thickness = 0.5.dp, color = LernspaceBorder)
 
             if (activeTab == 0) {
-                // Tab 1: Links & Backlinks + Quick Linker
+                // Tab 1: Flat Links & Backlinks + Quick Linker (Card-free)
                 LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp),
-                    contentPadding = PaddingValues(vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(vertical = 10.dp)
                 ) {
                     if (outgoingLinks.isNotEmpty()) {
                         item {
-                            Text(
-                                "Terhubung Ke (${outgoingLinks.size})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = LernspaceTextSecondary
-                            )
+                            SectionHeaderLabel(text = "TERHUBUNG KE · ${outgoingLinks.size}")
                         }
-                        items(outgoingLinks, key = { it.id }) { link ->
+                        itemsIndexed(outgoingLinks, key = { _, link -> link.id }) { index, link ->
                             val target = notesById[link.targetNoteId]
                             if (target != null) {
-                                LinkedNoteCard(
+                                LinkedNoteRow(
                                     note = target,
                                     relation = NoteLinkRelationType.fromString(link.relationType),
                                     directionHint = "→",
@@ -348,24 +409,24 @@ fun SecondBrainSidePanel(
                                     },
                                     onUnlink = { AcademicDatabaseManager.removeNoteLink(link.id) }
                                 )
+                                if (index < outgoingLinks.lastIndex) {
+                                    HairlineRowDivider()
+                                }
                             }
                         }
                     }
 
                     if (incomingLinks.isNotEmpty()) {
                         item {
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "Direferensikan Oleh / Backlinks (${incomingLinks.size})",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = LernspaceTextSecondary
+                            SectionHeaderLabel(
+                                text = "BACKLINKS · ${incomingLinks.size}",
+                                topPadding = if (outgoingLinks.isNotEmpty()) 14.dp else 4.dp
                             )
                         }
-                        items(incomingLinks, key = { it.id }) { link ->
+                        itemsIndexed(incomingLinks, key = { _, link -> link.id }) { index, link ->
                             val source = notesById[link.sourceNoteId]
                             if (source != null) {
-                                LinkedNoteCard(
+                                LinkedNoteRow(
                                     note = source,
                                     relation = NoteLinkRelationType.fromString(link.relationType),
                                     directionHint = "←",
@@ -376,215 +437,297 @@ fun SecondBrainSidePanel(
                                     },
                                     onUnlink = { AcademicDatabaseManager.removeNoteLink(link.id) }
                                 )
+                                if (index < incomingLinks.lastIndex) {
+                                    HairlineRowDivider()
+                                }
                             }
                         }
                     }
 
                     if (suggestedLinks.isNotEmpty() && searchQuery.isBlank()) {
                         item {
-                            Spacer(Modifier.height(4.dp))
                             Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        start = 14.dp,
+                                        end = 14.dp,
+                                        top = if (outgoingLinks.isNotEmpty() || incomingLinks.isNotEmpty()) 14.dp else 4.dp,
+                                        bottom = 4.dp
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Filled.AutoAwesome, null, tint = Color(0xFF7C3AED), modifier = Modifier.size(14.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(12.dp)
+                                )
                                 Text(
-                                    "Saran Tautan",
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LernspaceDark
+                                    text = "SARAN TAUTAN",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.6.sp,
+                                    color = LernspaceTextSecondary
                                 )
                             }
                         }
-                        items(suggestedLinks, key = { "suggest_${it.note.id}" }) { suggestion ->
+                        itemsIndexed(suggestedLinks, key = { _, it -> "suggest_${it.note.id}" }) { index, suggestion ->
                             val cand = suggestion.note
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFF5F3FF),
-                                border = BorderStroke(1.dp, Color(0xFFDDD6FE)),
-                                modifier = Modifier.fillMaxWidth()
+                            val effectiveRelation = suggestionRelationOverrides[cand.id] ?: suggestion.suggestedRelation
+                            val relTint = relationTintColor(effectiveRelation)
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cand.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = LernspaceDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(4.dp))
+                                                .background(relTint.copy(alpha = if (isDark) 0.16f else 0.09f))
+                                                .clickable {
+                                                    val entries = NoteLinkRelationType.entries
+                                                    val nextIdx = (entries.indexOf(effectiveRelation) + 1) % entries.size
+                                                    suggestionRelationOverrides[cand.id] = entries[nextIdx]
+                                                }
+                                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                        ) {
+                                            Text(
+                                                text = effectiveRelation.label,
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = relTint
+                                            )
+                                        }
                                         Text(
-                                            cand.title,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = LernspaceDark,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            suggestion.reason,
+                                            text = "· ${suggestion.reason}",
                                             fontSize = 10.5.sp,
-                                            color = Color(0xFF6D28D9),
+                                            color = LernspaceTextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color(0xFF7C3AED),
-                                        modifier = Modifier.clickable {
+                                }
+
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(LernspaceSurfaceLow)
+                                        .clickable {
                                             AcademicDatabaseManager.addNoteLink(
                                                 sourceNoteId = currentNote.id,
                                                 targetNoteId = cand.id,
-                                                relationType = selectedRelation
+                                                relationType = effectiveRelation
                                             )
+                                            suggestionRelationOverrides.remove(cand.id)
                                         }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(Icons.Filled.AddLink, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                                            Text(
-                                                "Tautkan",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = Color.White
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.AddLink,
+                                            contentDescription = null,
+                                            tint = LernspaceDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Tautkan",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = LernspaceDark
+                                        )
                                     }
                                 }
+                            }
+                            if (index < suggestedLinks.lastIndex) {
+                                HairlineRowDivider()
                             }
                         }
                     }
 
                     item {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "Hubungkan dengan Note Lain",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = LernspaceDark
+                        SectionHeaderLabel(
+                            text = "HUBUNGKAN NOTE LAIN",
+                            topPadding = if (outgoingLinks.isNotEmpty() || incomingLinks.isNotEmpty() || (suggestedLinks.isNotEmpty() && searchQuery.isBlank())) 16.dp else 4.dp
                         )
-                        Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
+                                .horizontalScroll(rememberScrollState())
+                                .padding(horizontal = 14.dp, vertical = 4.dp),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             NoteLinkRelationType.entries.forEach { rel ->
                                 val isSel = selectedRelation == rel
                                 Surface(
-                                    shape = CircleShape,
-                                    color = if (isSel) AccentBlue.copy(alpha = 0.14f) else LernspaceSurfaceLow,
-                                    border = BorderStroke(1.dp, if (isSel) AccentBlue else LernspaceBorder),
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isSel) LernspaceDark else Color.Transparent,
+                                    border = if (isSel) null else BorderStroke(0.5.dp, LernspaceBorder),
                                     modifier = Modifier.clickable { selectedRelation = rel }
                                 ) {
                                     Text(
                                         text = rel.label,
                                         fontSize = 11.sp,
-                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSel) AccentBlue else LernspaceTextSecondary,
+                                        fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSel) invertedTextColor else LernspaceTextSecondary,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                     )
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = LernspaceSurfaceLow,
-                            border = BorderStroke(1.dp, LernspaceBorder),
-                            modifier = Modifier.fillMaxWidth()
+                        Spacer(Modifier.height(6.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(LernspaceSurfaceLow)
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Filled.Search, null, tint = LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = null,
+                                    tint = LernspaceTextSecondary,
+                                    modifier = Modifier.size(15.dp)
+                                )
                                 BasicTextField(
                                     value = searchQuery,
                                     onValueChange = { searchQuery = it },
                                     singleLine = true,
+                                    cursorBrush = SolidColor(LernspaceDark),
                                     textStyle = TextStyle(fontSize = 12.5.sp, color = LernspaceDark),
                                     modifier = Modifier.weight(1f),
                                     decorationBox = { inner ->
                                         if (searchQuery.isEmpty()) {
-                                            Text("Cari judul atau mata kuliah...", fontSize = 12.5.sp, color = LernspaceTextSecondary)
+                                            Text(
+                                                text = "Cari judul atau mata kuliah...",
+                                                fontSize = 12.5.sp,
+                                                color = LernspaceTextSecondary
+                                            )
                                         }
                                         inner()
                                     }
                                 )
+                                if (searchQuery.isNotEmpty()) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Hapus pencarian",
+                                        tint = LernspaceTextSecondary,
+                                        modifier = Modifier
+                                            .size(14.dp)
+                                            .clickable { searchQuery = "" }
+                                    )
+                                }
                             }
                         }
+                        Spacer(Modifier.height(4.dp))
                     }
 
                     if (candidateNotes.isEmpty()) {
                         item {
                             Text(
-                                "Tidak ada note lain yang cocok.",
+                                text = "Tidak ada note lain yang cocok.",
                                 fontSize = 12.sp,
                                 color = LernspaceTextSecondary,
-                                modifier = Modifier.padding(vertical = 8.dp)
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                             )
                         }
                     } else {
-                        items(candidateNotes, key = { it.id }) { cand ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color.White,
-                                border = BorderStroke(1.dp, LernspaceBorder),
-                                modifier = Modifier.fillMaxWidth()
+                        itemsIndexed(candidateNotes, key = { _, it -> it.id }) { index, cand ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                Column(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = cand.title,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = LernspaceDark,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (cand.subject.isNotBlank()) {
                                         Text(
-                                            cand.title,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = LernspaceDark,
+                                            text = cand.subject,
+                                            fontSize = 11.sp,
+                                            color = LernspaceTextSecondary,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        if (cand.subject.isNotBlank()) {
-                                            Text(
-                                                cand.subject,
-                                                fontSize = 11.sp,
-                                                color = LernspaceTextSecondary,
-                                                maxLines = 1
-                                            )
-                                        }
                                     }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = AccentBlue.copy(alpha = 0.1f),
-                                        modifier = Modifier.clickable {
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(LernspaceSurfaceLow)
+                                        .clickable {
                                             AcademicDatabaseManager.addNoteLink(
                                                 sourceNoteId = currentNote.id,
                                                 targetNoteId = cand.id,
                                                 relationType = selectedRelation
                                             )
                                         }
+                                        .padding(horizontal = 9.dp, vertical = 5.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            Icon(Icons.Filled.AddLink, null, tint = AccentBlue, modifier = Modifier.size(14.dp))
-                                            Text(
-                                                "Hubungkan",
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = AccentBlue
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Filled.AddLink,
+                                            contentDescription = null,
+                                            tint = LernspaceDark,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = "Hubungkan",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = LernspaceDark
+                                        )
                                     }
                                 }
+                            }
+                            if (index < candidateNotes.lastIndex) {
+                                HairlineRowDivider()
                             }
                         }
                     }
@@ -608,7 +751,31 @@ fun SecondBrainSidePanel(
 }
 
 @Composable
-private fun LinkedNoteCard(
+private fun SectionHeaderLabel(
+    text: String,
+    topPadding: androidx.compose.ui.unit.Dp = 4.dp
+) {
+    Text(
+        text = text,
+        fontSize = 10.5.sp,
+        fontWeight = FontWeight.SemiBold,
+        letterSpacing = 0.6.sp,
+        color = LernspaceTextSecondary,
+        modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = topPadding, bottom = 4.dp)
+    )
+}
+
+@Composable
+private fun HairlineRowDivider() {
+    HorizontalDivider(
+        thickness = 0.5.dp,
+        color = LernspaceBorder.copy(alpha = 0.6f),
+        modifier = Modifier.padding(horizontal = 14.dp)
+    )
+}
+
+@Composable
+private fun LinkedNoteRow(
     note: NoteUiModel,
     relation: NoteLinkRelationType,
     directionHint: String,
@@ -616,65 +783,87 @@ private fun LinkedNoteCard(
     onSplit: () -> Unit,
     onUnlink: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = LernspaceSurfaceLow,
-        border = BorderStroke(1.dp, LernspaceBorder),
-        modifier = Modifier.fillMaxWidth()
+    val isDark = LocalIsDarkTheme.current
+    val relTint = relationTintColor(relation)
+    val unlinkTint = if (isDark) Color(0xFFCF8A8A) else Color(0xFF9B4D4D)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .padding(horizontal = 14.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Text(
+                text = note.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = LernspaceDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(relTint.copy(alpha = if (isDark) 0.16f else 0.09f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = AccentBlue.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            "$directionHint ${relation.label}",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = AccentBlue,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
                     Text(
-                        note.title,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = LernspaceDark,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        text = "$directionHint ${relation.label}",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = relTint
                     )
                 }
                 if (note.subject.isNotBlank()) {
                     Text(
-                        note.subject,
-                        fontSize = 11.sp,
+                        text = "· ${note.subject}",
+                        fontSize = 10.5.sp,
                         color = LernspaceTextSecondary,
-                        modifier = Modifier.padding(top = 2.dp)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                IconButton(onClick = onSplit, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Filled.VerticalSplit, "Buka Split", tint = AccentBlue, modifier = Modifier.size(16.dp))
-                }
-                IconButton(onClick = onOpen, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.AutoMirrored.Filled.OpenInNew, "Buka Note", tint = LernspaceDark, modifier = Modifier.size(16.dp))
-                }
-                IconButton(onClick = onUnlink, modifier = Modifier.size(30.dp)) {
-                    Icon(Icons.Filled.LinkOff, "Putus Koneksi", tint = Color(0xFFEF4444), modifier = Modifier.size(16.dp))
-                }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            IconButton(onClick = onSplit, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.VerticalSplit,
+                    contentDescription = "Buka Split",
+                    tint = LernspaceTextSecondary,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            IconButton(onClick = onOpen, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                    contentDescription = "Buka Note",
+                    tint = LernspaceDark,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            IconButton(onClick = onUnlink, modifier = Modifier.size(28.dp)) {
+                Icon(
+                    imageVector = Icons.Filled.LinkOff,
+                    contentDescription = "Putus Koneksi",
+                    tint = unlinkTint,
+                    modifier = Modifier.size(15.dp)
+                )
             }
         }
     }
@@ -830,8 +1019,14 @@ private fun SecondBrainGraphCanvas(
     val visibleById = remember(visibleNotes) { visibleNotes.associateBy { it.id } }
     val curZoom by rememberUpdatedState(zoom)
     val curPan by rememberUpdatedState(pan)
+    val isDark = LocalIsDarkTheme.current
     val labelColor = LernspaceDark
-    val bgColor = LernspaceSurfaceLow
+    val bgColor = LernspaceSurface
+    val activeNodeColor = LernspaceDark
+    val selectedNodeColor = if (isDark) Color(0xFF8AB5AC) else Color(0xFF2F5E55)
+    val focusedEdgeColor = LernspaceDark.copy(alpha = 0.8f)
+    val mutedEdgeColor = Color(0xFF64748B).copy(alpha = 0.45f)
+    val dimmedEdgeColor = Color(0xFF94A3B8).copy(alpha = 0.14f)
 
     Box(modifier = modifier.background(bgColor)) {
         Canvas(
@@ -929,9 +1124,9 @@ private fun SecondBrainGraphCanvas(
                 val isDimmed = selectedNodeId != null && !isFocused
 
                 val edgeColor = when {
-                    isFocused -> AccentBlue.copy(alpha = 0.9f)
-                    isDimmed -> Color(0xFF94A3B8).copy(alpha = 0.14f)
-                    else -> Color(0xFF64748B).copy(alpha = 0.55f)
+                    isFocused -> focusedEdgeColor
+                    isDimmed -> dimmedEdgeColor
+                    else -> mutedEdgeColor
                 }
                 val strokeW = if (isFocused) 1.8.dp.toPx() else 1.1.dp.toPx()
 
@@ -970,17 +1165,17 @@ private fun SecondBrainGraphCanvas(
                 val radius = (5.5f + minOf(8.5f, deg * 2.0f)).dp.toPx() * zoom.coerceIn(0.65f, 1.35f)
 
                 if (isCurrent || isSelected) {
-                    val glowColor = if (isCurrent) AccentBlue else Color(0xFF7C3AED)
+                    val glowColor = if (isCurrent) activeNodeColor else selectedNodeColor
                     drawCircle(
-                        color = glowColor.copy(alpha = 0.2f),
+                        color = glowColor.copy(alpha = 0.16f),
                         radius = radius + 6.dp.toPx(),
                         center = p
                     )
                 }
 
                 val dotColor = when {
-                    isCurrent -> AccentBlue
-                    isSelected -> Color(0xFF7C3AED)
+                    isCurrent -> activeNodeColor
+                    isSelected -> selectedNodeColor
                     deg >= 2 -> labelColor
                     else -> Color(0xFF94A3B8)
                 }.copy(alpha = if (isDimmed) 0.25f else 1f)
