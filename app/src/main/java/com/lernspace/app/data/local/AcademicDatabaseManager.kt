@@ -1093,15 +1093,24 @@ object AcademicDatabaseManager {
 
     /**
      * Builds a concise Graph-RAG context string from 1-hop connected notes (both outgoing and backlinks).
-     * Loads lightweight text/document excerpts from RAM or disk without mutating LRU note cache.
+     * Reads local text/documents/transcripts/OCR cache first, and automatically scans up to 2 uncached
+     * canvas/handwritten/PDF pages on demand (persisting to NotePageOcrCache for 0-token reuse).
      */
-    suspend fun buildLinkedNotesContext(noteId: String, maxNeighbors: Int = 5): String {
+    suspend fun buildLinkedNotesContext(
+        context: Context,
+        noteId: String,
+        maxNeighbors: Int = 5
+    ): String {
         val links = AcademicWorkspaceState.noteLinks.filter {
             it.sourceNoteId == noteId || it.targetNoteId == noteId
         }
         if (links.isEmpty()) return ""
 
         val notesById = AcademicWorkspaceState.notes.associateBy { it.id }
+        var autoScannedCount = 0
+        val maxAutoScans = 1
+        var strokeRenderer: androidx.ink.rendering.android.canvas.CanvasStrokeRenderer? = null
+
         val entries = links.take(maxNeighbors).mapNotNull { link ->
             val isOutgoing = link.sourceNoteId == noteId
             val neighborId = if (isOutgoing) link.targetNoteId else link.sourceNoteId
@@ -1113,33 +1122,93 @@ object AcademicDatabaseManager {
                 "Direferensikan oleh (${rel.label})"
             }
 
-            val excerpt = withContext(Dispatchers.IO) {
-                val docText = neighbor.documentContent?.takeIf { it.isNotBlank() }
-                    ?: storageManager?.loadNoteWithMeta(neighbor.id)?.documentContent
-                if (!docText.isNullOrBlank()) {
-                    docText.replace(Regex("<[^>]+>"), " ").replace(Regex("\\s+"), " ").trim().take(650)
+            val (excerpt, totalPages) = withContext(Dispatchers.IO) {
+                val (localDigest, sources) = com.lernspace.app.core.ai.agent.NotePageOcrCache
+                    .buildLocalNoteTextDigest(context, neighbor, maxChars = 900)
+                val pages = if (neighbor.isContentLoaded && neighbor.pages.isNotEmpty()) {
+                    neighbor.pages
                 } else {
-                    val pages = if (neighbor.isContentLoaded && neighbor.pages.isNotEmpty()) {
-                        neighbor.pages
-                    } else {
-                        storageManager?.loadNoteWithMeta(neighbor.id)?.pages.orEmpty()
+                    storageManager?.loadNotePages(neighbor.id)
+                        ?: NoteStorageManager(context).loadNotePages(neighbor.id)
+                        ?: neighbor.pages
+                }
+                val pageCount = pages.size.coerceAtLeast(1)
+
+                val hasRichContent = sources.any { it != "Cuplikan" }
+                if (hasRichContent) {
+                    return@withContext localDigest.take(900) to pageCount
+                }
+
+                // No cached text/OCR yet — if this is a canvas/handwritten/PDF note, scan 1st non-empty page on demand
+                val isPdf = neighbor.canvasType == NoteCanvasType.PDF_DOCUMENT && !neighbor.pdfUri.isNullOrBlank()
+                val firstContentIdx = pages.indexOfFirst { page ->
+                    isPdf || page.strokes.isNotEmpty() || page.imageElements.isNotEmpty() || page.textBoxes.isNotEmpty()
+                }
+
+                if (firstContentIdx != -1 && autoScannedCount < maxAutoScans) {
+                    val targetPage = pages[firstContentIdx]
+                    val inkSig = com.lernspace.app.core.ai.HandwrittenNoteRecognizer.computeInkSignature(targetPage.strokes)
+                    val cached = com.lernspace.app.core.ai.agent.NotePageOcrCache
+                        .getCachedPageOcr(context, neighbor.id, targetPage.id, inkSig)
+                    if (!cached.isNullOrBlank()) {
+                        return@withContext "[Hal ${firstContentIdx + 1}]: ${cached.take(850)}" to pageCount
                     }
-                    val textBoxContent = pages.flatMap { it.textBoxes }
-                        .joinToString(" | ") { it.text.trim() }
-                        .trim()
-                    when {
-                        textBoxContent.isNotBlank() -> textBoxContent.take(650)
-                        neighbor.snippet.isNotBlank() -> neighbor.snippet.take(300)
-                        else -> "(Catatan kanvas / tulisan tangan)"
+
+                    if (strokeRenderer == null) {
+                        strokeRenderer = withContext(Dispatchers.Main) {
+                            androidx.ink.rendering.android.canvas.CanvasStrokeRenderer.create()
+                        }
+                    }
+                    val bmp = com.lernspace.app.ui.workspace.ai.PageCaptureHelper.captureStoredPageBitmap(
+                        context = context,
+                        note = neighbor,
+                        pageIdx = firstContentIdx,
+                        page = targetPage,
+                        strokeRenderer = strokeRenderer,
+                        targetWidth = 768
+                    )
+                    if (bmp != null) {
+                        autoScannedCount++
+                        val textOut = try {
+                            val cloudRes = com.lernspace.app.core.ai.GeminiApiClient.generateTextFromImages(
+                                systemPrompt = "Ekstrak dan transkripsikan seluruh isi halaman catatan belajar ini secara akurat (tulisan tangan, rumus Matematika/Kimia/Fisika, dan keterangan diagram) ke teks ringkas dalam Bahasa Indonesia.",
+                                userPrompt = "Catat isi halaman ${firstContentIdx + 1} dari \"${neighbor.title}\" (${neighbor.subject}).",
+                                imageBitmaps = listOf(bmp),
+                                jpegQuality = 72,
+                                readTimeoutMs = 20_000,
+                                retryOnRateLimit = false
+                            )
+                            val cloudText = cloudRes.getOrNull()?.trim().orEmpty()
+                            if (cloudText.isNotBlank() && !com.lernspace.app.core.ai.agent.NotePageOcrCache.isInvalidOcrText(cloudText)) {
+                                cloudText
+                            } else {
+                                com.lernspace.app.core.ai.HandwrittenNoteRecognizer.recognizeSinglePageOnDevice(targetPage, bmp)
+                            }
+                        } finally {
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                        if (textOut.isNotBlank() && !com.lernspace.app.core.ai.agent.NotePageOcrCache.isInvalidOcrText(textOut)) {
+                            com.lernspace.app.core.ai.agent.NotePageOcrCache.savePageOcr(
+                                context, neighbor.id, targetPage.id, inkSig, textOut
+                            )
+                            return@withContext "[Hal ${firstContentIdx + 1} (Hasil Scan Kanvas)]: ${textOut.take(850)}" to pageCount
+                        }
                     }
                 }
+
+                val fallback = when {
+                    neighbor.snippet.isNotBlank() -> neighbor.snippet.take(300)
+                    else -> "(Catatan kanvas / tulisan tangan — belum di-scan, gunakan tool scan_note_pages jika perlu membaca detailnya)"
+                }
+                fallback to pageCount
             }
 
             buildString {
                 append("• [").append(directionLabel).append("] ")
                 append(neighbor.title)
                 if (neighbor.subject.isNotBlank()) append(" (${neighbor.subject})")
-                append("\n  Ringkasan/Isi: ").append(excerpt)
+                append(" [noteId: ").append(neighbor.id).append(", totalHal: ").append(totalPages).append("]")
+                append("\n  Ringkasan/Isi:\n  ").append(excerpt.replace("\n", "\n  "))
             }
         }
 

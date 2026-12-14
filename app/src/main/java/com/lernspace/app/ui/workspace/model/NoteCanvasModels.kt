@@ -13,6 +13,7 @@ enum class NoteTool {
     SHAPE,
     LASSO,
     TEXT,
+    STICKY_NOTE,
     IMAGE
 }
 

@@ -105,6 +105,24 @@ internal fun computeLassoVisualPlacement(
     return Offset(topLeftX, topLeftY) to sc
 }
 
+@Stable
+class TextBoxPillLiveState {
+    var boxId by mutableStateOf<String?>(null)
+    var worldX by mutableFloatStateOf(0f)
+    var worldY by mutableFloatStateOf(0f)
+    var worldWidth by mutableFloatStateOf(0f)
+    var worldHeight by mutableFloatStateOf(0f)
+    var worldRotation by mutableFloatStateOf(0f)
+    var isRotating by mutableStateOf(false)
+    var isEditingText by mutableStateOf(false)
+    var showRawMarkdown by mutableStateOf(false)
+    var onToggleEdit: (() -> Unit)? = null
+    var onToggleRawMarkdown: (() -> Unit)? = null
+    var onPillDragStart: (() -> Unit)? = null
+    var onPillDragDelta: ((Float, Float) -> Unit)? = null
+    var onPillDragEnd: (() -> Unit)? = null
+}
+
 @Composable
 fun DraggableTextBox(
     box: TextBoxElement,
@@ -122,6 +140,8 @@ fun DraggableTextBox(
     onBringBackward: () -> Unit = {},
     onSelect: () -> Unit,
     onDelete: () -> Unit,
+    showInlinePill: Boolean = true,
+    livePillState: TextBoxPillLiveState? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -138,7 +158,7 @@ fun DraggableTextBox(
     var isRotating by remember(box.id) { mutableStateOf(false) }
     var containerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
     var textContent by remember(box.id) { mutableStateOf(box.text) }
-    var isEditingText by remember(box.id) { mutableStateOf(box.isSelected && box.text.isEmpty() && box.stickyColorArgb == null) }
+    var isEditingText by remember(box.id) { mutableStateOf(box.isSelected && box.text.isEmpty()) }
     var showRawMarkdown by remember(box.id) { mutableStateOf(false) }
     var lastTapTimeMs by remember(box.id) { mutableLongStateOf(0L) }
     var isDraggingBody by remember(box.id) { mutableStateOf(false) }
@@ -165,6 +185,73 @@ fun DraggableTextBox(
     LaunchedEffect(box.rotationDegrees) {
         worldRotation = box.rotationDegrees
     }
+
+    LaunchedEffect(livePillState, box.id, box.isSelected) {
+        val pillState = livePillState ?: return@LaunchedEffect
+        if (!box.isSelected) {
+            if (pillState.boxId == box.id) {
+                pillState.boxId = null
+            }
+            return@LaunchedEffect
+        }
+        pillState.onToggleEdit = {
+            if (isEditingText) {
+                isEditingText = false
+                showRawMarkdown = false
+            } else {
+                isEditingText = true
+            }
+        }
+        pillState.onToggleRawMarkdown = {
+            showRawMarkdown = !showRawMarkdown
+        }
+        pillState.onPillDragStart = {
+            isDraggingBody = true
+        }
+        pillState.onPillDragDelta = { dx, dy ->
+            worldX += dx
+            worldY += dy
+        }
+        pillState.onPillDragEnd = {
+            isDraggingBody = false
+            currentOnCommitMove(worldX, worldY)
+        }
+        snapshotFlow {
+            listOf(
+                worldX,
+                worldY,
+                worldWidth,
+                worldHeight,
+                worldRotation,
+                isRotating,
+                isEditingText,
+                showRawMarkdown
+            )
+        }.collect {
+            pillState.boxId = box.id
+            pillState.worldX = worldX
+            pillState.worldY = worldY
+            pillState.worldWidth = worldWidth
+            pillState.worldHeight = worldHeight
+            pillState.worldRotation = worldRotation
+            pillState.isRotating = isRotating
+            pillState.isEditingText = isEditingText
+            pillState.showRawMarkdown = showRawMarkdown
+        }
+    }
+
+    DisposableEffect(livePillState, box.id) {
+        onDispose {
+            if (livePillState?.boxId == box.id) {
+                livePillState.boxId = null
+                livePillState.onToggleEdit = null
+                livePillState.onToggleRawMarkdown = null
+                livePillState.onPillDragStart = null
+                livePillState.onPillDragDelta = null
+                livePillState.onPillDragEnd = null
+            }
+        }
+    }
     LaunchedEffect(box.text) {
         if (textContent != box.text) {
             textContent = box.text
@@ -179,7 +266,7 @@ fun DraggableTextBox(
             }
             isEditingText = false
             showRawMarkdown = false
-        } else if (textContent.isEmpty() && box.stickyColorArgb == null && !isDraggingBody) {
+        } else if (textContent.isEmpty() && !isDraggingBody) {
             isEditingText = true
         }
     }
@@ -267,7 +354,7 @@ fun DraggableTextBox(
             val boxBorderModifier = when {
                 box.isSelected -> Modifier
                 stickyBgColor != null -> Modifier
-                    .border(1.dp, lerp(stickyBgColor, Color.Black, 0.14f), RoundedCornerShape(8.dp))
+                    .border(1.dp, lerp(stickyBgColor, Color.Black, 0.14f), RoundedCornerShape(0.dp))
                 box.hasBackground -> Modifier
                     .border(1.dp, if (isDarkPaper) Color(0xFF334155) else Color(0xFFE2E8F0), RoundedCornerShape(8.dp))
                 textContent.isEmpty() -> Modifier
@@ -278,78 +365,78 @@ fun DraggableTextBox(
             Surface(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(boxBorderModifier),
-                color = boxBgColor,
-                shadowElevation = 0.dp,
-                shape = RoundedCornerShape(if ((box.hasBackground || isStickyNote) && !box.isSelected) 8.dp else 6.dp)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    if (stickyBgColor != null) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(24.dp)
-                                .background(lerp(stickyBgColor, Color.Black, 0.08f))
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(28.dp)
-                                    .height(3.dp)
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(lerp(stickyBgColor, Color.Black, 0.22f))
-                            )
-                        }
-                    }
-                    // Inner Text Display / Input Area with IDENTICAL padding in both states -> ZERO jump!
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                            .clipToBounds()
-                            .padding(baseTextPad)
-                        .then(
-                            if (!isEditingText && isScrollable) {
-                                Modifier.pointerInput(box.id) {
-                                    awaitEachGesture {
-                                        val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
-                                        val downPos = down.position
-                                        val downTime = down.uptimeMillis
-                                        var moved = false
-                                        var upTime = downTime
-                                        val slop = viewConfiguration.touchSlop
-                                        while (true) {
-                                            val ev = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                            val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
-                                            upTime = ch.uptimeMillis
-                                            if ((ch.position - downPos).getDistance() > slop) {
-                                                moved = true
-                                            }
-                                            if (!ch.pressed) break
-                                        }
-                                        if (!moved && (upTime - downTime) < 450L) {
+                    .then(boxBorderModifier)
+                    .pointerInput(box.id) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
+                            val downTime = down.uptimeMillis
+                            val slop = viewConfiguration.touchSlop
+                            var dragStarted = false
+                            var accumDist = 0f
+                            var upTime = downTime
+                            try {
+                                while (true) {
+                                    val ev = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                    val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                    upTime = ch.uptimeMillis
+                                    if (!ch.pressed) {
+                                        if (dragStarted) ch.consume()
+                                        break
+                                    }
+                                    val delta = ch.positionChange()
+                                    if (!dragStarted) {
+                                        accumDist += delta.getDistance()
+                                        if (accumDist > slop) {
+                                            dragStarted = true
+                                            isDraggingBody = true
                                             if (!currentIsSelected) {
                                                 currentOnSelect()
-                                                lastTapTimeMs = upTime
-                                            } else {
-                                                if (upTime - lastTapTimeMs < 380L) {
-                                                    isEditingText = true
-                                                }
-                                                lastTapTimeMs = upTime
+                                            }
+                                            if (isEditingText) {
+                                                focusManager.clearFocus(force = true)
+                                                keyboardController?.hide()
+                                                isEditingText = false
                                             }
                                         }
                                     }
+                                    if (dragStarted) {
+                                        ch.consume()
+                                        val worldDelta = rotateVector(delta.x, delta.y, worldRotation)
+                                        worldX += worldDelta.x
+                                        worldY += worldDelta.y
+                                    }
                                 }
-                            } else {
-                                Modifier
+                            } finally {
+                                if (dragStarted) {
+                                    isDraggingBody = false
+                                    currentOnCommitMove(worldX, worldY)
+                                }
                             }
-                        )
+                            if (!dragStarted && (upTime - downTime) < 450L && !isEditingText) {
+                                if (!currentIsSelected) {
+                                    currentOnSelect()
+                                    lastTapTimeMs = upTime
+                                } else {
+                                    isEditingText = true
+                                }
+                            }
+                        }
+                    },
+                color = boxBgColor,
+                shadowElevation = 0.dp,
+                shape = if (isStickyNote) RoundedCornerShape(0.dp) else RoundedCornerShape(if (box.hasBackground && !box.isSelected) 8.dp else 6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .padding(baseTextPad)
                 ) {
                     if (box.isSelected && isEditingText) {
                         if (textContent.isEmpty()) {
                             Text(
-                                text = "Ketik catatan...",
-                                color = Color(0xFF94A3B8),
+                                text = if (isStickyNote) "Ketik sticky note..." else "Ketik catatan...",
+                                color = if (isStickyNote) Color(0xFF78716C) else Color(0xFF94A3B8),
                                 fontSize = baseFontSize,
                                 lineHeight = baseLineHeight,
                                 textAlign = resolvedAlign,
@@ -413,97 +500,13 @@ fun DraggableTextBox(
                         } else {
                             Text(
                                 text = if (isStickyNote) "Catatan tempel..." else "Teks kosong",
-                                color = Color(0xFF94A3B8),
+                                color = if (isStickyNote) Color(0xFF78716C) else Color(0xFF94A3B8),
                                 fontSize = baseFontSize,
                                 lineHeight = baseLineHeight
                             )
                         }
                     }
-                    }
                 }
-            }
-
-            // When not editing text and content doesn't overflow: tap selects (double-tap edits) or drag moves immediately.
-            // When scrollable: no overlay blocks verticalScroll; inner PointerEventPass.Initial handles tap/double-tap cleanly.
-            if (!isEditingText && !isScrollable) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(box.id) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val downTime = down.uptimeMillis
-                                var dragged = false
-                                var overSlop = Offset.Zero
-                                val dragChange = awaitTouchSlopOrCancellation(down.id) { change, over ->
-                                    change.consume()
-                                    overSlop = over
-                                    dragged = true
-                                }
-                                if (dragChange != null && dragged) {
-                                    try {
-                                        isDraggingBody = true
-                                        if (!currentIsSelected) {
-                                            currentOnSelect()
-                                        }
-                                        val worldOver = rotateVector(overSlop.x, overSlop.y, worldRotation)
-                                        worldX += worldOver.x
-                                        worldY += worldOver.y
-                                        drag(dragChange.id) { change ->
-                                            val delta = change.positionChange()
-                                            change.consume()
-                                            val worldDelta = rotateVector(delta.x, delta.y, worldRotation)
-                                            worldX += worldDelta.x
-                                            worldY += worldDelta.y
-                                        }
-                                    } finally {
-                                        isDraggingBody = false
-                                        currentOnCommitMove(worldX, worldY)
-                                    }
-                                } else {
-                                    if (!currentIsSelected) {
-                                        currentOnSelect()
-                                        lastTapTimeMs = downTime
-                                    } else {
-                                        isEditingText = true
-                                    }
-                                }
-                            }
-                        }
-                )
-            }
-
-            if (isStickyNote && (isEditingText || isScrollable)) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .fillMaxWidth()
-                        .height(26.dp)
-                        .pointerInput(box.id) {
-                            detectDragGestures(
-                                onDragStart = {
-                                    isDraggingBody = true
-                                    if (!currentIsSelected) {
-                                        currentOnSelect()
-                                    }
-                                },
-                                onDragEnd = {
-                                    isDraggingBody = false
-                                    currentOnCommitMove(worldX, worldY)
-                                },
-                                onDragCancel = {
-                                    isDraggingBody = false
-                                    currentOnCommitMove(worldX, worldY)
-                                },
-                                onDrag = { change, dragAmount ->
-                                    change.consume()
-                                    val worldDelta = rotateVector(dragAmount.x, dragAmount.y, worldRotation)
-                                    worldX += worldDelta.x
-                                    worldY += worldDelta.y
-                                }
-                            )
-                        }
-                )
             }
 
             if (box.isSelected) {
@@ -649,7 +652,7 @@ fun DraggableTextBox(
         }
 
             // Floating Action Pill kept upright above the TextBox (hidden while actively rotating)
-            if (box.isSelected && !isRotating) {
+            if (showInlinePill && box.isSelected && !isRotating) {
                 // Universal Object Menu Pill centered above the TextBox
                 Surface(
                     shape = RoundedCornerShape(10.dp),
@@ -671,214 +674,325 @@ fun DraggableTextBox(
                             translationY = -(extraTop + 62.dp.toPx() * inv)
                         }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        // Drag Handle
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .pointerInput(box.id) {
-                                    detectDragGestures(
-                                        onDragStart = { isDraggingBody = true },
-                                        onDragEnd = {
-                                            isDraggingBody = false
-                                            currentOnCommitMove(worldX, worldY)
-                                        },
-                                        onDragCancel = {
-                                            isDraggingBody = false
-                                            currentOnCommitMove(worldX, worldY)
-                                        },
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
-                                            worldX += dragAmount.x * inv
-                                            worldY += dragAmount.y * inv
-                                        }
-                                    )
-                                }
-                                .padding(horizontal = 4.dp, vertical = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenWith,
-                                contentDescription = "Geser TextBox",
-                                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Geser",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(15.dp)
-                                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
-                        )
-
-                        // Edit / Selesai Mode Toggle
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .clickable {
-                                    if (isEditingText) {
-                                        isEditingText = false
-                                        showRawMarkdown = false
-                                    } else {
-                                        isEditingText = true
-                                    }
-                                }
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isEditingText) Icons.Filled.Check else Icons.Filled.Edit,
-                                contentDescription = if (isEditingText) "Selesai Edit" else "Edit Teks",
-                                tint = if (isEditingText) Color(0xFF10B981) else selectionColor,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = if (isEditingText) "Selesai" else "Edit",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false,
-                                color = if (isEditingText) Color(0xFF10B981) else selectionColor
-                            )
-                        }
-
-                        if (isEditingText) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(15.dp)
-                                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (showRawMarkdown) selectionColor.copy(alpha = 0.14f)
-                                        else Color.Transparent
-                                    )
-                                    .clickable { showRawMarkdown = !showRawMarkdown }
-                                    .padding(horizontal = 6.dp, vertical = 2.dp)
-                            ) {
-                                Text(
-                                    text = if (showRawMarkdown) "Visual" else "MD",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    softWrap = false,
-                                    color = if (showRawMarkdown) selectionColor
-                                    else if (isDarkPaper) Color(0xFFA1A1AA) else Color(0xFF64748B)
-                                )
+                    TextBoxActionPillContent(
+                        dragGestureKey = box.id,
+                        stickyColorArgb = box.stickyColorArgb,
+                        isDarkPaper = isDarkPaper,
+                        isEditingText = isEditingText,
+                        showRawMarkdown = showRawMarkdown,
+                        scaleProvider = currentScaleProvider,
+                        onDragStart = { isDraggingBody = true },
+                        onDragDelta = { dx, dy ->
+                            worldX += dx
+                            worldY += dy
+                        },
+                        onDragEnd = {
+                            isDraggingBody = false
+                            currentOnCommitMove(worldX, worldY)
+                        },
+                        onToggleEdit = {
+                            if (isEditingText) {
+                                isEditingText = false
+                                showRawMarkdown = false
+                            } else {
+                                isEditingText = true
                             }
-                        }
-
-                        if (isStickyNote) {
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(15.dp)
-                                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
-                            )
-                            val stickySwatches = listOf(
-                                0xFFFEF08A.toInt(),
-                                0xFFFBCFE8.toInt(),
-                                0xFFBAE6FD.toInt(),
-                                0xFFBBF7D0.toInt(),
-                                0xFFE9D5FF.toInt()
-                            )
-                            stickySwatches.forEach { argb ->
-                                val isSwatchActive = box.stickyColorArgb == argb
-                                Box(
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(argb))
-                                        .border(
-                                            width = if (isSwatchActive) 2.dp else 1.dp,
-                                            color = if (isSwatchActive) selectionColor else Color(0xFF94A3B8),
-                                            shape = CircleShape
-                                        )
-                                        .clickable { onStickyColorChange(argb) }
-                                )
-                            }
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(15.dp)
-                                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
-                        )
-
-                        // Bring Forward / Bring Backward (icon only)
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable { currentOnBringForward() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BringForwardIcon,
-                                contentDescription = "Bring Forward",
-                                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .clickable { currentOnBringBackward() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BringBackwardIcon,
-                                contentDescription = "Bring Backward",
-                                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
-                        )
-
-                        // Red Trash Delete Button (larger 36dp hit target)
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (isDarkPaper) Color(0xFF450A0A) else Color(0xFFFEF2F2))
-                                .clickable { currentOnDelete() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = "Hapus TextBox",
-                                tint = Color(0xFFEF4444),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
+                        },
+                        onToggleRawMarkdown = { showRawMarkdown = !showRawMarkdown },
+                        onStickyColorChange = onStickyColorChange,
+                        onBringForward = currentOnBringForward,
+                        onBringBackward = currentOnBringBackward,
+                        onDelete = currentOnDelete
+                    )
                 }
             }
         }
+}
+
+@Composable
+fun SelectedTextBoxActionPillOverlay(
+    box: TextBoxElement,
+    livePillState: TextBoxPillLiveState?,
+    isDarkPaper: Boolean,
+    scaleProvider: () -> Float,
+    panXProvider: () -> Float,
+    panYProvider: () -> Float,
+    onStickyColorChange: (Int) -> Unit,
+    onBringForward: () -> Unit,
+    onBringBackward: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActiveLive = livePillState?.boxId == box.id
+    if (isActiveLive && livePillState?.isRotating == true) return
+
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentPanXProvider by rememberUpdatedState(panXProvider)
+    val currentPanYProvider by rememberUpdatedState(panYProvider)
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isDarkPaper) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f),
+        shadowElevation = 6.dp,
+        border = BorderStroke(1.dp, if (isDarkPaper) Color(0xFF27272A) else Color(0xFFE2E8F0)),
+        modifier = modifier
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
+            .graphicsLayer {
+                val useLive = livePillState != null && livePillState.boxId == box.id
+                val wx = if (useLive) livePillState!!.worldX else box.x
+                val wy = if (useLive) livePillState!!.worldY else box.y
+                val ww = if (useLive) livePillState!!.worldWidth else box.width
+                val wh = if (useLive) livePillState!!.worldHeight else box.height
+                val wrot = if (useLive) livePillState!!.worldRotation else box.rotationDegrees
+
+                val s = currentScaleProvider().coerceAtLeast(0.05f)
+                val px = currentPanXProvider()
+                val py = currentPanYProvider()
+                val rad = Math.toRadians(wrot.toDouble())
+                val extraTopWorld = ((kotlin.math.abs(kotlin.math.sin(rad)) * ww +
+                    kotlin.math.abs(kotlin.math.cos(rad)) * wh - wh) / 2.0)
+                    .toFloat().coerceAtLeast(0f)
+
+                translationX = (wx + ww * 0.5f) * s + px - size.width * 0.5f
+                translationY = (wy - extraTopWorld) * s + py - 62.dp.toPx()
+            }
+    ) {
+        TextBoxActionPillContent(
+            dragGestureKey = box.id,
+            stickyColorArgb = box.stickyColorArgb,
+            isDarkPaper = isDarkPaper,
+            isEditingText = if (isActiveLive) livePillState!!.isEditingText else false,
+            showRawMarkdown = if (isActiveLive) livePillState!!.showRawMarkdown else false,
+            scaleProvider = currentScaleProvider,
+            onDragStart = { livePillState?.onPillDragStart?.invoke() },
+            onDragDelta = { dx, dy -> livePillState?.onPillDragDelta?.invoke(dx, dy) },
+            onDragEnd = { livePillState?.onPillDragEnd?.invoke() },
+            onToggleEdit = { livePillState?.onToggleEdit?.invoke() },
+            onToggleRawMarkdown = { livePillState?.onToggleRawMarkdown?.invoke() },
+            onStickyColorChange = onStickyColorChange,
+            onBringForward = onBringForward,
+            onBringBackward = onBringBackward,
+            onDelete = onDelete
+        )
+    }
+}
+
+@Composable
+private fun TextBoxActionPillContent(
+    dragGestureKey: String,
+    stickyColorArgb: Int?,
+    isDarkPaper: Boolean,
+    isEditingText: Boolean,
+    showRawMarkdown: Boolean,
+    scaleProvider: () -> Float,
+    onDragStart: () -> Unit,
+    onDragDelta: (Float, Float) -> Unit,
+    onDragEnd: () -> Unit,
+    onToggleEdit: () -> Unit,
+    onToggleRawMarkdown: () -> Unit,
+    onStickyColorChange: (Int) -> Unit,
+    onBringForward: () -> Unit,
+    onBringBackward: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val selectionColor = Color(0xFF2563EB)
+    val isStickyNote = stickyColorArgb != null
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentOnDragStart by rememberUpdatedState(onDragStart)
+    val currentOnDragDelta by rememberUpdatedState(onDragDelta)
+    val currentOnDragEnd by rememberUpdatedState(onDragEnd)
+
+    Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Drag Handle
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .pointerInput(dragGestureKey) {
+                    detectDragGestures(
+                        onDragStart = { currentOnDragStart() },
+                        onDragEnd = { currentOnDragEnd() },
+                        onDragCancel = { currentOnDragEnd() },
+                        onDrag = { change, dragAmount ->
+                            change.consume()
+                            val inv = 1f / currentScaleProvider().coerceIn(0.4f, 3.5f)
+                            currentOnDragDelta(dragAmount.x * inv, dragAmount.y * inv)
+                        }
+                    )
+                }
+                .padding(horizontal = 4.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Filled.OpenWith,
+                contentDescription = "Geser TextBox",
+                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = "Geser",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+                color = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(15.dp)
+                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+        )
+
+        // Edit / Selesai Mode Toggle
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .clickable { onToggleEdit() }
+                .padding(horizontal = 5.dp, vertical = 2.dp)
+        ) {
+            Icon(
+                imageVector = if (isEditingText) Icons.Filled.Check else Icons.Filled.Edit,
+                contentDescription = if (isEditingText) "Selesai Edit" else "Edit Teks",
+                tint = if (isEditingText) Color(0xFF10B981) else selectionColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = if (isEditingText) "Selesai" else "Edit",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false,
+                color = if (isEditingText) Color(0xFF10B981) else selectionColor
+            )
+        }
+
+        if (isEditingText) {
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(15.dp)
+                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (showRawMarkdown) selectionColor.copy(alpha = 0.14f)
+                        else Color.Transparent
+                    )
+                    .clickable { onToggleRawMarkdown() }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(
+                    text = if (showRawMarkdown) "Visual" else "MD",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false,
+                    color = if (showRawMarkdown) selectionColor
+                    else if (isDarkPaper) Color(0xFFA1A1AA) else Color(0xFF64748B)
+                )
+            }
+        }
+
+        if (isStickyNote) {
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(15.dp)
+                    .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+            )
+            val stickySwatches = listOf(
+                0xFFFEF08A.toInt(),
+                0xFFFBCFE8.toInt(),
+                0xFFBAE6FD.toInt(),
+                0xFFBBF7D0.toInt(),
+                0xFFE9D5FF.toInt()
+            )
+            stickySwatches.forEach { argb ->
+                val isSwatchActive = stickyColorArgb == argb
+                Box(
+                    modifier = Modifier
+                        .size(16.dp)
+                        .clip(CircleShape)
+                        .background(Color(argb))
+                        .border(
+                            width = if (isSwatchActive) 2.dp else 1.dp,
+                            color = if (isSwatchActive) selectionColor else Color(0xFF94A3B8),
+                            shape = CircleShape
+                        )
+                        .clickable { onStickyColorChange(argb) }
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(15.dp)
+                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+        )
+
+        // Bring Forward / Bring Backward (icon only)
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable { onBringForward() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = BringForwardIcon,
+                contentDescription = "Bring Forward",
+                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
+                modifier = Modifier.size(17.dp)
+            )
+        }
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .clickable { onBringBackward() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = BringBackwardIcon,
+                contentDescription = "Bring Backward",
+                tint = if (isDarkPaper) Color(0xFFF4F4F5) else Color(0xFF0F172A),
+                modifier = Modifier.size(17.dp)
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(if (isDarkPaper) Color(0xFF3F3F46) else Color(0xFFE2E8F0))
+        )
+
+        // Red Trash Delete Button (larger 36dp hit target)
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(if (isDarkPaper) Color(0xFF450A0A) else Color(0xFFFEF2F2))
+                .clickable { onDelete() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = "Hapus TextBox",
+                tint = Color(0xFFEF4444),
+                modifier = Modifier.size(19.dp)
+            )
+        }
+    }
 }

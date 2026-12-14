@@ -221,19 +221,36 @@ KATALOG TOOL YANG TERSEDIA:
                                 pageIdx = idx,
                                 page = page,
                                 strokeRenderer = renderer,
-                                targetWidth = 1000
+                                targetWidth = 850
                             ) ?: continue
 
-                            val scanRes = try {
-                                GeminiApiClient.generateTextFromImages(
+                            var usedOfflineFallback = false
+                            var errorMsg: String? = null
+                            val textOut = try {
+                                val scanRes = GeminiApiClient.generateTextFromImages(
                                     systemPrompt = "Ekstrak dan transkripsikan seluruh isi halaman catatan belajar ini secara akurat (tulisan tangan, soal, pilihan ganda, rumus Matematika/Kimia/Fisika, dan keterangan diagram) ke teks Markdown/LaTeX yang rapi dalam Bahasa Indonesia.",
                                     userPrompt = "Catat isi halaman ${idx + 1} dari \"${note.title}\" (${note.subject}) secara lengkap.",
-                                    imageBitmaps = listOf(bmp)
+                                    imageBitmaps = listOf(bmp),
+                                    jpegQuality = 74,
+                                    readTimeoutMs = 35_000,
+                                    retryOnRateLimit = false
                                 )
+                                val cloudText = scanRes.getOrNull()?.trim().orEmpty()
+                                if (cloudText.isNotBlank() && !NotePageOcrCache.isInvalidOcrText(cloudText)) {
+                                    cloudText
+                                } else {
+                                    errorMsg = scanRes.exceptionOrNull()?.message
+                                    val offlineText = HandwrittenNoteRecognizer.recognizeSinglePageOnDevice(page, bmp)
+                                    if (offlineText.isNotBlank()) {
+                                        usedOfflineFallback = true
+                                        offlineText
+                                    } else {
+                                        ""
+                                    }
+                                }
                             } finally {
                                 if (!bmp.isRecycled) bmp.recycle()
                             }
-                            val textOut = scanRes.getOrNull()?.trim().orEmpty()
                             val isValid = textOut.isNotBlank() && !NotePageOcrCache.isInvalidOcrText(textOut)
                             if (isValid) {
                                 NotePageOcrCache.savePageOcr(context, note.id, page.id, inkSig, textOut)
@@ -241,8 +258,9 @@ KATALOG TOOL YANG TERSEDIA:
                             pageResults.put(JSONObject().apply {
                                 put("page", idx + 1)
                                 put("fromCache", false)
+                                put("offlineFallback", usedOfflineFallback)
                                 put("indexed", isValid)
-                                put("text", if (isValid) textOut else (scanRes.exceptionOrNull()?.message ?: "(Gagal memindai halaman)"))
+                                put("text", if (isValid) textOut else (errorMsg ?: "(Gagal memindai halaman)"))
                             })
                             scannedCount++
                         }

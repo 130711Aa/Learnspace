@@ -626,11 +626,13 @@ fun GoodnotesFloatingToolOverlay(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_fn_eraser),
+                                            AnimatedToolIcon(
+                                                active = selected,
+                                                activeRes = R.drawable.ic_tool_eraser_color,
+                                                inactiveRes = R.drawable.ic_tool_eraser_outline,
                                                 contentDescription = label,
-                                                tint = if (selected) AccentBlue else Color(0xFF475569),
-                                                modifier = Modifier.size(20.dp)
+                                                inactiveTint = Color(0xFF475569),
+                                                size = 28.dp
                                             )
                                             Text(
                                                 text = label,
@@ -808,7 +810,7 @@ fun GoodnotesFloatingToolOverlay(
                                 }
                             }
 
-                            // Tip Sharpness, Pressure Sensitivity, Tip Flatness (Fountain Pen only, no Stroke Stabilization)
+                            // Tip Sharpness, Pressure Sensitivity, Tip Flatness (Fountain Pen only)
                             if (penBrushType == PenBrushType.PRESSURE_PEN) {
                                 PenTipSliderRow(
                                     label = "TIP SHARPNESS",
@@ -826,6 +828,12 @@ fun GoodnotesFloatingToolOverlay(
                                     onValueChange = { AppSettingsManager.updatePenTipFlatness(it) }
                                 )
                             }
+
+                            PenTipSliderRow(
+                                label = "STABILIZATION",
+                                value = AppSettingsManager.penStabilization,
+                                onValueChange = { AppSettingsManager.updatePenStabilization(it) }
+                            )
 
                             HorizontalDivider(color = Color(0xFFE2E8F0))
 
@@ -1164,10 +1172,10 @@ private fun ActiveToolMenuContent(
                         verticalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_fn_eraser),
+                            painter = painterResource(R.drawable.ic_tool_eraser_color),
                             contentDescription = "Tipe Penghapus",
-                            tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
-                            modifier = Modifier.size(16.dp)
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(26.dp)
                         )
                         Icon(
                             imageVector = Icons.Filled.KeyboardArrowDown,
@@ -1191,10 +1199,10 @@ private fun ActiveToolMenuContent(
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(
-                            painter = painterResource(R.drawable.ic_fn_eraser),
+                            painter = painterResource(R.drawable.ic_tool_eraser_color),
                             contentDescription = "Tipe Penghapus",
-                            tint = if (showDetailConfig) AccentBlue else Color(0xFF1E293B),
-                            modifier = Modifier.size(16.dp)
+                            tint = Color.Unspecified,
+                            modifier = Modifier.size(26.dp)
                         )
                         Text(
                             text = if (eraserMode == EraserMode.STROKE) "Stroke" else "Standard",
@@ -1648,11 +1656,13 @@ private fun ActiveToolMenuContent(
                     }
                 }
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_fn_pen_nib),
+                AnimatedToolIcon(
+                    active = isFountainActive,
+                    activeRes = R.drawable.ic_tool_fountain_pen_color,
+                    inactiveRes = R.drawable.ic_tool_fountain_pen_outline,
                     contentDescription = "Fountain Pen",
-                    tint = if (isFountainActive) effectivePenIconTint else Color(0xFF475569),
-                    modifier = Modifier.size(16.dp)
+                    inactiveTint = Color(0xFF475569),
+                    size = 26.dp
                 )
             }
 
@@ -1669,11 +1679,13 @@ private fun ActiveToolMenuContent(
                     }
                 }
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_fn_pencil),
+                AnimatedToolIcon(
+                    active = isMarkerActive,
+                    activeRes = R.drawable.ic_tool_pen_color,
+                    inactiveRes = R.drawable.ic_tool_pen_outline,
                     contentDescription = "Ball Pen",
-                    tint = if (isMarkerActive) effectivePenIconTint else Color(0xFF475569),
-                    modifier = Modifier.size(16.dp)
+                    inactiveTint = Color(0xFF475569),
+                    size = 26.dp
                 )
             }
 
@@ -1689,11 +1701,13 @@ private fun ActiveToolMenuContent(
                     }
                 }
             ) {
-                Icon(
-                    painter = painterResource(R.drawable.ic_fn_highlighter),
+                AnimatedToolIcon(
+                    active = isHighlighterActive,
+                    activeRes = R.drawable.ic_tool_highlighter_color,
+                    inactiveRes = R.drawable.ic_tool_highlighter_outline,
                     contentDescription = "Highlighter",
-                    tint = if (isHighlighterActive) Color(0xFFB45309) else Color(0xFF475569),
-                    modifier = Modifier.size(16.dp)
+                    inactiveTint = Color(0xFF475569),
+                    size = 26.dp
                 )
             }
 

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.util.Base64
 import android.util.Log
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.lernspace.app.core.supabase.SupabaseBankSoalClient
@@ -19,17 +20,59 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+enum class AiProviderType(
+    val id: String,
+    val displayName: String,
+    val subtitle: String,
+    val defaultModel: String,
+    val defaultVisionModel: String
+) {
+    LEARNSPACE_CLOUD(
+        id = "learnspace_cloud",
+        displayName = "Learnspace Cloud Proxy",
+        subtitle = "Default server (tanpa API key)",
+        defaultModel = "gemini-3.5-flash-lite",
+        defaultVisionModel = "gemini-3.5-flash-lite"
+    ),
+    GEMINI_DIRECT(
+        id = "gemini_direct",
+        displayName = "Google Gemini (Direct)",
+        subtitle = "generativelanguage.googleapis.com",
+        defaultModel = "gemini-2.5-flash",
+        defaultVisionModel = "gemini-2.5-flash"
+    ),
+    GROQ_DIRECT(
+        id = "groq_direct",
+        displayName = "Groq (Direct)",
+        subtitle = "api.groq.com (Llama 3.3 & Llama 4 Vision)",
+        defaultModel = "llama-3.3-70b-versatile",
+        defaultVisionModel = "meta-llama/llama-4-scout-17b-16e-instruct"
+    ),
+    OPENROUTER(
+        id = "openrouter",
+        displayName = "OpenRouter",
+        subtitle = "openrouter.ai (Gateway multi-model)",
+        defaultModel = "google/gemini-2.5-flash",
+        defaultVisionModel = "google/gemini-2.5-flash"
+    );
+
+    companion object {
+        fun fromId(id: String?): AiProviderType =
+            entries.firstOrNull { it.id == id } ?: LEARNSPACE_CLOUD
+    }
+}
+
 /**
- * Lightweight, zero-dependency AI REST client routed through Learnspace's
- * self-hosted GCP proxy (`https://34-168-192-235.sslip.io/v1/ai`) with unified
- * Qwen Vision + GPT-OSS 120B (primary) and Gemini Vision + DeepSeek (backup)
- * routing across all app AI features — no user API key required.
+ * Lightweight, zero-dependency AI REST client with multi-provider routing and auto-fallback:
+ * Learnspace Cloud Proxy (default), Google Gemini Direct, Groq Direct, and OpenRouter.
  */
 object GeminiApiClient {
 
     private const val PREFS_NAME = "lernspace_gemini_prefs"
     private const val KEY_MODEL_ID = "gemini_model_id"
     private const val KEY_PREFER_ONLINE = "prefer_gemini_online"
+    private const val KEY_PRIMARY_PROVIDER = "ai_primary_provider"
+    private const val KEY_AUTO_FALLBACK = "ai_auto_fallback"
     private const val PROXY_ENDPOINT = "https://34-168-192-235.sslip.io/v1/ai"
     private const val AUDIO_TRANSCRIPT_ENDPOINT = "https://34-168-192-235.sslip.io/v1/audio/transcriptions"
 
@@ -41,6 +84,14 @@ object GeminiApiClient {
     var selectedModelId by mutableStateOf("gemini-3.5-flash-lite")
         private set
     var preferGeminiWhenOnline by mutableStateOf(true)
+        private set
+    var primaryProvider by mutableStateOf(AiProviderType.LEARNSPACE_CLOUD)
+        private set
+    var autoFallbackEnabled by mutableStateOf(true)
+        private set
+    val providerApiKeys = mutableStateMapOf<AiProviderType, String>()
+    val providerModels = mutableStateMapOf<AiProviderType, String>()
+    var lastUsedProviderLabel by mutableStateOf("")
         private set
 
     fun init(context: Context) {
@@ -54,7 +105,44 @@ object GeminiApiClient {
             saved
         }
         preferGeminiWhenOnline = prefs.getBoolean(KEY_PREFER_ONLINE, true)
+        primaryProvider = AiProviderType.fromId(prefs.getString(KEY_PRIMARY_PROVIDER, AiProviderType.LEARNSPACE_CLOUD.id))
+        autoFallbackEnabled = prefs.getBoolean(KEY_AUTO_FALLBACK, true)
+        AiProviderType.entries.forEach { p ->
+            if (p != AiProviderType.LEARNSPACE_CLOUD) {
+                providerApiKeys[p] = prefs.getString("key_${p.id}", "")?.trim().orEmpty()
+                providerModels[p] = prefs.getString("model_${p.id}", p.defaultModel)?.trim().orEmpty().ifBlank { p.defaultModel }
+            }
+        }
     }
+
+    fun updatePrimaryProvider(context: Context, provider: AiProviderType) {
+        primaryProvider = provider
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_PRIMARY_PROVIDER, provider.id).apply()
+    }
+
+    fun setAutoFallback(context: Context, enabled: Boolean) {
+        autoFallbackEnabled = enabled
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AUTO_FALLBACK, enabled).apply()
+    }
+
+    fun updateProviderConfig(context: Context, provider: AiProviderType, apiKey: String, model: String) {
+        val cleanKey = apiKey.trim()
+        val cleanModel = model.trim().ifBlank { provider.defaultModel }
+        providerApiKeys[provider] = cleanKey
+        providerModels[provider] = cleanModel
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString("key_${provider.id}", cleanKey)
+            .putString("model_${provider.id}", cleanModel)
+            .apply()
+    }
+
+    fun isProviderConfigured(provider: AiProviderType): Boolean =
+        provider == AiProviderType.LEARNSPACE_CLOUD || !providerApiKeys[provider].isNullOrBlank()
+
+    fun getConfiguredProviders(): List<AiProviderType> =
+        AiProviderType.entries.filter { isProviderConfigured(it) }
 
     fun updateModelId(context: Context, modelId: String) {
         selectedModelId = modelId
@@ -599,14 +687,19 @@ object GeminiApiClient {
     suspend fun generateTextFromImages(
         systemPrompt: String,
         userPrompt: String,
-        imageBitmaps: List<Bitmap>
+        imageBitmaps: List<Bitmap>,
+        jpegQuality: Int = 78,
+        readTimeoutMs: Int = 90_000,
+        retryOnRateLimit: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
-        val parts = buildPartsWithImages(userPrompt, imageBitmaps, jpegQuality = 82)
+        val parts = buildPartsWithImages(userPrompt, imageBitmaps, jpegQuality = jpegQuality)
         callGenerateContent(
             systemPrompt = systemPrompt,
             parts = parts,
             expectJson = false,
-            temperature = 0.25
+            temperature = 0.25,
+            readTimeoutMs = readTimeoutMs,
+            retryOnRateLimit = retryOnRateLimit
         )
     }
 
@@ -986,6 +1079,114 @@ object GeminiApiClient {
         maxOutputTokens: Int = 8192,
         onPartialText: suspend (String) -> Unit
     ): Result<String> = withContext(Dispatchers.IO) {
+        if (primaryProvider != AiProviderType.LEARNSPACE_CLOUD) {
+            val fallbackRes = executeContentsAcrossProviders(
+                systemPrompt = systemPrompt,
+                contents = contents,
+                maxOutputTokens = maxOutputTokens,
+                skipPrimaryProxy = false
+            )
+            fallbackRes.onSuccess { text -> onPartialText(text) }
+            return@withContext fallbackRes
+        }
+
+        val streamRes = executeProxyStreamOnce(
+            systemPrompt = systemPrompt,
+            contents = contents,
+            thinkingBudget = thinkingBudget,
+            maxOutputTokens = maxOutputTokens,
+            onPartialText = onPartialText
+        )
+        if (streamRes.isSuccess) {
+            lastUsedProviderLabel = "${AiProviderType.LEARNSPACE_CLOUD.displayName} ($selectedModelId)"
+            return@withContext streamRes
+        }
+
+        if (autoFallbackEnabled) {
+            Log.w("GeminiApiClient", "Stream primary failed (${streamRes.exceptionOrNull()?.message}); trying fallback providers...")
+            val fallbackRes = executeContentsAcrossProviders(
+                systemPrompt = systemPrompt,
+                contents = contents,
+                maxOutputTokens = maxOutputTokens,
+                skipPrimaryProxy = true
+            )
+            if (fallbackRes.isSuccess) {
+                fallbackRes.onSuccess { text -> onPartialText(text) }
+                return@withContext fallbackRes
+            }
+        }
+        streamRes
+    }
+
+    private suspend fun executeContentsAcrossProviders(
+        systemPrompt: String,
+        contents: JSONArray,
+        maxOutputTokens: Int,
+        skipPrimaryProxy: Boolean
+    ): Result<String> {
+        val targets = buildProviderTargets()
+        var lastRes: Result<String> = Result.failure(IllegalStateException("Tidak ada AI provider aktif."))
+        for ((idx, target) in targets.withIndex()) {
+            val (provider, model) = target
+            if (skipPrimaryProxy && idx == 0 && provider == AiProviderType.LEARNSPACE_CLOUD) continue
+            val res = when (provider) {
+                AiProviderType.LEARNSPACE_CLOUD -> callContentsProxyOnce(
+                    systemPrompt = systemPrompt,
+                    contents = contents,
+                    maxOutputTokens = maxOutputTokens,
+                    modelId = model
+                )
+                AiProviderType.GEMINI_DIRECT -> callContentsGeminiDirectOnce(
+                    systemPrompt = systemPrompt,
+                    contents = contents,
+                    expectJson = false,
+                    temperature = 0.2,
+                    customSchema = null,
+                    maxOutputTokens = maxOutputTokens,
+                    readTimeoutMs = 90_000,
+                    modelId = model
+                )
+                AiProviderType.GROQ_DIRECT -> callContentsOpenAiCompatibleOnce(
+                    endpoint = "https://api.groq.com/openai/v1/chat/completions",
+                    apiKey = providerApiKeys[provider].orEmpty(),
+                    provider = provider,
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    contents = contents,
+                    expectJson = false,
+                    temperature = 0.2,
+                    maxOutputTokens = maxOutputTokens,
+                    readTimeoutMs = 90_000
+                )
+                AiProviderType.OPENROUTER -> callContentsOpenAiCompatibleOnce(
+                    endpoint = "https://openrouter.ai/api/v1/chat/completions",
+                    apiKey = providerApiKeys[provider].orEmpty(),
+                    provider = provider,
+                    model = model,
+                    systemPrompt = systemPrompt,
+                    contents = contents,
+                    expectJson = false,
+                    temperature = 0.2,
+                    maxOutputTokens = maxOutputTokens,
+                    readTimeoutMs = 90_000
+                )
+            }
+            if (res.isSuccess) {
+                lastUsedProviderLabel = "${provider.displayName} ($model)"
+                return res
+            }
+            lastRes = res
+        }
+        return lastRes
+    }
+
+    private suspend fun executeProxyStreamOnce(
+        systemPrompt: String,
+        contents: JSONArray,
+        thinkingBudget: Int,
+        maxOutputTokens: Int = 8192,
+        onPartialText: suspend (String) -> Unit
+    ): Result<String> = withContext(Dispatchers.IO) {
         var conn: HttpURLConnection? = null
         try {
             conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
@@ -1112,20 +1313,146 @@ object GeminiApiClient {
         }
     }
 
+    private fun buildProviderTargets(): List<Pair<AiProviderType, String>> {
+        val list = mutableListOf<Pair<AiProviderType, String>>()
+        val primary = primaryProvider
+        val primaryModel = when (primary) {
+            AiProviderType.LEARNSPACE_CLOUD -> selectedModelId
+            else -> providerModels[primary]?.takeIf { it.isNotBlank() } ?: primary.defaultModel
+        }
+        if (isProviderConfigured(primary)) {
+            list.add(primary to primaryModel)
+        }
+        if (autoFallbackEnabled) {
+            // If primary is Learnspace Cloud, also try the alternate proxy model on 502/429
+            if (primary == AiProviderType.LEARNSPACE_CLOUD) {
+                val alt = if (selectedModelId == "gemini-3.5-flash-lite") "gemini-3.5-flash" else "gemini-3.5-flash-lite"
+                list.add(AiProviderType.LEARNSPACE_CLOUD to alt)
+            }
+            for (p in AiProviderType.entries) {
+                if (p == primary || !isProviderConfigured(p)) continue
+                val m = if (p == AiProviderType.LEARNSPACE_CLOUD) selectedModelId
+                else providerModels[p]?.takeIf { it.isNotBlank() } ?: p.defaultModel
+                list.add(p to m)
+            }
+        }
+        if (list.isEmpty()) {
+            list.add(AiProviderType.LEARNSPACE_CLOUD to selectedModelId)
+        }
+        return list
+    }
+
+    private fun shouldFailover(res: Result<String>): Boolean {
+        if (res.isSuccess) return false
+        val err = res.exceptionOrNull()
+        val code = (err as? GeminiHttpException)?.statusCode
+        return code == 429 || code == 502 || code == 503 || code == 504 ||
+            err is java.net.SocketTimeoutException ||
+            err is java.io.IOException
+    }
+
+    suspend fun testProviderConnection(provider: AiProviderType): Result<String> = withContext(Dispatchers.IO) {
+        val parts = JSONArray().put(JSONObject().put("text", "Jawab singkat 'OK' saja."))
+        val model = if (provider == AiProviderType.LEARNSPACE_CLOUD) selectedModelId
+        else providerModels[provider]?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+        callSingleProvider(
+            provider = provider,
+            modelOverride = model,
+            systemPrompt = "Jawab 1 kata.",
+            parts = parts,
+            expectJson = false,
+            temperature = 0.1,
+            customSchema = null,
+            readTimeoutMs = 20_000
+        )
+    }
+
     private suspend fun callGenerateContent(
         systemPrompt: String,
         parts: JSONArray,
         expectJson: Boolean,
         temperature: Double,
-        customSchema: JSONObject? = null
+        customSchema: JSONObject? = null,
+        readTimeoutMs: Int = 90_000,
+        retryOnRateLimit: Boolean = true
     ): Result<String> = withContext(Dispatchers.IO) {
-        val first = callGenerateContentOnce(systemPrompt, parts, expectJson, temperature, customSchema)
-        val firstErr = first.exceptionOrNull() as? GeminiHttpException
-        if (first.isFailure && (firstErr?.statusCode == 429 || firstErr?.statusCode == 503)) {
+        val targets = buildProviderTargets()
+        var lastResult: Result<String> = Result.failure(IllegalStateException("Tidak ada AI provider aktif."))
+
+        for ((index, target) in targets.withIndex()) {
+            val (provider, model) = target
+            val res = callSingleProvider(
+                provider = provider,
+                modelOverride = model,
+                systemPrompt = systemPrompt,
+                parts = parts,
+                expectJson = expectJson,
+                temperature = temperature,
+                customSchema = customSchema,
+                readTimeoutMs = readTimeoutMs
+            )
+            if (res.isSuccess) {
+                lastUsedProviderLabel = "${provider.displayName} ($model)"
+                return@withContext res
+            }
+            lastResult = res
+            if (!shouldFailover(res) && index < targets.lastIndex) {
+                // Even on non-network errors (e.g., 400/401 on a misconfigured key), continue to next fallback
+                Log.w("GeminiApiClient", "Provider $provider ($model) failed: ${res.exceptionOrNull()?.message}; failing over...")
+                continue
+            }
+            Log.w("GeminiApiClient", "Provider $provider ($model) failed (${res.exceptionOrNull()?.message}); trying next...")
+        }
+
+        // Only delay-retry if single provider & retryOnRateLimit
+        val firstErr = lastResult.exceptionOrNull() as? GeminiHttpException
+        if (retryOnRateLimit && targets.size == 1 && (firstErr?.statusCode == 429 || firstErr?.statusCode == 503)) {
             delay(2500L)
-            callGenerateContentOnce(systemPrompt, parts, expectJson, temperature, customSchema)
-        } else {
-            first
+            val (p, m) = targets.first()
+            return@withContext callSingleProvider(p, m, systemPrompt, parts, expectJson, temperature, customSchema, readTimeoutMs)
+        }
+        lastResult
+    }
+
+    private fun callSingleProvider(
+        provider: AiProviderType,
+        modelOverride: String,
+        systemPrompt: String,
+        parts: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        customSchema: JSONObject?,
+        readTimeoutMs: Int
+    ): Result<String> {
+        return when (provider) {
+            AiProviderType.LEARNSPACE_CLOUD -> callGenerateContentOnce(
+                systemPrompt, parts, expectJson, temperature, customSchema, readTimeoutMs, modelOverride
+            )
+            AiProviderType.GEMINI_DIRECT -> callGeminiDirectOnce(
+                systemPrompt, parts, expectJson, temperature, customSchema, readTimeoutMs, modelOverride
+            )
+            AiProviderType.GROQ_DIRECT -> callOpenAiCompatibleOnce(
+                endpoint = "https://api.groq.com/openai/v1/chat/completions",
+                apiKey = providerApiKeys[provider].orEmpty(),
+                provider = provider,
+                model = modelOverride,
+                systemPrompt = systemPrompt,
+                parts = parts,
+                expectJson = expectJson,
+                temperature = temperature,
+                readTimeoutMs = readTimeoutMs
+            )
+            AiProviderType.OPENROUTER -> callOpenAiCompatibleOnce(
+                endpoint = "https://openrouter.ai/api/v1/chat/completions",
+                apiKey = providerApiKeys[provider].orEmpty(),
+                provider = provider,
+                model = modelOverride,
+                systemPrompt = systemPrompt,
+                parts = parts,
+                expectJson = expectJson,
+                temperature = temperature,
+                readTimeoutMs = readTimeoutMs
+            )
         }
     }
 
@@ -1134,14 +1461,16 @@ object GeminiApiClient {
         parts: JSONArray,
         expectJson: Boolean,
         temperature: Double,
-        customSchema: JSONObject? = null
+        customSchema: JSONObject? = null,
+        readTimeoutMs: Int = 90_000,
+        modelId: String = selectedModelId
     ): Result<String> {
         var conn: HttpURLConnection? = null
         return try {
             conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"
                 connectTimeout = 20_000
-                readTimeout = 90_000
+                readTimeout = readTimeoutMs
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=UTF-8")
                 setRequestProperty("apikey", SupabaseBankSoalClient.SUPABASE_ANON_KEY)
@@ -1203,7 +1532,7 @@ object GeminiApiClient {
             }
 
             val proxyEnvelope = JSONObject().apply {
-                put("model", selectedModelId)
+                put("model", modelId)
                 put("stream", false)
                 put("payload", geminiPayload)
             }
@@ -1268,6 +1597,279 @@ object GeminiApiClient {
             }
         } finally {
             conn?.disconnect()
+        }
+    }
+
+    private fun callContentsProxyOnce(
+        systemPrompt: String,
+        contents: JSONArray,
+        maxOutputTokens: Int,
+        modelId: String
+    ): Result<String> {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(PROXY_ENDPOINT).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = 90_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("apikey", SupabaseBankSoalClient.SUPABASE_ANON_KEY)
+                setRequestProperty("Authorization", "Bearer ${SupabaseBankSoalClient.SUPABASE_ANON_KEY}")
+            }
+            val geminiPayload = JSONObject().apply {
+                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                put("contents", contents)
+                put("generationConfig", JSONObject().put("temperature", 0.2).put("maxOutputTokens", maxOutputTokens))
+            }
+            val envelope = JSONObject().put("model", modelId).put("stream", false).put("payload", geminiPayload)
+            conn.outputStream.use { os -> os.write(envelope.toString().toByteArray(Charsets.UTF_8)); os.flush() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            if (code !in 200..299) {
+                val apiMsg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()
+                return Result.failure(GeminiHttpException(code, apiMsg ?: "HTTP $code"))
+            }
+            parseGeminiCandidatesText(body)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun callGeminiDirectOnce(
+        systemPrompt: String,
+        parts: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        customSchema: JSONObject?,
+        readTimeoutMs: Int,
+        modelId: String
+    ): Result<String> {
+        val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+        return callContentsGeminiDirectOnce(
+            systemPrompt = systemPrompt,
+            contents = contents,
+            expectJson = expectJson,
+            temperature = temperature,
+            customSchema = customSchema,
+            maxOutputTokens = 8192,
+            readTimeoutMs = readTimeoutMs,
+            modelId = modelId
+        )
+    }
+
+    private fun callContentsGeminiDirectOnce(
+        systemPrompt: String,
+        contents: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        customSchema: JSONObject?,
+        maxOutputTokens: Int,
+        readTimeoutMs: Int,
+        modelId: String
+    ): Result<String> {
+        val apiKey = providerApiKeys[AiProviderType.GEMINI_DIRECT].orEmpty().trim()
+        if (apiKey.isBlank()) return Result.failure(IllegalStateException("API key Google Gemini belum diisi."))
+        var conn: HttpURLConnection? = null
+        return try {
+            val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$apiKey"
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+            }
+            val genConfig = JSONObject().apply {
+                put("temperature", temperature)
+                put("maxOutputTokens", maxOutputTokens)
+                if (expectJson) {
+                    put("responseMimeType", "application/json")
+                    if (customSchema != null) put("responseSchema", customSchema)
+                }
+            }
+            val payload = JSONObject().apply {
+                put("system_instruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
+                put("contents", contents)
+                put("generationConfig", genConfig)
+            }
+            conn.outputStream.use { os -> os.write(payload.toString().toByteArray(Charsets.UTF_8)); os.flush() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            Log.d("GeminiApiClient", "GeminiDirect model=$modelId code=$code len=${body.length}")
+            if (code !in 200..299) {
+                val apiMsg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()
+                return Result.failure(GeminiHttpException(code, apiMsg ?: "Gemini Direct HTTP $code"))
+            }
+            parseGeminiCandidatesText(body)
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun callOpenAiCompatibleOnce(
+        endpoint: String,
+        apiKey: String,
+        provider: AiProviderType,
+        model: String,
+        systemPrompt: String,
+        parts: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        readTimeoutMs: Int
+    ): Result<String> {
+        val contents = JSONArray().put(JSONObject().put("role", "user").put("parts", parts))
+        return callContentsOpenAiCompatibleOnce(
+            endpoint = endpoint,
+            apiKey = apiKey,
+            provider = provider,
+            model = model,
+            systemPrompt = systemPrompt,
+            contents = contents,
+            expectJson = expectJson,
+            temperature = temperature,
+            maxOutputTokens = 4096,
+            readTimeoutMs = readTimeoutMs
+        )
+    }
+
+    private fun callContentsOpenAiCompatibleOnce(
+        endpoint: String,
+        apiKey: String,
+        provider: AiProviderType,
+        model: String,
+        systemPrompt: String,
+        contents: JSONArray,
+        expectJson: Boolean,
+        temperature: Double,
+        maxOutputTokens: Int,
+        readTimeoutMs: Int
+    ): Result<String> {
+        if (apiKey.isBlank()) return Result.failure(IllegalStateException("API key ${provider.displayName} belum diisi."))
+        var hasImages = false
+        val messages = JSONArray()
+        if (systemPrompt.isNotBlank()) {
+            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        }
+        for (i in 0 until contents.length()) {
+            val turn = contents.optJSONObject(i) ?: continue
+            val role = when (turn.optString("role")) {
+                "model", "assistant" -> "assistant"
+                else -> "user"
+            }
+            val turnParts = turn.optJSONArray("parts") ?: continue
+            val contentArray = JSONArray()
+            val textOnly = StringBuilder()
+            var turnHasImage = false
+            for (j in 0 until turnParts.length()) {
+                val p = turnParts.optJSONObject(j) ?: continue
+                val inlineData = p.optJSONObject("inline_data")
+                if (inlineData != null) {
+                    val mime = inlineData.optString("mime_type", "image/jpeg")
+                    val b64 = inlineData.optString("data")
+                    if (b64.isNotBlank()) {
+                        hasImages = true
+                        turnHasImage = true
+                        contentArray.put(
+                            JSONObject()
+                                .put("type", "image_url")
+                                .put("image_url", JSONObject().put("url", "data:$mime;base64,$b64"))
+                        )
+                    }
+                } else {
+                    val t = p.optString("text")
+                    if (t.isNotBlank()) {
+                        textOnly.append(t)
+                        contentArray.put(JSONObject().put("type", "text").put("text", t))
+                    }
+                }
+            }
+            if (turnHasImage) {
+                messages.put(JSONObject().put("role", role).put("content", contentArray))
+            } else if (textOnly.isNotEmpty()) {
+                messages.put(JSONObject().put("role", role).put("content", textOnly.toString()))
+            }
+        }
+
+        val effectiveModel = if (hasImages && provider == AiProviderType.GROQ_DIRECT && model == provider.defaultModel) {
+            provider.defaultVisionModel
+        } else {
+            model.ifBlank { if (hasImages) provider.defaultVisionModel else provider.defaultModel }
+        }
+
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 20_000
+                readTimeout = readTimeoutMs
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                setRequestProperty("Authorization", "Bearer $apiKey")
+                if (provider == AiProviderType.OPENROUTER) {
+                    setRequestProperty("HTTP-Referer", "https://lernspace.app")
+                    setRequestProperty("X-Title", "Learnspace")
+                }
+            }
+            val payload = JSONObject().apply {
+                put("model", effectiveModel)
+                put("messages", messages)
+                put("temperature", temperature)
+                put("max_tokens", maxOutputTokens)
+                if (expectJson) {
+                    put("response_format", JSONObject().put("type", "json_object"))
+                }
+            }
+            conn.outputStream.use { os -> os.write(payload.toString().toByteArray(Charsets.UTF_8)); os.flush() }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+            Log.d("GeminiApiClient", "${provider.id} model=$effectiveModel code=$code len=${body.length}")
+            if (code !in 200..299) {
+                val apiMsg = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }.getOrNull()
+                return Result.failure(GeminiHttpException(code, apiMsg ?: "${provider.displayName} HTTP $code"))
+            }
+            val root = JSONObject(body)
+            val content = root.optJSONArray("choices")?.optJSONObject(0)
+                ?.optJSONObject("message")?.optString("content")?.trim().orEmpty()
+            if (content.isBlank()) {
+                Result.failure(IllegalStateException("Respons ${provider.displayName} kosong."))
+            } else {
+                Result.success(content)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    private fun parseGeminiCandidatesText(body: String): Result<String> {
+        val root = JSONObject(body)
+        val cand0 = root.optJSONArray("candidates")?.optJSONObject(0)
+        val partsArr = cand0?.optJSONObject("content")?.optJSONArray("parts")
+        val textBuilder = StringBuilder()
+        if (partsArr != null) {
+            for (i in 0 until partsArr.length()) {
+                val part = partsArr.optJSONObject(i) ?: continue
+                if (part.optBoolean("thought", false)) continue
+                val t = part.optString("text")
+                if (t.isNotBlank()) textBuilder.append(t)
+            }
+        }
+        val text = textBuilder.toString().trim()
+        return if (text.isBlank()) {
+            val finishReason = cand0?.optString("finishReason").orEmpty()
+            val reasonSuffix = if (finishReason.isNotBlank()) " ($finishReason)" else ""
+            Result.failure(IllegalStateException("Respons AI kosong$reasonSuffix."))
+        } else {
+            Result.success(text)
         }
     }
 

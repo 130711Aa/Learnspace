@@ -7,8 +7,12 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -31,6 +35,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingFlat
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.automirrored.filled.ViewSidebar
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -69,6 +74,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lernspace.app.R
+import com.lernspace.app.core.audio.NoteAudioController
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.EraserMode
 import com.lernspace.app.data.local.ShapeSnapSensitivity
@@ -388,13 +394,19 @@ fun GoodnotesNavigationBar(
     penColor: Color,
     highlighterColor: Color,
     onPickImage: () -> Unit,
+    isGraphOpen: Boolean = false,
     onOpenGraph: () -> Unit,
+    isElementsOpen: Boolean = false,
     onOpenElementsLibrary: () -> Unit = {},
     isRulerVisible: Boolean = false,
     onToggleRuler: () -> Unit = {},
     onTriggerCheatSheet: () -> Unit,
+    isAudioRecording: Boolean = false,
+    audioRecordingElapsedMs: Long = 0L,
+    hasAudioRecording: Boolean = false,
     isAudioBarOpen: Boolean,
     onToggleAudioBar: () -> Unit,
+    inlineAudioPlayerContent: (@Composable () -> Unit)? = null,
     onToggleZoomBox: () -> Unit,
     isDarkPaper: Boolean,
     onToggleDarkPaper: () -> Unit,
@@ -699,11 +711,18 @@ fun GoodnotesNavigationBar(
                             }
                         }
                     ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_pencil_ruler),
+                        val writingActiveRes = if (activeTool == NoteTool.HIGHLIGHTER) {
+                            R.drawable.ic_tool_highlighter_color
+                        } else {
+                            R.drawable.ic_tool_pen_color
+                        }
+                        AnimatedToolIcon(
+                            active = isWritingToolActive,
+                            activeRes = writingActiveRes,
+                            inactiveRes = R.drawable.ic_tool_pen_outline,
                             contentDescription = "Alat Tulis",
-                            tint = if (isWritingToolActive) AccentBlue else tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
@@ -712,11 +731,13 @@ fun GoodnotesNavigationBar(
                         isSelected = activeTool == NoteTool.ERASER,
                         onClick = { onSelectTool(NoteTool.ERASER) }
                     ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_eraser),
+                        AnimatedToolIcon(
+                            active = activeTool == NoteTool.ERASER,
+                            activeRes = R.drawable.ic_tool_eraser_color,
+                            inactiveRes = R.drawable.ic_tool_eraser_outline,
                             contentDescription = "Eraser",
-                            tint = if (activeTool == NoteTool.ERASER) Color(0xFFBE185D) else tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
@@ -725,24 +746,28 @@ fun GoodnotesNavigationBar(
                         isSelected = activeTool == NoteTool.TEXT,
                         onClick = { onSelectTool(NoteTool.TEXT) }
                     ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_text_box),
+                        AnimatedToolIcon(
+                            active = activeTool == NoteTool.TEXT,
+                            activeRes = R.drawable.ic_tool_textbox_color,
+                            inactiveRes = R.drawable.ic_tool_textbox_outline,
                             contentDescription = "Text Box",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
                     // 5b. Sticky Note
                     NavBarToolButton(
-                        isSelected = false,
+                        isSelected = activeTool == NoteTool.STICKY_NOTE,
                         onClick = onAddStickyNote
                     ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.StickyNote2,
+                        AnimatedToolIcon(
+                            active = activeTool == NoteTool.STICKY_NOTE,
+                            activeRes = R.drawable.ic_tool_sticky_note_color,
+                            inactiveRes = R.drawable.ic_tool_sticky_note_outline,
                             contentDescription = "Sticky Note",
-                            tint = tint,
-                            modifier = Modifier.size(18.dp)
+                            inactiveTint = tint,
+                            size = 30.dp
                         )
                     }
 
@@ -754,11 +779,13 @@ fun GoodnotesNavigationBar(
                             onPickImage()
                         }
                     ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_image),
+                        AnimatedToolIcon(
+                            active = activeTool == NoteTool.IMAGE,
+                            activeRes = R.drawable.ic_tool_image_color,
+                            inactiveRes = R.drawable.ic_tool_image_outline,
                             contentDescription = "Add Image",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
@@ -767,37 +794,43 @@ fun GoodnotesNavigationBar(
                         isSelected = activeTool == NoteTool.SHAPE,
                         onClick = { onSelectTool(NoteTool.SHAPE) }
                     ) { tint ->
-                        Icon(
-                            painter = painterResource(R.drawable.ic_fn_shapes),
+                        AnimatedToolIcon(
+                            active = activeTool == NoteTool.SHAPE,
+                            activeRes = R.drawable.ic_tool_shapes_color,
+                            inactiveRes = R.drawable.ic_tool_shapes_outline,
                             contentDescription = "Shapes",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
                     // 8. Interactive Graph
                     NavBarToolButton(
-                        isSelected = false,
+                        isSelected = isGraphOpen,
                         onClick = onOpenGraph
                     ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.AutoGraph,
+                        AnimatedToolIcon(
+                            active = isGraphOpen,
+                            activeRes = R.drawable.ic_tool_graph_color,
+                            inactiveRes = R.drawable.ic_tool_graph_outline,
                             contentDescription = "Grafik Fungsi Interaktif",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
                     // 8b. Elements & Stamps Library
                     NavBarToolButton(
-                        isSelected = false,
+                        isSelected = isElementsOpen,
                         onClick = onOpenElementsLibrary
                     ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.Layers,
+                        AnimatedToolIcon(
+                            active = isElementsOpen,
+                            activeRes = R.drawable.ic_tool_elements_color,
+                            inactiveRes = R.drawable.ic_tool_elements_outline,
                             contentDescription = "Elements & Stamps",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
@@ -806,11 +839,13 @@ fun GoodnotesNavigationBar(
                         isSelected = isRulerVisible,
                         onClick = onToggleRuler
                     ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.Straighten,
+                        AnimatedToolIcon(
+                            active = isRulerVisible,
+                            activeRes = R.drawable.ic_tool_ruler_color,
+                            inactiveRes = R.drawable.ic_tool_ruler_outline,
                             contentDescription = "Penggaris & Busur",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
+                            inactiveTint = tint,
+                            size = 31.dp
                         )
                     }
 
@@ -822,17 +857,58 @@ fun GoodnotesNavigationBar(
                             .background(NotabilityBarOutline)
                     )
 
-                    // 9. Audio Lecture Toggle
-                    NavBarToolButton(
-                        isSelected = isAudioBarOpen,
-                        onClick = onToggleAudioBar
-                    ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.Mic,
-                            contentDescription = "Audio Lecture",
-                            tint = tint,
-                            modifier = Modifier.size(19.dp)
-                        )
+                    // 9. Audio Lecture Toggle / Inline Recording Indicator
+                    AnimatedContent(
+                        targetState = isAudioRecording,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.9f, animationSpec = tween(180)))
+                                .togetherWith(fadeOut(tween(130)))
+                        },
+                        label = "MicRecordingMorph"
+                    ) { recording ->
+                        if (recording) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xFFEC4899).copy(alpha = 0.08f))
+                                    .clickable(onClick = onToggleAudioBar)
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .border(1.5.dp, Color(0xFFEC4899), CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(RoundedCornerShape(2.dp))
+                                            .background(Color(0xFFEC4899))
+                                    )
+                                }
+                                Text(
+                                    text = NoteAudioController.formatDuration(audioRecordingElapsedMs),
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFEC4899)
+                                )
+                            }
+                        } else {
+                            NavBarToolButton(
+                                isSelected = isAudioBarOpen && hasAudioRecording,
+                                onClick = onToggleAudioBar
+                            ) { tint ->
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = "Audio Lecture",
+                                    tint = tint,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
 
                     // 11. Dark / Light Paper Toggle
@@ -1185,6 +1261,20 @@ fun GoodnotesNavigationBar(
                 }
             }
         }
+        AnimatedVisibility(
+            visible = isAudioBarOpen && !isAudioRecording && hasAudioRecording && inlineAudioPlayerContent != null,
+            enter = expandVertically(animationSpec = tween(200)) + fadeIn(tween(180)),
+            exit = shrinkVertically(animationSpec = tween(170)) + fadeOut(tween(140))
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                inlineAudioPlayerContent?.invoke()
+            }
+        }
         HorizontalDivider(thickness = 1.dp, color = NotabilityBarOutline)
         }
     }
@@ -1385,6 +1475,35 @@ private fun NavBarIconButton(
             contentDescription = contentDescription,
             tint = if (isActive) AccentBlue else NotabilityBarIcon,
             modifier = Modifier.size(19.dp)
+        )
+    }
+}
+
+@Composable
+internal fun AnimatedToolIcon(
+    active: Boolean,
+    activeRes: Int,
+    inactiveRes: Int,
+    contentDescription: String,
+    inactiveTint: Color,
+    size: Dp,
+    activeTint: Color = Color.Unspecified
+) {
+    AnimatedContent(
+        targetState = Pair(active, if (active) activeRes else inactiveRes),
+        transitionSpec = {
+            (fadeIn(tween(180)) + scaleIn(initialScale = 0.82f, animationSpec = tween(180)))
+                .togetherWith(
+                    fadeOut(tween(140)) + scaleOut(targetScale = 0.82f, animationSpec = tween(140))
+                )
+        },
+        label = "ToolIconTransition"
+    ) { (isActive, resId) ->
+        Icon(
+            painter = painterResource(resId),
+            contentDescription = contentDescription,
+            tint = if (isActive) activeTint else inactiveTint,
+            modifier = Modifier.size(size)
         )
     }
 }

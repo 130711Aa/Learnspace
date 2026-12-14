@@ -101,6 +101,7 @@ object AppSettingsManager {
     private const val KEY_PEN_TIP_SHARPNESS = "pen_tip_sharpness"
     private const val KEY_PEN_PRESSURE_SENSITIVITY = "pen_pressure_sensitivity"
     private const val KEY_PEN_TIP_FLATNESS = "pen_tip_flatness"
+    private const val KEY_PEN_STABILIZATION = "pen_stabilization"
     private const val KEY_HIGHLIGHTER_COLOR = "highlighter_color"
     private const val KEY_HIGHLIGHTER_THICKNESS = "highlighter_thickness"
     private const val KEY_SELECTED_SHAPE_TYPE = "selected_shape_type"
@@ -148,6 +149,7 @@ object AppSettingsManager {
     var penTipSharpness by mutableFloatStateOf(0.50f)
     var penPressureSensitivity by mutableFloatStateOf(0.50f)
     var penTipFlatness by mutableFloatStateOf(0.33f)
+    var penStabilization by mutableFloatStateOf(0.15f)
 
     val penColor: Color
         get() = when (penBrushType) {
@@ -258,7 +260,7 @@ object AppSettingsManager {
         activeTool = try {
             val toolName = sp.getString(KEY_ACTIVE_TOOL, NoteTool.PEN.name) ?: NoteTool.PEN.name
             val tool = NoteTool.valueOf(toolName)
-            if (tool == NoteTool.IMAGE || tool == NoteTool.TEXT) NoteTool.PEN else tool
+            if (tool == NoteTool.IMAGE || tool == NoteTool.TEXT || tool == NoteTool.STICKY_NOTE) NoteTool.PEN else tool
         } catch (e: Exception) {
             NoteTool.PEN
         }
@@ -297,6 +299,7 @@ object AppSettingsManager {
         penTipSharpness = sp.getFloat(KEY_PEN_TIP_SHARPNESS, 0.50f).coerceIn(0f, 1f)
         penPressureSensitivity = sp.getFloat(KEY_PEN_PRESSURE_SENSITIVITY, 0.50f).coerceIn(0f, 1f)
         penTipFlatness = sp.getFloat(KEY_PEN_TIP_FLATNESS, 0.33f).coerceIn(0f, 1f)
+        penStabilization = sp.getFloat(KEY_PEN_STABILIZATION, 0.15f).coerceIn(0f, 1f)
 
         highlighterColor = try {
             val argb = sp.getInt(KEY_HIGHLIGHTER_COLOR, DEFAULT_HIGHLIGHTER_COLOR.toArgb())
@@ -344,14 +347,14 @@ object AppSettingsManager {
     }
 
     fun ensureSafeActiveTool() {
-        if (activeTool == NoteTool.IMAGE || activeTool == NoteTool.TEXT) {
+        if (activeTool == NoteTool.IMAGE || activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE) {
             activeTool = NoteTool.PEN
         }
     }
 
     fun updateActiveTool(value: NoteTool) {
         activeTool = value
-        if (value != NoteTool.IMAGE && value != NoteTool.TEXT) {
+        if (value != NoteTool.IMAGE && value != NoteTool.TEXT && value != NoteTool.STICKY_NOTE) {
             prefs?.edit()?.putString(KEY_ACTIVE_TOOL, value.name)?.apply()
         }
     }
@@ -408,6 +411,12 @@ object AppSettingsManager {
         val clamped = value.coerceIn(0f, 1f)
         penTipFlatness = clamped
         prefs?.edit()?.putFloat(KEY_PEN_TIP_FLATNESS, clamped)?.apply()
+    }
+
+    fun updatePenStabilization(value: Float) {
+        val clamped = value.coerceIn(0f, 1f)
+        penStabilization = clamped
+        prefs?.edit()?.putFloat(KEY_PEN_STABILIZATION, clamped)?.apply()
     }
 
     fun updateHighlighterColor(value: Color) {

@@ -99,6 +99,13 @@ private enum class SettingsCategory(
         "Template kertas bawaan",
         Icons.AutoMirrored.Filled.MenuBook
     ),
+    AI_PROVIDERS(
+        "AI Providers",
+        "Provider AI & Fallback",
+        "Primary provider, API keys & auto-failover",
+        "Provider utama, API key & fallback otomatis",
+        Icons.Filled.AutoAwesome
+    ),
     BACKUP_RESTORE(
         "Backup & Restore",
         "Cadangan & Pemulihan",
@@ -280,6 +287,11 @@ fun SettingsScreen(
                         SettingsCategory.WORKSPACE_DEFAULTS -> {
                             item {
                                 WorkspaceDefaultsSection()
+                            }
+                        }
+                        SettingsCategory.AI_PROVIDERS -> {
+                            item {
+                                AiProvidersSection()
                             }
                         }
                         SettingsCategory.BACKUP_RESTORE -> {

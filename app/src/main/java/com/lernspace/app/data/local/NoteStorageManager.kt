@@ -296,6 +296,26 @@ class NoteStorageManager(private val context: Context) {
          * Safely copies an external image Uri into the app's internal private storage directory
          * (files/notes/images/<imageId>.png) with automatic memory-safe downsampling for huge photos.
          */
+        private fun computeSampleSize(rawW: Int, rawH: Int): Int {
+            var sampleSize = 1
+            val maxDim = maxOf(rawW, rawH)
+            while (maxDim / sampleSize > 2048) {
+                sampleSize *= 2
+            }
+            return sampleSize
+        }
+
+        private fun persistDecodedImageBitmap(context: Context, bitmap: Bitmap, imageId: String): Bitmap {
+            val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
+            val imagesDir = File(notesDir, "images").apply { if (!exists()) mkdirs() }
+            val targetFile = File(imagesDir, "$imageId.png")
+
+            FileOutputStream(targetFile).use { out ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+            }
+            return bitmap
+        }
+
         fun copyImageToInternal(context: Context, uri: Uri, imageId: String): Bitmap? {
             return try {
                 val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -306,15 +326,8 @@ class NoteStorageManager(private val context: Context) {
                 val rawH = options.outHeight
                 if (rawW <= 0 || rawH <= 0) return null
 
-                // Downsample large camera photos to safe bounds (max dimension <= 2048px)
-                var sampleSize = 1
-                val maxDim = maxOf(rawW, rawH)
-                while (maxDim / sampleSize > 2048) {
-                    sampleSize *= 2
-                }
-
                 val decodeOptions = BitmapFactory.Options().apply {
-                    inSampleSize = sampleSize
+                    inSampleSize = computeSampleSize(rawW, rawH)
                     inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
 
@@ -322,15 +335,31 @@ class NoteStorageManager(private val context: Context) {
                     BitmapFactory.decodeStream(stream, null, decodeOptions)
                 } ?: return null
 
-                val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
-                val imagesDir = File(notesDir, "images").apply { if (!exists()) mkdirs() }
-                val targetFile = File(imagesDir, "$imageId.png")
+                persistDecodedImageBitmap(context, bitmap, imageId)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
+        }
 
-                FileOutputStream(targetFile).use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 90, out)
+        fun saveImageBytesToInternal(context: Context, bytes: ByteArray, imageId: String): Bitmap? {
+            return try {
+                if (bytes.isEmpty()) return null
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+                val rawW = options.outWidth
+                val rawH = options.outHeight
+                if (rawW <= 0 || rawH <= 0) return null
+
+                val decodeOptions = BitmapFactory.Options().apply {
+                    inSampleSize = computeSampleSize(rawW, rawH)
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
                 }
 
-                bitmap
+                val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOptions)
+                    ?: return null
+
+                persistDecodedImageBitmap(context, bitmap, imageId)
             } catch (e: Exception) {
                 e.printStackTrace()
                 null

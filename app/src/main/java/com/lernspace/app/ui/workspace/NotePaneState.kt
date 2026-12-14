@@ -313,6 +313,8 @@ class NotePaneState(
 
     val undoStack = mutableStateListOf<CanvasHistorySnapshot>()
     val redoStack = mutableStateListOf<CanvasHistorySnapshot>()
+    val canUndo by derivedStateOf { undoStack.isNotEmpty() }
+    val canRedo by derivedStateOf { redoStack.isNotEmpty() }
     private var pendingTransactionSnapshot: CanvasHistorySnapshot? = null
 
     fun captureSnapshot(): CanvasHistorySnapshot = CanvasHistorySnapshot(
@@ -480,7 +482,20 @@ class NotePaneState(
     var shapeDrawStart by mutableStateOf<Offset?>(null)
     var shapeDrawCurrent by mutableStateOf<Offset?>(null)
 
+    private var hasPendingEdits = false
+
     fun saveActivePageData(immediate: Boolean = false) {
+        if (isLoadingFromDisk) return
+        if (!immediate) {
+            // Defer persistence while actively writing so stylus input never hits a save stall
+            hasPendingEdits = true
+            return
+        }
+        hasPendingEdits = false
+        commitActivePageDataNow(immediatePersist = true)
+    }
+
+    private fun commitActivePageDataNow(immediatePersist: Boolean) {
         if (isLoadingFromDisk) return
         if (searchHighlightPageIndex == currentPageIndex && searchHighlightBoxes.isNotEmpty()) {
             val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
@@ -516,7 +531,7 @@ class NotePaneState(
         note.isDarkPaper = isDarkPaper
         note.paperStyle = paperStyle
         note.lastOpenedPageIndex = currentPageIndex
-        AcademicDatabaseManager.persistNote(note, immediate = immediate)
+        AcademicDatabaseManager.persistNote(note, immediate = immediatePersist)
     }
 
     fun loadActivePageData(index: Int) {
@@ -552,6 +567,12 @@ class NotePaneState(
     }
 
     suspend fun loadFromDiskAsync() {
+        if (aiChatMessages.isEmpty()) {
+            val savedChat = com.lernspace.app.ui.workspace.ai.MimoChatStorage.load(context, note.id)
+            if (savedChat.isNotEmpty() && aiChatMessages.isEmpty()) {
+                aiChatMessages.addAll(savedChat)
+            }
+        }
         val alreadyInRam = note.isContentLoaded || note.pages.any {
             it.strokes.isNotEmpty() || it.textBoxes.isNotEmpty() || it.imageElements.isNotEmpty() || it.interactiveModules.isNotEmpty()
         }
@@ -695,7 +716,7 @@ class NotePaneState(
         if (targetIndex == currentPageIndex || targetIndex !in 0 until totalPages) return
         val stride = (activePageHeight() + CanvasConstants.PAGE_GAP) * scale
         val delta = targetIndex - currentPageIndex
-        saveActivePageData()
+        saveActivePageData(immediate = true)
         currentPageIndex = targetIndex
         note.lastOpenedPageIndex = targetIndex
         loadActivePageData(targetIndex)
@@ -1159,9 +1180,29 @@ fun rememberNotePaneState(
         state.loadFromDiskAsync()
         state.loadPdfPage()
     }
+    val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, state) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
+                event == androidx.lifecycle.Lifecycle.Event.ON_STOP
+            ) {
+                state.saveActivePageData(immediate = true)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
     DisposableEffect(note.id) {
         onDispose {
             state.saveActivePageData(immediate = true)
+            val snapshot = state.aiChatMessages.toList()
+            if (snapshot.isNotEmpty()) {
+                CoroutineScope(Dispatchers.IO).launch {
+                    com.lernspace.app.ui.workspace.ai.MimoChatStorage.save(context, note.id, snapshot)
+                }
+            }
         }
     }
     return state

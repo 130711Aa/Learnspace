@@ -6,6 +6,8 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.*
@@ -74,7 +76,14 @@ class NoteAudioController(
     var playbackState by mutableStateOf(AudioPlaybackState())
         private set
 
+    /** Lightweight 60fps playback cursor for smooth ink-sync animation without recomposing the top bar. */
+    var livePlaybackPosMs by mutableLongStateOf(0L)
+        private set
+
     var hasExistingRecording by mutableStateOf(false)
+        private set
+
+    var playbackSpeed by mutableFloatStateOf(1.0f)
         private set
 
     val currentRecordingElapsedMs: Long
@@ -183,6 +192,7 @@ class NoteAudioController(
         if (activeRecordingId == recordingId && hasExistingRecording) return
         stopPlayback()
         activeRecordingId = recordingId
+        livePlaybackPosMs = 0L
         playbackState = AudioPlaybackState()
         checkExistingAudio()
     }
@@ -322,6 +332,8 @@ class NoteAudioController(
                     activeRecordingId = finalItem.id
                     saveRecordings()
                     playbackState = AudioPlaybackState(totalDurationMs = dur)
+                } else if (f.exists()) {
+                    f.delete()
                 }
             }
             checkExistingAudio()
@@ -360,6 +372,7 @@ class NoteAudioController(
         if (!file.exists()) return
 
         if (player != null && !playbackState.isPlaying) {
+            applyPlaybackSpeed(player)
             player?.start()
             playbackState = playbackState.copy(isPlaying = true)
             startPlaybackTicker()
@@ -371,12 +384,15 @@ class NoteAudioController(
                 setDataSource(file.absolutePath)
                 prepare()
                 setOnCompletionListener {
+                    livePlaybackPosMs = 0L
                     playbackState = playbackState.copy(isPlaying = false, currentPositionMs = 0)
                     playbackTickerJob?.cancel()
                 }
             }
             player = mp
+            applyPlaybackSpeed(mp)
             mp.start()
+            livePlaybackPosMs = 0L
             playbackState = AudioPlaybackState(
                 isPlaying = true,
                 currentPositionMs = 0,
@@ -385,6 +401,24 @@ class NoteAudioController(
             startPlaybackTicker()
         } catch (_: Exception) {
             stopPlayback()
+        }
+    }
+
+    fun cyclePlaybackSpeed() {
+        val speeds = listOf(1.0f, 1.25f, 1.5f, 2.0f, 0.75f)
+        val idx = speeds.indexOfFirst { kotlin.math.abs(it - playbackSpeed) < 0.05f }
+        playbackSpeed = speeds[(idx + 1) % speeds.size]
+        applyPlaybackSpeed(player)
+    }
+
+    private fun applyPlaybackSpeed(mp: MediaPlayer?) {
+        val activeMp = mp ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            try {
+                val params = activeMp.playbackParams
+                params.speed = playbackSpeed
+                activeMp.playbackParams = params
+            } catch (_: Exception) {}
         }
     }
 
@@ -399,6 +433,7 @@ class NoteAudioController(
     fun seekTo(positionMs: Int) {
         try {
             player?.seekTo(positionMs)
+            livePlaybackPosMs = positionMs.toLong()
             playbackState = playbackState.copy(currentPositionMs = positionMs)
         } catch (_: Exception) {}
     }
@@ -424,6 +459,7 @@ class NoteAudioController(
         } catch (_: Exception) {
         } finally {
             player = null
+            livePlaybackPosMs = 0L
             playbackState = playbackState.copy(isPlaying = false, currentPositionMs = 0)
         }
     }
@@ -445,6 +481,7 @@ class NoteAudioController(
             if (legacy.exists()) legacy.delete()
             activeRecordingId = null
         }
+        livePlaybackPosMs = 0L
         playbackState = AudioPlaybackState()
         checkExistingAudio()
     }
@@ -452,14 +489,20 @@ class NoteAudioController(
     private fun startPlaybackTicker() {
         playbackTickerJob?.cancel()
         playbackTickerJob = scope.launch {
+            var lastUiSyncPos = -1
             while (isActive && playbackState.isPlaying) {
-                delay(200)
+                delay(16)
                 player?.let { mp ->
                     if (mp.isPlaying) {
-                        playbackState = playbackState.copy(
-                            currentPositionMs = mp.currentPosition,
-                            totalDurationMs = mp.duration
-                        )
+                        val pos = mp.currentPosition
+                        livePlaybackPosMs = pos.toLong()
+                        if (lastUiSyncPos < 0 || kotlin.math.abs(pos - lastUiSyncPos) >= 120) {
+                            lastUiSyncPos = pos
+                            playbackState = playbackState.copy(
+                                currentPositionMs = pos,
+                                totalDurationMs = mp.duration
+                            )
+                        }
                     }
                 }
             }

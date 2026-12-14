@@ -137,6 +137,7 @@ fun AiAssistantSidePanel(
     subject: String,
     currentPage: Int,
     totalPages: Int,
+    hasCoverPage: Boolean = false,
     canvasTypeTitle: String,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
@@ -199,18 +200,37 @@ fun AiAssistantSidePanel(
         }
     }
 
-    // Initial greeting if chat is empty
-    LaunchedEffect(Unit) {
+    val isOnCoverPage = hasCoverPage && currentPage <= 1
+    val displayPageNumber = if (hasCoverPage) (currentPage - 1).coerceAtLeast(0) else currentPage
+    val displayTotalPages = if (hasCoverPage) (totalPages - 1).coerceAtLeast(1) else totalPages
+
+    // Load saved chat or show initial greeting if empty
+    var hasLoadedPersistedChat by remember(noteId) { mutableStateOf(false) }
+    LaunchedEffect(noteId) {
+        if (messages.isEmpty() && noteId.isNotBlank()) {
+            val saved = MimoChatStorage.load(context, noteId)
+            if (saved.isNotEmpty() && messages.isEmpty()) {
+                messages.addAll(saved)
+            }
+        }
         if (messages.isEmpty()) {
             messages.add(
                 AiChatMessage(
                     role = "model",
                     content = "Halo! Aku **Mimo**, teman belajar pintarmu di LearnSpace! 🎒✨\n\n" +
-                            "Aku sudah terhubung dengan **Halaman $currentPage** dari *\"$noteTitle\"* ($subject).\n\n" +
+                            "Aku sudah terhubung dengan **${if (isOnCoverPage) "Cover" else "Halaman $displayPageNumber"}** dari *\"$noteTitle\"* ($subject).\n\n" +
                             "Ada konsep seru yang mau kita bedah bareng, rumus yang mau diuraikan, atau ada yang bikin penasaran? Tanyakan saja ya!",
-                    pageNumber = currentPage
+                    pageNumber = displayPageNumber
                 )
             )
+        }
+        hasLoadedPersistedChat = true
+    }
+
+    // Auto-save chat history per note whenever messages change and none are actively streaming
+    LaunchedEffect(hasLoadedPersistedChat, noteId, messages.size, messages.lastOrNull()?.isStreaming) {
+        if (hasLoadedPersistedChat && noteId.isNotBlank() && messages.none { it.isStreaming }) {
+            MimoChatStorage.save(context, noteId, messages.toList())
         }
     }
 
@@ -278,7 +298,7 @@ fun AiAssistantSidePanel(
                 id = userMessageId,
                 role = "user",
                 content = displayText,
-                pageNumber = if (includePageSnapshot) currentPage else null
+                pageNumber = if (includePageSnapshot) displayPageNumber else null
             )
         )
         inputText = ""
@@ -290,7 +310,7 @@ fun AiAssistantSidePanel(
                 id = modelMessageId,
                 role = "model",
                 content = "",
-                pageNumber = currentPage,
+                pageNumber = displayPageNumber,
                 isStreaming = true
             )
         )
@@ -303,7 +323,7 @@ fun AiAssistantSidePanel(
                 val history = buildValidChatHistory(setOf(userMessageId, modelMessageId))
                 val isFollowUpChat = history.isNotEmpty() && overrideActionPrompt == null
                 val linkedNotesContext = if (noteId.isNotBlank() && (!isFollowUpChat || overrideActionPrompt != null)) {
-                    com.lernspace.app.data.local.AcademicDatabaseManager.buildLinkedNotesContext(noteId)
+                    com.lernspace.app.data.local.AcademicDatabaseManager.buildLinkedNotesContext(context, noteId)
                 } else ""
 
                 val effectiveUserPrompt = if (isFollowUpChat) {
@@ -344,7 +364,14 @@ fun AiAssistantSidePanel(
                     val agentHistory = history.map { MimoAgentMessage(role = it.role, content = it.text) }
                     val pageContextText = onExtractPageText()
                     val activeCtx = buildString {
-                        append("Catatan: $noteTitle | Subjek: $subject | Media: $canvasTypeTitle | Halaman: $currentPage/$totalPages\n")
+                        val pageDesc = if (isOnCoverPage) {
+                            "Cover (halaman fisik 1/$totalPages)"
+                        } else if (hasCoverPage) {
+                            "$displayPageNumber/$displayTotalPages (halaman fisik $currentPage/$totalPages, setelah Cover)"
+                        } else {
+                            "$currentPage/$totalPages"
+                        }
+                        append("Catatan: $noteTitle | Subjek: $subject | Media: $canvasTypeTitle | Halaman: $pageDesc\n")
                         if (pageContextText.isNotBlank()) {
                             append(pageContextText)
                         }
@@ -477,7 +504,7 @@ fun AiAssistantSidePanel(
                 id = userMessageId,
                 role = "user",
                 content = req.displayLabel,
-                pageNumber = currentPage,
+                pageNumber = displayPageNumber,
                 attachedImage = validImages.firstOrNull()
             )
         )
@@ -488,7 +515,7 @@ fun AiAssistantSidePanel(
                 id = modelMessageId,
                 role = "model",
                 content = "",
-                pageNumber = currentPage,
+                pageNumber = displayPageNumber,
                 isStreaming = true
             )
         )
@@ -625,7 +652,11 @@ fun AiAssistantSidePanel(
                         color = LernspaceTextPrimary
                     )
                     Text(
-                        text = "· Hal $currentPage/$totalPages",
+                        text = if (isOnCoverPage) {
+                            "· Cover ($displayTotalPages hal)"
+                        } else {
+                            "· Hal $displayPageNumber/$displayTotalPages"
+                        },
                         fontSize = 11.5.sp,
                         color = LernspaceTextSecondary,
                         maxLines = 1,
@@ -757,7 +788,7 @@ fun AiAssistantSidePanel(
                                     AiChatMessage(
                                         role = "model",
                                         content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
-                                        pageNumber = currentPage
+                                        pageNumber = displayPageNumber
                                     )
                                 )
                             },
@@ -973,7 +1004,11 @@ fun AiAssistantSidePanel(
                         onValueChange = { inputText = it },
                         placeholder = {
                             Text(
-                                "Tanya Mimo tentang halaman $currentPage...",
+                                if (isOnCoverPage) {
+                                    "Tanya Mimo tentang cover catatan..."
+                                } else {
+                                    "Tanya Mimo tentang halaman $displayPageNumber..."
+                                },
                                 fontSize = 12.5.sp,
                                 color = LernspaceTextSecondary
                             )
@@ -1191,7 +1226,7 @@ private fun ChatMessageItem(
                                 modifier = Modifier.size(12.dp)
                             )
                             Text(
-                                text = "Halaman ${message.pageNumber}",
+                                text = if (message.pageNumber == 0) "Cover" else "Halaman ${message.pageNumber}",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = LernspaceTextSecondary

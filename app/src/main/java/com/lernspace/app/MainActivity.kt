@@ -3,6 +3,7 @@ package com.lernspace.app
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
@@ -34,6 +35,7 @@ import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.navigation.LernspaceTabHost
 import com.lernspace.app.navigation.Screen
+import com.lernspace.app.ui.components.LocalIsInMultiWindowMode
 import com.lernspace.app.ui.components.TabletAppShell
 import com.lernspace.app.ui.focus.FocusCompletionDialog
 import com.lernspace.app.ui.focus.FocusFloatingPill
@@ -69,9 +71,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private val pendingWidgetIntent = mutableStateOf<Intent?>(null)
+    private var isInMultiWindowModeState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        isInMultiWindowModeState = isInMultiWindowMode
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
         handleIncomingDocumentIntent(intent)
         captureWidgetIntent(intent)
@@ -82,7 +86,8 @@ class MainActivity : ComponentActivity() {
                 AppThemeMode.DARK -> true
             }
 
-            LernspaceTheme(darkTheme = isDarkTheme) {
+            CompositionLocalProvider(LocalIsInMultiWindowMode provides isInMultiWindowModeState) {
+                LernspaceTheme(darkTheme = isDarkTheme) {
                 // Instant keep-alive route state
                 var currentRoute by remember { mutableStateOf(Screen.Home.route) }
                 val visitedTabs = remember { mutableStateListOf(Screen.Home.route) }
@@ -206,10 +211,12 @@ class MainActivity : ComponentActivity() {
                     BackHandler {
                         AcademicWorkspaceState.closeNoteEditor()
                     }
-                    NoteEditorScreen(
-                        note = activeEditingNote,
-                        onBack = { AcademicWorkspaceState.closeNoteEditor() }
-                    )
+                    key(activeEditingNote.id) {
+                        NoteEditorScreen(
+                            note = activeEditingNote,
+                            onBack = { AcademicWorkspaceState.closeNoteEditor() }
+                        )
+                    }
                 } else if (isMath3DLab) {
                     BackHandler {
                         if (backStack.size > 1) {
@@ -299,6 +306,7 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { AcademicWorkspaceState.dismissFocusSession() }
                     )
                 }
+            }
             }
         }
     }
@@ -394,11 +402,24 @@ class MainActivity : ComponentActivity() {
         val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
         windowInsetsController.isAppearanceLightStatusBars = lightStatusBars
         if (enable) {
-            windowInsetsController.systemBarsBehavior =
-                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
+            if (!isInMultiWindowMode) {
+                windowInsetsController.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                windowInsetsController.hide(WindowInsetsCompat.Type.systemBars())
+            }
         } else {
             windowInsetsController.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    override fun onMultiWindowModeChanged(isInMultiWindowMode: Boolean, newConfig: Configuration) {
+        super.onMultiWindowModeChanged(isInMultiWindowMode, newConfig)
+        isInMultiWindowModeState = isInMultiWindowMode
+        if (!isInMultiWindowMode && (AcademicWorkspaceState.activeEditingNote != null || isImmersiveFullscreenActive)) {
+            setImmersiveFullscreen(
+                enable = true,
+                lightStatusBars = lightStatusBarOnFocus
+            )
         }
     }
 
@@ -413,7 +434,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && (AcademicWorkspaceState.activeEditingNote != null || isImmersiveFullscreenActive)) {
+        if (hasFocus && !isInMultiWindowMode && (AcademicWorkspaceState.activeEditingNote != null || isImmersiveFullscreenActive)) {
             setImmersiveFullscreen(
                 enable = true,
                 lightStatusBars = false

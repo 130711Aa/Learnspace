@@ -14,7 +14,10 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -25,18 +28,397 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import com.lernspace.app.core.audio.AudioRecordingItem
 import com.lernspace.app.core.audio.NoteAudioController
 import com.lernspace.app.ui.theme.*
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.ln
+
+private val AudioAccentPink = Color(0xFFEC4899)
+
+/**
+ * Cardless inline audio player bar rendered directly inside the expanded top bar.
+ * Matches the sleek Notability-style pill scrubber with speed control and custom recording picker.
+ */
+@Composable
+fun InlineAudioPlayerStrip(
+    audioController: NoteAudioController,
+    onStartNewRecording: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val playState = audioController.playbackState
+    val recordings = audioController.recordings
+    val activeRecording = audioController.activeRecording
+    val totalMs = playState.totalDurationMs.coerceAtLeast(1)
+    val speedLabel = remember(audioController.playbackSpeed) {
+        val s = audioController.playbackSpeed
+        if (s == 1.0f || s == 2.0f) "${s.toInt()}.0X" else "${s}X"
+    }
+    var showRecordingPicker by remember(audioController) { mutableStateOf(false) }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xFF0F172A).copy(alpha = 0.055f))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // 1. Subtle Close [×] Circle
+            Box(
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+                    .border(1.dp, Color(0xFFCBD5E1), CircleShape)
+                    .clickable {
+                        audioController.pausePlayback()
+                        onClose()
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Tutup Pemutar Audio",
+                    tint = Color(0xFF94A3B8),
+                    modifier = Modifier.size(13.dp)
+                )
+            }
+
+            // 2. Play / Pause Icon Button
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .clickable { audioController.togglePlayback() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (playState.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (playState.isPlaying) "Jeda" else "Putar",
+                    tint = Color(0xFF334155),
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // 3. Sleek Slim Pink Scrubber
+            var scrubberWidthPx by remember { mutableFloatStateOf(1f) }
+            val progress = (playState.currentPositionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .widthIn(min = 140.dp, max = 240.dp)
+                    .height(24.dp)
+                    .onSizeChanged { scrubberWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+                    .pointerInput(audioController, totalMs) {
+                        detectTapGestures { offset ->
+                            val frac = (offset.x / scrubberWidthPx).coerceIn(0f, 1f)
+                            audioController.seekTo((frac * totalMs).toInt())
+                        }
+                    }
+                    .pointerInput(audioController, totalMs) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val frac = (change.position.x / scrubberWidthPx).coerceIn(0f, 1f)
+                            audioController.seekTo((frac * totalMs).toInt())
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(modifier = Modifier.fillMaxWidth().height(16.dp)) {
+                    val trackH = 3.5.dp.toPx()
+                    val cy = size.height * 0.5f
+                    val trackTop = cy - trackH * 0.5f
+                    val thumbR = 6.dp.toPx()
+                    val usableW = (size.width - thumbR * 2f).coerceAtLeast(1f)
+                    val thumbCx = thumbR + usableW * progress
+
+                    drawRoundRect(
+                        color = Color(0xFFCBD5E1).copy(alpha = 0.7f),
+                        topLeft = Offset(thumbR, trackTop),
+                        size = Size(usableW, trackH),
+                        cornerRadius = CornerRadius(trackH, trackH)
+                    )
+                    if (thumbCx > thumbR) {
+                        drawRoundRect(
+                            color = AudioAccentPink,
+                            topLeft = Offset(thumbR, trackTop),
+                            size = Size(thumbCx - thumbR, trackH),
+                            cornerRadius = CornerRadius(trackH, trackH)
+                        )
+                    }
+                    drawCircle(
+                        color = Color(0x22000000),
+                        radius = thumbR + 1.dp.toPx(),
+                        center = Offset(thumbCx, cy + 0.5.dp.toPx())
+                    )
+                    drawCircle(
+                        color = Color.White,
+                        radius = thumbR,
+                        center = Offset(thumbCx, cy)
+                    )
+                }
+            }
+
+            // 4. Elapsed / Total Time
+            val timeText = if (playState.isPlaying || playState.currentPositionMs > 0) {
+                NoteAudioController.formatDuration(playState.currentPositionMs.toLong())
+            } else {
+                NoteAudioController.formatDuration(playState.totalDurationMs.toLong())
+            }
+            Text(
+                text = timeText,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color(0xFF64748B)
+            )
+
+            // 5. Playback Speed Chip
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { audioController.cyclePlaybackSpeed() }
+                    .padding(horizontal = 5.dp, vertical = 3.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = speedLabel,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = Color(0xFF475569)
+                )
+            }
+
+            // 6. More / Recordings Picker Trigger (Custom Styled Dropdown)
+            Box {
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(if (showRecordingPicker) Color(0xFFE2E8F0) else Color.Transparent)
+                        .clickable { showRecordingPicker = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.MoreHoriz,
+                        contentDescription = "Pilih & Kelola Rekaman",
+                        tint = Color(0xFF475569),
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                StyledRecordingPickerDropdown(
+                    expanded = showRecordingPicker,
+                    recordings = recordings,
+                    activeRecordingId = activeRecording?.id,
+                    onDismiss = { showRecordingPicker = false },
+                    onSelectRecording = { recId ->
+                        showRecordingPicker = false
+                        audioController.selectRecording(recId)
+                    },
+                    onDeleteRecording = { recId ->
+                        audioController.deleteRecording(recId)
+                        if (audioController.recordings.isEmpty()) {
+                            showRecordingPicker = false
+                            onClose()
+                        }
+                    },
+                    onStartNewRecording = {
+                        showRecordingPicker = false
+                        onStartNewRecording()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StyledRecordingPickerDropdown(
+    expanded: Boolean,
+    recordings: List<AudioRecordingItem>,
+    activeRecordingId: String?,
+    onDismiss: () -> Unit,
+    onSelectRecording: (String) -> Unit,
+    onDeleteRecording: (String) -> Unit,
+    onStartNewRecording: () -> Unit
+) {
+    val dateFmt = remember { SimpleDateFormat("dd MMM · HH:mm", Locale.getDefault()) }
+
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(16.dp),
+        containerColor = Color.White,
+        shadowElevation = 10.dp,
+        border = BorderStroke(1.dp, Color(0xFFE2E8F0))
+    ) {
+        Column(
+            modifier = Modifier
+                .width(292.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Rekaman Suara",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
+                    )
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = Color(0xFFF1F5F9)
+                    ) {
+                        Text(
+                            text = "${recordings.size}",
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF475569),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFF1F5F9),
+                    border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(onClick = onStartNewRecording)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = "Rekam Baru",
+                            tint = Color(0xFF0F172A),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = "Rekam Baru",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF0F172A)
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = Color(0xFFF1F5F9))
+
+            recordings.forEach { rec ->
+                val isSel = rec.id == activeRecordingId
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (isSel) Color(0xFFF8FAFC) else Color.Transparent,
+                    border = if (isSel) BorderStroke(1.dp, Color(0xFFE2E8F0)) else null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectRecording(rec.id) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(9.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSel) AudioAccentPink.copy(alpha = 0.12f)
+                                    else Color(0xFFF1F5F9)
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = if (isSel) Icons.Filled.GraphicEq else Icons.Filled.MicNone,
+                                contentDescription = null,
+                                tint = if (isSel) AudioAccentPink else Color(0xFF64748B),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = rec.title,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSel) Color(0xFF0F172A) else Color(0xFF334155),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${NoteAudioController.formatDuration(rec.durationMs.toLong())} · ${dateFmt.format(Date(rec.createdAtMs))}",
+                                fontSize = 10.5.sp,
+                                color = Color(0xFF64748B),
+                                maxLines = 1
+                            )
+                        }
+
+                        if (isSel) {
+                            Icon(
+                                imageVector = Icons.Filled.Check,
+                                contentDescription = "Aktif",
+                                tint = AudioAccentPink,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .clickable { onDeleteRecording(rec.id) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = "Hapus Rekaman",
+                                tint = Color(0xFF94A3B8),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 /**
  * Compact, elegant Audio Lecture Recording & Player Bar.
@@ -56,7 +438,7 @@ fun AudioLectureBar(
     val hasAudio = audioController.hasExistingRecording
     val recordings = audioController.recordings
     val activeRecording = audioController.activeRecording
-    var showRecordingPicker by remember { mutableStateOf(false) }
+    var showRecordingPicker by remember(audioController) { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -217,27 +599,35 @@ fun AudioLectureBar(
                                     )
                                 }
                             }
-                            DropdownMenu(
+                            StyledRecordingPickerDropdown(
                                 expanded = showRecordingPicker,
-                                onDismissRequest = { showRecordingPicker = false }
-                            ) {
-                                recordings.forEach { rec ->
-                                    val isSel = rec.id == activeRecording?.id
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = "${rec.title} · ${NoteAudioController.formatDuration(rec.durationMs.toLong())}",
-                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                                                color = if (isSel) AccentBlue else LernspaceTextPrimary
-                                            )
-                                        },
-                                        onClick = {
-                                            showRecordingPicker = false
-                                            audioController.selectRecording(rec.id)
-                                        }
-                                    )
+                                recordings = recordings,
+                                activeRecordingId = activeRecording?.id,
+                                onDismiss = { showRecordingPicker = false },
+                                onSelectRecording = { recId ->
+                                    showRecordingPicker = false
+                                    audioController.selectRecording(recId)
+                                },
+                                onDeleteRecording = { recId ->
+                                    audioController.deleteRecording(recId)
+                                    if (audioController.recordings.isEmpty()) {
+                                        showRecordingPicker = false
+                                        onClose()
+                                    }
+                                },
+                                onStartNewRecording = {
+                                    showRecordingPicker = false
+                                    val hasMicPermission = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.RECORD_AUDIO
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (hasMicPermission) {
+                                        audioController.startNewRecording()
+                                    } else {
+                                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                    }
                                 }
-                            }
+                            )
                         }
                     }
 

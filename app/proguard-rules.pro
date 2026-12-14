@@ -27,9 +27,13 @@
 -keep class com.lernspace.app.widget.** { *; }
 -keep class com.lernspace.app.core.notifications.** { *; }
 
-# Preserve Jetpack Ink native JNI bindings
+# Preserve Jetpack Ink native JNI bindings & low-latency prediction
 -keep class androidx.ink.** { *; }
 -dontwarn androidx.ink.**
+-keep class androidx.input.motionprediction.** { *; }
+-dontwarn androidx.input.motionprediction.**
+-keep class androidx.graphics.lowlatency.** { *; }
+-dontwarn androidx.graphics.lowlatency.**
 
 # Preserve ML Kit Text Recognition & Digital Ink
 -keep class com.google.mlkit.** { *; }

@@ -38,6 +38,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lernspace.app.ui.workspace.model.ImageElement
 
+@Stable
+class ImagePillLiveState {
+    var imageId by mutableStateOf<String?>(null)
+    var worldX by mutableFloatStateOf(0f)
+    var worldY by mutableFloatStateOf(0f)
+    var worldWidth by mutableFloatStateOf(0f)
+    var worldHeight by mutableFloatStateOf(0f)
+    var worldRotation by mutableFloatStateOf(0f)
+    var isRotating by mutableStateOf(false)
+}
+
 @Composable
 fun DraggableImage(
     image: ImageElement,
@@ -56,6 +67,8 @@ fun DraggableImage(
     onBringBackward: () -> Unit = {},
     onDelete: () -> Unit,
     isSelectionEnabled: Boolean = true,
+    showInlinePill: Boolean = true,
+    livePillState: ImagePillLiveState? = null,
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
@@ -77,6 +90,35 @@ fun DraggableImage(
     }
     LaunchedEffect(image.rotationDegrees) {
         worldRotation = image.rotationDegrees
+    }
+
+    LaunchedEffect(livePillState, image.id, image.isSelected) {
+        val pillState = livePillState ?: return@LaunchedEffect
+        if (!image.isSelected) {
+            if (pillState.imageId == image.id) {
+                pillState.imageId = null
+            }
+            return@LaunchedEffect
+        }
+        snapshotFlow {
+            listOf(worldX, worldY, worldWidth, worldHeight, worldRotation, isRotating)
+        }.collect {
+            pillState.imageId = image.id
+            pillState.worldX = worldX
+            pillState.worldY = worldY
+            pillState.worldWidth = worldWidth
+            pillState.worldHeight = worldHeight
+            pillState.worldRotation = worldRotation
+            pillState.isRotating = isRotating
+        }
+    }
+
+    DisposableEffect(livePillState, image.id) {
+        onDispose {
+            if (livePillState?.imageId == image.id) {
+                livePillState.imageId = null
+            }
+        }
     }
 
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
@@ -309,22 +351,11 @@ fun DraggableImage(
         }
 
         // Floating Action Pill kept upright above the element (hidden while actively rotating)
-        if (image.isSelected && !isRotating) {
-            val pillBg = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f)
-            val pillBorder = if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE2E8F0)
-            val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0F172A)
-            val pillDivider = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE2E8F0)
-            val lockActionColor = if (image.isLocked) {
-                Color(0xFF2563EB)
-            } else {
-                if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF475569)
-            }
-
-            // Universal Object Menu Pill centered above the selected image (counter-scaled so it stays crisp & tappable)
+        if (showInlinePill && image.isSelected && !isRotating) {
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = pillBg,
-                border = BorderStroke(1.dp, pillBorder),
+                color = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f),
+                border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE2E8F0)),
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -341,162 +372,252 @@ fun DraggableImage(
                         translationY = -(extraTop + 48.dp.toPx() * inv)
                     }
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (!image.isLocked) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.OpenWith,
-                                contentDescription = "Geser",
-                                tint = pillText,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Geser",
-                                fontSize = 11.5.sp,
-                                color = pillText,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(pillDivider)
-                        )
-                    }
-
-                    // Lock / Unlock
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { currentOnToggleLock() }
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (image.isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                            contentDescription = if (image.isLocked) "Buka Kunci" else "Kunci Posisi",
-                            tint = lockActionColor,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (image.isLocked) "Buka" else "Kunci",
-                            fontSize = 11.5.sp,
-                            color = lockActionColor,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(16.dp)
-                            .background(pillDivider)
-                    )
-
-                    // Crop (Freehand / Rectangle) when unlocked
-                    if (!image.isLocked) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable { currentOnCrop() }
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Crop,
-                                contentDescription = "Crop Gambar",
-                                tint = pillText,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "Crop",
-                                fontSize = 11.5.sp,
-                                color = pillText,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(pillDivider)
-                        )
-                    }
-
-                    // Bring Forward / Bring Backward (icon only) when unlocked
-                    if (!image.isLocked) {
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .clickable { currentOnBringForward() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BringForwardIcon,
-                                contentDescription = "Bring Forward",
-                                tint = pillText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .clickable { currentOnBringBackward() },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = BringBackwardIcon,
-                                contentDescription = "Bring Backward",
-                                tint = pillText,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(pillDivider)
-                        )
-                    }
-
-                    // Red Trash Delete Icon (Goodnotes style)
-                    Box(
-                        modifier = Modifier
-                            .size(26.dp)
-                            .clip(CircleShape)
-                            .clickable { currentOnDelete() },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = "Hapus Gambar",
-                            tint = Color(0xFFEF4444),
-                            modifier = Modifier.size(17.dp)
-                        )
-                    }
-                }
+                ImageActionPillContent(
+                    isLocked = image.isLocked,
+                    isDarkTheme = isDarkTheme,
+                    onToggleLock = currentOnToggleLock,
+                    onCrop = currentOnCrop,
+                    onBringForward = currentOnBringForward,
+                    onBringBackward = currentOnBringBackward,
+                    onDelete = currentOnDelete
+                )
             }
+        }
+    }
+}
+
+@Composable
+fun SelectedImageActionPillOverlay(
+    image: ImageElement,
+    livePillState: ImagePillLiveState?,
+    isDarkTheme: Boolean,
+    scaleProvider: () -> Float,
+    panXProvider: () -> Float,
+    panYProvider: () -> Float,
+    onToggleLock: () -> Unit,
+    onCrop: () -> Unit,
+    onBringForward: () -> Unit,
+    onBringBackward: () -> Unit,
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isActiveLive = livePillState?.imageId == image.id
+    if (isActiveLive && livePillState?.isRotating == true) return
+
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentPanXProvider by rememberUpdatedState(panXProvider)
+    val currentPanYProvider by rememberUpdatedState(panYProvider)
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (isDarkTheme) Color(0xFF18181B).copy(alpha = 0.96f) else Color.White.copy(alpha = 0.98f),
+        border = BorderStroke(1.dp, if (isDarkTheme) Color(0xFF27272A) else Color(0xFFE2E8F0)),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .wrapContentSize(Alignment.TopStart, unbounded = true)
+            .graphicsLayer {
+                val useLive = livePillState != null && livePillState.imageId == image.id
+                val wx = if (useLive) livePillState!!.worldX else image.x
+                val wy = if (useLive) livePillState!!.worldY else image.y
+                val ww = if (useLive) livePillState!!.worldWidth else image.width
+                val wh = if (useLive) livePillState!!.worldHeight else image.height
+                val wrot = if (useLive) livePillState!!.worldRotation else image.rotationDegrees
+
+                val s = currentScaleProvider().coerceAtLeast(0.05f)
+                val px = currentPanXProvider()
+                val py = currentPanYProvider()
+                val rad = Math.toRadians(wrot.toDouble())
+                val extraTopWorld = ((kotlin.math.abs(kotlin.math.sin(rad)) * ww +
+                    kotlin.math.abs(kotlin.math.cos(rad)) * wh - wh) / 2.0)
+                    .toFloat().coerceAtLeast(0f)
+
+                translationX = (wx + ww * 0.5f) * s + px - size.width * 0.5f
+                translationY = (wy - extraTopWorld) * s + py - 48.dp.toPx()
+            }
+    ) {
+        ImageActionPillContent(
+            isLocked = image.isLocked,
+            isDarkTheme = isDarkTheme,
+            onToggleLock = onToggleLock,
+            onCrop = onCrop,
+            onBringForward = onBringForward,
+            onBringBackward = onBringBackward,
+            onDelete = onDelete
+        )
+    }
+}
+
+@Composable
+private fun ImageActionPillContent(
+    isLocked: Boolean,
+    isDarkTheme: Boolean,
+    onToggleLock: () -> Unit,
+    onCrop: () -> Unit,
+    onBringForward: () -> Unit,
+    onBringBackward: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val pillText = if (isDarkTheme) Color(0xFFF4F4F5) else Color(0xFF0F172A)
+    val pillDivider = if (isDarkTheme) Color(0xFF3F3F46) else Color(0xFFE2E8F0)
+    val lockActionColor = if (isLocked) {
+        Color(0xFF2563EB)
+    } else {
+        if (isDarkTheme) Color(0xFFA1A1AA) else Color(0xFF475569)
+    }
+
+    Row(
+        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        if (!isLocked) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.OpenWith,
+                    contentDescription = "Geser",
+                    tint = pillText,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Geser",
+                    fontSize = 11.5.sp,
+                    color = pillText,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(pillDivider)
+            )
+        }
+
+        // Lock / Unlock
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .clickable { onToggleLock() }
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = if (isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                contentDescription = if (isLocked) "Buka Kunci" else "Kunci Posisi",
+                tint = lockActionColor,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = if (isLocked) "Buka" else "Kunci",
+                fontSize = 11.5.sp,
+                color = lockActionColor,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+
+        Box(
+            modifier = Modifier
+                .width(1.dp)
+                .height(16.dp)
+                .background(pillDivider)
+        )
+
+        // Crop (Freehand / Rectangle) when unlocked
+        if (!isLocked) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable { onCrop() }
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Crop,
+                    contentDescription = "Crop Gambar",
+                    tint = pillText,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Crop",
+                    fontSize = 11.5.sp,
+                    color = pillText,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(pillDivider)
+            )
+        }
+
+        // Bring Forward / Bring Backward (icon only) when unlocked
+        if (!isLocked) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable { onBringForward() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = BringForwardIcon,
+                    contentDescription = "Bring Forward",
+                    tint = pillText,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable { onBringBackward() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = BringBackwardIcon,
+                    contentDescription = "Bring Backward",
+                    tint = pillText,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .height(16.dp)
+                    .background(pillDivider)
+            )
+        }
+
+        // Red Trash Delete Icon (Goodnotes style)
+        Box(
+            modifier = Modifier
+                .size(26.dp)
+                .clip(CircleShape)
+                .clickable { onDelete() },
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.DeleteOutline,
+                contentDescription = "Hapus Gambar",
+                tint = Color(0xFFEF4444),
+                modifier = Modifier.size(17.dp)
+            )
         }
     }
 }

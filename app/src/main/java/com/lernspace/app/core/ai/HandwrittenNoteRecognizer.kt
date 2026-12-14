@@ -1051,6 +1051,63 @@ object HandwrittenNoteRecognizer {
     suspend fun recognizeNoteOffline(note: NoteUiModel): HandwritingRecognitionResult =
         recognizePagesOffline(cacheKeyId = note.id, pages = note.pages)
 
+    private val onDeviceInkMutex = Mutex()
+
+    /**
+     * Pure on-device fallback OCR for a single page (0 network tokens, immune to cloud rate-limits):
+     * combines TextBoxes, ML Kit Digital Ink (for handwriting strokes), and ML Kit TextRecognition (for bitmap/PDF/images).
+     */
+    suspend fun recognizeSinglePageOnDevice(
+        page: NotePageData,
+        bitmap: Bitmap?
+    ): String = withContext(Dispatchers.IO) {
+        val parts = mutableListOf<String>()
+
+        val boxText = page.textBoxes
+            .mapNotNull { it.text.trim().takeIf { t -> t.isNotEmpty() } }
+            .joinToString("\n")
+        if (boxText.isNotBlank()) parts.add(boxText)
+
+        if (page.strokes.isNotEmpty()) {
+            val inkText = try {
+                onDeviceInkMutex.withLock {
+                    val rec = initDigitalInkRecognizer()
+                    try {
+                        if (rec != null) recognizeStrokesWithDigitalInk(rec, page.strokes).fullText.trim() else ""
+                    } finally {
+                        try { rec?.close() } catch (_: Exception) {}
+                    }
+                }
+            } catch (e: Exception) {
+                Log.w("HandwrittenNoteRec", "On-device DigitalInk fallback failed", e)
+                ""
+            }
+            if (inkText.isNotBlank()) parts.add(inkText)
+        }
+
+        if (bitmap != null && !bitmap.isRecycled) {
+            val mlKitText = try {
+                val client = com.google.mlkit.vision.text.TextRecognition.getClient(
+                    com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+                )
+                try {
+                    val input = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+                    com.google.android.gms.tasks.Tasks.await(client.process(input)).text.trim()
+                } finally {
+                    client.close()
+                }
+            } catch (e: Exception) {
+                Log.w("HandwrittenNoteRec", "On-device ML Kit TextRecognition fallback failed", e)
+                ""
+            }
+            if (mlKitText.isNotBlank() && parts.none { it.contains(mlKitText, ignoreCase = true) }) {
+                parts.add(mlKitText)
+            }
+        }
+
+        parts.joinToString("\n\n").trim()
+    }
+
     suspend fun recognizePagesOffline(
         cacheKeyId: String,
         pages: List<NotePageData>

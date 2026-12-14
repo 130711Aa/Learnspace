@@ -1,10 +1,13 @@
 package com.lernspace.app.ui.workspace
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.util.Base64
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.text.SimpleDateFormat
@@ -128,7 +131,7 @@ import com.lernspace.app.core.ai.SearchableTextSegment
 import com.lernspace.app.core.document.DocumentToPdfConverter
 import com.lernspace.app.core.math.MathPlotHelper
 import com.lernspace.app.core.audio.NoteAudioController
-import com.lernspace.app.ui.workspace.components.AudioLectureBar
+import com.lernspace.app.ui.workspace.components.InlineAudioPlayerStrip
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.local.NoteThumbnailCache
@@ -277,10 +280,64 @@ fun NoteEditorScreen(
     var showAudioBar by remember(activeState.note.id) {
         mutableStateOf(audioController.hasExistingRecording)
     }
-    var isAudioSyncTapMode by remember(activeState.note.id) { mutableStateOf(false) }
-    LaunchedEffect(showAudioBar, audioController.recordingState.isRecording, audioController.hasExistingRecording) {
-        if (!showAudioBar || audioController.recordingState.isRecording || !audioController.hasExistingRecording) {
-            isAudioSyncTapMode = false
+    val currentAudioController by rememberUpdatedState(audioController)
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            val ctrl = currentAudioController
+            val started = if (ctrl.hasExistingRecording) {
+                ctrl.startNewRecording()
+            } else {
+                ctrl.startRecording()
+            }
+            if (!started) {
+                Toast.makeText(context, "Gagal memulai perekaman audio", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            Toast.makeText(context, "Izin mikrofon diperlukan untuk merekam suara", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun stopActiveAudioSession() {
+        if (audioController.recordingState.isRecording) {
+            audioController.stopRecording()
+        }
+        audioController.stopPlayback()
+    }
+
+    fun startAudioRecordingWithPermission() {
+        val hasMicPermission = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasMicPermission) {
+            val started = if (audioController.hasExistingRecording) {
+                audioController.startNewRecording()
+            } else {
+                audioController.startRecording()
+            }
+            if (!started) {
+                Toast.makeText(context, "Gagal memulai perekaman audio", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun handleMicToggle() {
+        when {
+            audioController.recordingState.isRecording -> {
+                audioController.stopRecording()
+                showAudioBar = true
+            }
+            audioController.hasExistingRecording -> {
+                showAudioBar = !showAudioBar
+            }
+            else -> {
+                startAudioRecordingWithPermission()
+            }
         }
     }
 
@@ -303,6 +360,7 @@ fun NoteEditorScreen(
     val penTipSharpness = AppSettingsManager.penTipSharpness
     val penPressureSensitivity = AppSettingsManager.penPressureSensitivity
     val penTipFlatness = AppSettingsManager.penTipFlatness
+    val penStabilization = AppSettingsManager.penStabilization
 
     // Brush calculation reacting immediately to independent tool presets
     val currentBrush = remember(
@@ -313,6 +371,7 @@ fun NoteEditorScreen(
         penTipSharpness,
         penPressureSensitivity,
         penTipFlatness,
+        penStabilization,
         highlighterColor,
         highlighterThickness,
         adaptiveBrushEpsilon
@@ -331,7 +390,8 @@ fun NoteEditorScreen(
                     brushType = penBrushType,
                     tipSharpness = penTipSharpness,
                     pressureSensitivity = penPressureSensitivity,
-                    tipFlatness = penTipFlatness
+                    tipFlatness = penTipFlatness,
+                    stabilization = penStabilization
                 )
                 Brush.createWithComposeColor(
                     family = family,
@@ -345,6 +405,7 @@ fun NoteEditorScreen(
 
     // Auto-save on exit or disposal
     fun handleBack() {
+        stopActiveAudioSession()
         primaryState.saveActivePageData(immediate = true)
         secondaryState?.saveActivePageData(immediate = true)
         AppSettingsManager.ensureSafeActiveTool()
@@ -352,6 +413,7 @@ fun NoteEditorScreen(
     }
 
     fun handleCloseSplit() {
+        stopActiveAudioSession()
         secondaryState?.saveActivePageData(immediate = true)
         secondaryNote?.let { AcademicDatabaseManager.persistNote(it, immediate = true) }
         tabSecondaryNotes.remove(currentTabNote.id)
@@ -405,7 +467,6 @@ fun NoteEditorScreen(
         }
     }
 
-    LaunchedEffect(showAudioBar) { if (showAudioBar) bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR) }
     LaunchedEffect(showInteractiveGraphDialog) { if (showInteractiveGraphDialog) bringFloatingWindowToFront(NoteFloatingWindowId.GRAPH) }
     LaunchedEffect(showHandbookWindow) { if (showHandbookWindow) bringFloatingWindowToFront(NoteFloatingWindowId.HANDBOOK) }
     LaunchedEffect(showAiAssistantPanel, showBrowserPanel, showSecondBrainPanel) {
@@ -831,6 +892,8 @@ fun NoteEditorScreen(
                 }
 
                 if (showAiAssistantPanel) {
+                    val activeHasCoverPage = activeState.canvasType == NoteCanvasType.PAGED_NOTE &&
+                        CoverStyle.fromString(activeState.note.coverStyle) != CoverStyle.NONE
                     AiAssistantSidePanel(
                         messages = activeState.aiChatMessages,
                         noteId = activeState.note.id,
@@ -838,6 +901,7 @@ fun NoteEditorScreen(
                         subject = activeState.subject,
                         currentPage = activeState.currentPageIndex + 1,
                         totalPages = activeState.totalPages,
+                        hasCoverPage = activeHasCoverPage,
                         canvasTypeTitle = activeState.canvasType.title,
                         isExpanded = isAiPanelExpanded,
                         onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
@@ -846,7 +910,13 @@ fun NoteEditorScreen(
                             showAiAssistantPanel = false
                         },
                         audioController = audioController,
-                        onOpenAudioRecorder = { showAudioBar = true },
+                        onOpenAudioRecorder = {
+                            if (audioController.hasExistingRecording) {
+                                showAudioBar = true
+                            } else {
+                                startAudioRecordingWithPermission()
+                            }
+                        },
                         onCapturePageSnapshot = {
                             withContext(Dispatchers.Default) {
                                 PageCaptureHelper.capturePageBitmap(context, activeState, targetWidth = 1200)
@@ -988,43 +1058,13 @@ fun NoteEditorScreen(
                 activeTool = activeTool,
                 onSelectTool = { tool ->
                     AppSettingsManager.updateActiveTool(tool)
-                    if (tool != NoteTool.TEXT) {
+                    if (tool != NoteTool.TEXT && tool != NoteTool.STICKY_NOTE) {
                         activeState.deselectAll()
-                    } else {
-                        activeState.deselectAll()
-                        activeState.pushUndoSnapshot()
-                        val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                        val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                        activeState.textBoxes.add(
-                            TextBoxElement(
-                                x = maxOf(40f, screenCenterX),
-                                y = maxOf(80f, screenCenterY),
-                                width = 420f,
-                                height = 140f,
-                                text = "",
-                                isSelected = true
-                            )
-                        )
                     }
                 },
                 onAddStickyNote = {
-                    AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                    AppSettingsManager.updateActiveTool(NoteTool.STICKY_NOTE)
                     activeState.deselectAll()
-                    activeState.pushUndoSnapshot()
-                    val screenCenterX = (-activeState.panX + 260f) / activeState.scale
-                    val screenCenterY = (-activeState.panY + 220f) / activeState.scale
-                    activeState.textBoxes.add(
-                        TextBoxElement(
-                            x = maxOf(40f, screenCenterX),
-                            y = maxOf(80f, screenCenterY),
-                            width = 300f,
-                            height = 250f,
-                            text = "",
-                            fontSize = 24f,
-                            stickyColorArgb = 0xFFFEF08A.toInt(),
-                            isSelected = true
-                        )
-                    )
                 },
                 selectedShapeType = selectedShapeType,
                 onSelectShapeType = { AppSettingsManager.updateSelectedShapeType(it) },
@@ -1039,19 +1079,21 @@ fun NoteEditorScreen(
                 onPickImage = {
                     imagePickerLauncher.launch("image/*")
                 },
-                canUndo = activeState.undoStack.isNotEmpty(),
+                canUndo = activeState.canUndo,
                 onUndo = { activeState.undo() },
-                canRedo = activeState.redoStack.isNotEmpty(),
+                canRedo = activeState.canRedo,
                 onRedo = { activeState.redo() },
                 onClearAll = { showClearCanvasDialog = true },
                 onExportPdf = { handleExportPdf() },
                 isExporting = isExporting,
                 isDarkPaper = activeState.isDarkPaper,
                 onToggleDarkPaper = { activeState.toggleDarkPaper() },
+                isGraphOpen = showInteractiveGraphDialog,
                 onOpenGraph = {
                     showInteractiveGraphDialog = true
                     interactiveGraphFunction = ""
                 },
+                isElementsOpen = showElementsLibrary,
                 onOpenElementsLibrary = {
                     showElementsLibrary = true
                 },
@@ -1100,10 +1142,22 @@ fun NoteEditorScreen(
                     pendingAiAction = AiQuickAction.CHEAT_SHEET
                 },
                 isDocMode = activeState.canvasType == NoteCanvasType.DOC_DOCUMENT,
+                isAudioRecording = audioController.recordingState.isRecording,
+                audioRecordingElapsedMs = audioController.recordingState.elapsedMs,
                 hasAudioRecording = audioController.hasExistingRecording,
                 isAudioBarOpen = showAudioBar,
-                onToggleAudioBar = {
-                    showAudioBar = !showAudioBar
+                onToggleAudioBar = { handleMicToggle() },
+                inlineAudioPlayerContent = {
+                    key(activeState.note.id) {
+                        InlineAudioPlayerStrip(
+                            audioController = audioController,
+                            onStartNewRecording = { startAudioRecordingWithPermission() },
+                            onClose = {
+                                audioController.pausePlayback()
+                                showAudioBar = false
+                            }
+                        )
+                    }
                 },
                 isPageSidebarOpen = isPageSidebarOpen,
                 onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
@@ -1125,12 +1179,14 @@ fun NoteEditorScreen(
                 tabSplitTitles = tabSecondaryNotes.mapValues { it.value.title },
                 isSaving = isSavingCurrentTab,
                 onSelectTab = { tabNote ->
+                    stopActiveAudioSession()
                     primaryState.saveActivePageData(immediate = false)
                     secondaryState?.saveActivePageData(immediate = false)
                     activeTabNoteId = tabNote.id
                     activeNoteId = tabNote.id
                 },
                 onCloseTab = { tabNote ->
+                    stopActiveAudioSession()
                     if (openTabs.size <= 1) {
                         handleBack()
                     } else {
@@ -1167,7 +1223,7 @@ fun NoteEditorScreen(
                     activeTool = activeTool,
                     onSelectTool = { tool ->
                         AppSettingsManager.updateActiveTool(tool)
-                        if (tool != NoteTool.TEXT) {
+                        if (tool != NoteTool.TEXT && tool != NoteTool.STICKY_NOTE) {
                             activeState.deselectAll()
                         }
                     },
@@ -1191,17 +1247,16 @@ fun NoteEditorScreen(
                     onToggleAutoSelectPenAfterErase = { AppSettingsManager.updateAutoSelectPenAfterErase(it) },
                     lassoMode = AppSettingsManager.lassoMode,
                     onSelectLassoMode = { AppSettingsManager.updateLassoMode(it) },
-                    canUndo = activeState.undoStack.isNotEmpty(),
+                    canUndo = activeState.canUndo,
                     onUndo = { activeState.undo() },
-                    canRedo = activeState.redoStack.isNotEmpty(),
+                    canRedo = activeState.canRedo,
                     onRedo = { activeState.redo() },
                     isPageSidebarOpen = isPageSidebarOpen,
                     onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
                     onBottomDockOccupiedChange = { isActiveToolBarOnBottom = it },
                     modifier = Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
-                        .padding(top = 86.dp)
+                        .padding(top = topBarBottomDp)
                         .zIndex(9f)
                 )
             }
@@ -1281,9 +1336,9 @@ fun NoteEditorScreen(
                                 rulerState = rulerState,
                                 onUpdateRulerState = { rulerState = it },
                                 audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
-                                isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
-                                isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
-                                audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                isAudioSyncTapMode = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
+                                isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
+                                audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
                                 onSeekAudioToTimestamp = { tsMs ->
                                     audioController.seekAndPlay(tsMs.toInt())
                                 },
@@ -1463,10 +1518,12 @@ fun NoteEditorScreen(
                                     onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
-                                    audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
-                                    isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
-                                    isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
-                                    audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                    audioRecordingElapsedMsProvider = {
+                                        if (activeNoteId == leftState.note.id) audioController.currentRecordingElapsedMs else -1L
+                                    },
+                                    isAudioSyncTapMode = activeNoteId == leftState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
+                                    isAudioPlaybackHighlightActive = activeNoteId == leftState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
+                                    audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
                                     onSeekAudioToTimestamp = { tsMs ->
                                         audioController.seekAndPlay(tsMs.toInt())
                                     },
@@ -1577,10 +1634,12 @@ fun NoteEditorScreen(
                                     onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
-                                    audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
-                                    isAudioSyncTapMode = isAudioSyncTapMode && showAudioBar && audioController.hasExistingRecording,
-                                    isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && (audioController.playbackState.isPlaying || isAudioSyncTapMode),
-                                    audioPlaybackPositionMsProvider = { audioController.playbackState.currentPositionMs },
+                                    audioRecordingElapsedMsProvider = {
+                                        if (activeNoteId == rightState.note.id) audioController.currentRecordingElapsedMs else -1L
+                                    },
+                                    isAudioSyncTapMode = activeNoteId == rightState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
+                                    isAudioPlaybackHighlightActive = activeNoteId == rightState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
+                                    audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
                                     onSeekAudioToTimestamp = { tsMs ->
                                         audioController.seekAndPlay(tsMs.toInt())
                                     },
@@ -1604,49 +1663,6 @@ fun NoteEditorScreen(
         // ── 2. SINGLE UNIFIED TOP APP BAR + FLOATING TOOLS (when not docked-split) ──
         if (!showAnimatedDockedSplit) {
             renderEditorChrome()
-        }
-
-        // Floating Audio Lecture Bar (Bottom-center by default, auto-dodges bottom-docked Active Tool Bar & freely draggable)
-        var audioBarOffsetX by remember { mutableFloatStateOf(0f) }
-        var audioBarOffsetY by remember { mutableFloatStateOf(0f) }
-        val audioBarBottomPadding by animateDpAsState(
-            targetValue = if (effectiveToolBarOnBottom) 62.dp else 14.dp,
-            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-            label = "audioBarBottomClearance"
-        )
-        AnimatedVisibility(
-            visible = showAudioBar,
-            enter = slideInVertically(animationSpec = tween(200, easing = LinearOutSlowInEasing)) { it * 2 },
-            exit = slideOutVertically(animationSpec = tween(170, easing = FastOutLinearInEasing)) { it * 2 },
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .navigationBarsPadding()
-                .padding(bottom = audioBarBottomPadding)
-                .offset { IntOffset(audioBarOffsetX.roundToInt(), audioBarOffsetY.roundToInt()) }
-                .zIndex(floatingWindowZ[NoteFloatingWindowId.AUDIO_BAR] ?: 15f)
-                .pointerInput(Unit) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-                        bringFloatingWindowToFront(NoteFloatingWindowId.AUDIO_BAR)
-                    }
-                }
-                .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        audioBarOffsetX += dragAmount.x
-                        audioBarOffsetY += dragAmount.y
-                    }
-                }
-        ) {
-            AudioLectureBar(
-                audioController = audioController,
-                isAudioSyncTapMode = isAudioSyncTapMode,
-                onToggleAudioSyncTapMode = { isAudioSyncTapMode = !isAudioSyncTapMode },
-                onClose = {
-                    isAudioSyncTapMode = false
-                    showAudioBar = false
-                }
-            )
         }
 
         // High-Performance Floating GeoGebra-style 2D Function & Circle Graph Window
@@ -2016,6 +2032,7 @@ fun NoteEditorScreen(
                 currentNoteId = currentTabNote.id,
                 availableNotes = AcademicWorkspaceState.notes,
                 onSelectNote = { selectedNote ->
+                    stopActiveAudioSession()
                     primaryState.saveActivePageData(immediate = false)
                     secondaryState?.saveActivePageData(immediate = false)
                     if (openTabs.none { it.id == selectedNote.id }) {
@@ -2026,6 +2043,7 @@ fun NoteEditorScreen(
                     showNewTabDialog = false
                 },
                 onCreateScratchpad = {
+                    stopActiveAudioSession()
                     primaryState.saveActivePageData()
                     secondaryState?.saveActivePageData()
                     val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())

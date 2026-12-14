@@ -1083,3 +1083,237 @@ internal fun AboutAndSystemSection() {
     }
 }
 
+@Composable
+internal fun AiProvidersSection() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val primary = com.lernspace.app.core.ai.GeminiApiClient.primaryProvider
+    val autoFallback = com.lernspace.app.core.ai.GeminiApiClient.autoFallbackEnabled
+    val lastProvider = com.lernspace.app.core.ai.GeminiApiClient.lastUsedProviderLabel
+    var testingProvider by remember { mutableStateOf<com.lernspace.app.core.ai.AiProviderType?>(null) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "AI Providers & Auto-Fallback",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark
+            )
+            Text(
+                text = "Atur provider utama dan cadangan (otomatis pindah jika kena rate limit / timeout)",
+                fontSize = 12.sp,
+                color = LernspaceTextSecondary
+            )
+        }
+
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = LernspaceSurfaceLow,
+            border = BorderStroke(1.dp, LernspaceBorder),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Auto-Fallback Antar Provider",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark
+                        )
+                        Text(
+                            text = "Jika provider utama timeout / 429 / 502, otomatis lanjut ke provider cadangan yang aktif",
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                    com.lernspace.app.ui.components.LernspaceSwitch(
+                        checked = autoFallback,
+                        onCheckedChange = { com.lernspace.app.core.ai.GeminiApiClient.setAutoFallback(context, it) }
+                    )
+                }
+
+                if (lastProvider.isNotBlank()) {
+                    Text(
+                        text = "Provider terakhir berhasil: $lastProvider",
+                        fontSize = 11.sp,
+                        color = Color(0xFF15803D),
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                HorizontalDivider(color = LernspaceBorder)
+
+                Text(
+                    text = "Pilih Provider Utama",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = LernspaceDark
+                )
+
+                com.lernspace.app.core.ai.AiProviderType.entries.forEach { provider ->
+                    val isConfigured = com.lernspace.app.core.ai.GeminiApiClient.isProviderConfigured(provider)
+                    val isPrimary = primary == provider
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isPrimary) Color(0xFFEFF6FF) else LernspaceSurfaceCard,
+                        border = BorderStroke(1.dp, if (isPrimary) Color(0xFF2563EB) else LernspaceBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (isConfigured) {
+                                    com.lernspace.app.core.ai.GeminiApiClient.updatePrimaryProvider(context, provider)
+                                } else {
+                                    android.widget.Toast.makeText(
+                                        context,
+                                        "Isi API key ${provider.displayName} dulu di bawah sebelum dijadikan utama",
+                                        android.widget.Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = provider.displayName,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = LernspaceDark
+                                )
+                                Text(
+                                    text = provider.subtitle,
+                                    fontSize = 11.sp,
+                                    color = LernspaceTextSecondary
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = if (isPrimary) "UTAMA" else if (isConfigured) "SIAP (CADANGAN)" else "BELUM DIISI",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = when {
+                                        isPrimary -> Color(0xFF1D4ED8)
+                                        isConfigured -> Color(0xFF15803D)
+                                        else -> LernspaceTextSecondary
+                                    }
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        if (!isConfigured) {
+                                            android.widget.Toast.makeText(context, "API key belum diisi", android.widget.Toast.LENGTH_SHORT).show()
+                                            return@OutlinedButton
+                                        }
+                                        testingProvider = provider
+                                        scope.launch {
+                                            val res = com.lernspace.app.core.ai.GeminiApiClient.testProviderConnection(provider)
+                                            testingProvider = null
+                                            val msg = res.fold(
+                                                onSuccess = { "${provider.displayName} OK: ${it.take(60)}" },
+                                                onFailure = { "${provider.displayName} Gagal: ${it.message}" }
+                                            )
+                                            android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+                                        }
+                                    },
+                                    enabled = testingProvider == null,
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                    shape = RoundedCornerShape(8.dp)
+                                ) {
+                                    Text(
+                                        text = if (testingProvider == provider) "..." else "Test",
+                                        fontSize = 11.sp
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Direct API Key Cards (Gemini Direct, Groq Direct, OpenRouter)
+        listOf(
+            com.lernspace.app.core.ai.AiProviderType.GEMINI_DIRECT,
+            com.lernspace.app.core.ai.AiProviderType.GROQ_DIRECT,
+            com.lernspace.app.core.ai.AiProviderType.OPENROUTER
+        ).forEach { provider ->
+            var keyInput by remember(provider) {
+                mutableStateOf(com.lernspace.app.core.ai.GeminiApiClient.providerApiKeys[provider].orEmpty())
+            }
+            var modelInput by remember(provider) {
+                mutableStateOf(
+                    com.lernspace.app.core.ai.GeminiApiClient.providerModels[provider]
+                        ?.takeIf { it.isNotBlank() } ?: provider.defaultModel
+                )
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = LernspaceSurfaceLow,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = provider.displayName,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = LernspaceDark
+                    )
+                    OutlinedTextField(
+                        value = keyInput,
+                        onValueChange = { keyInput = it },
+                        label = { Text("API Key (${provider.displayName})", fontSize = 12.sp) },
+                        placeholder = { Text("Tempel API key di sini...", fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = modelInput,
+                        onValueChange = { modelInput = it },
+                        label = { Text("Model ID", fontSize = 12.sp) },
+                        placeholder = { Text(provider.defaultModel, fontSize = 12.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        Button(
+                            onClick = {
+                                com.lernspace.app.core.ai.GeminiApiClient.updateProviderConfig(
+                                    context = context,
+                                    provider = provider,
+                                    apiKey = keyInput,
+                                    model = modelInput
+                                )
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Konfigurasi ${provider.displayName} disimpan",
+                                    android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text("Simpan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

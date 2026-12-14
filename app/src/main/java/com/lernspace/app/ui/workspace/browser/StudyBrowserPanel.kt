@@ -1,10 +1,13 @@
 package com.lernspace.app.ui.workspace.browser
 
 import android.annotation.SuppressLint
+import android.content.ClipData
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Message
+import android.view.MotionEvent
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -50,7 +53,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.lernspace.app.ui.theme.*
+import com.lernspace.app.ui.workspace.DragDropImageHelper
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.lang.ref.WeakReference
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -571,6 +577,164 @@ fun StudyBrowserPanel(
                                     StudyBrowserState.webViewsByTabId[tab.id] = this
                                     if (tab.id == StudyBrowserState.activeTabId) {
                                         StudyBrowserState.activeWebViewRef = WeakReference(this)
+                                    }
+                                    var touchSessionId = 0L
+                                    var pendingImageUrl: String? = null
+                                    var pendingPreviewBitmap: Bitmap? = null
+                                    var activeDragUrl: String? = null
+
+                                    fun prefetchUrlPreview(url: String, sessionId: Long, wv: WebView) {
+                                        DragDropImageHelper.getCachedPreview(url)?.let { cached ->
+                                            if (touchSessionId == sessionId) {
+                                                pendingPreviewBitmap = cached
+                                            }
+                                            return
+                                        }
+                                        coroutineScope.launch(Dispatchers.IO) {
+                                            val fetched = DragDropImageHelper.fetchPreviewBitmap(url)
+                                            if (fetched != null) {
+                                                withContext(Dispatchers.Main) {
+                                                    if (touchSessionId == sessionId) {
+                                                        pendingPreviewBitmap = fetched
+                                                        if (activeDragUrl != null) {
+                                                            val d = wv.resources.displayMetrics.density
+                                                            try {
+                                                                wv.updateDragShadow(
+                                                                    DragDropImageHelper.createBitmapDragShadow(fetched, d)
+                                                                )
+                                                            } catch (_: Exception) {
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    setOnTouchListener { v, ev ->
+                                        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+                                            val sessionId = ++touchSessionId
+                                            pendingImageUrl = null
+                                            pendingPreviewBitmap = null
+                                            activeDragUrl = null
+                                            val wv = v as? WebView
+                                            if (wv != null && wv.width > 0 && wv.height > 0) {
+                                                val immediateHit = wv.hitTestResult
+                                                val hitIsImg = immediateHit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                                                    immediateHit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                                                val hitUrl = immediateHit.extra?.takeIf { it.isNotBlank() }
+                                                if (hitIsImg && hitUrl != null) {
+                                                    pendingImageUrl = hitUrl
+                                                    prefetchUrlPreview(hitUrl, sessionId, wv)
+                                                }
+
+                                                val js = """
+                                                    (function(){
+                                                      try {
+                                                        var vw=${wv.width}, vh=${wv.height};
+                                                        var cx=${ev.x}*(window.innerWidth/vw), cy=${ev.y}*(window.innerHeight/vh);
+                                                        var el=document.elementFromPoint(cx,cy);
+                                                        if(!el) return '';
+                                                        var img=el.tagName==='IMG'?el:(el.querySelector?el.querySelector('img'):null);
+                                                        if(!img&&el.closest){var a=el.closest('a');if(a)img=a.querySelector('img');}
+                                                        if(!img) return '';
+                                                        var src=img.currentSrc||img.src||'';
+                                                        if(!src) return '';
+                                                        try {
+                                                          var nw=img.naturalWidth||img.width||0, nh=img.naturalHeight||img.height||0;
+                                                          if(nw>0&&nh>0){
+                                                            var scale=Math.min(1,320/Math.max(nw,nh));
+                                                            var cw=Math.max(1,Math.round(nw*scale)), ch=Math.max(1,Math.round(nh*scale));
+                                                            var c=document.createElement('canvas');
+                                                            c.width=cw; c.height=ch;
+                                                            c.getContext('2d').drawImage(img,0,0,cw,ch);
+                                                            return 'DATA:'+c.toDataURL('image/png')+'|SRC:'+src;
+                                                          }
+                                                        } catch(ce){}
+                                                        return 'URL:'+src;
+                                                      } catch(e){ return ''; }
+                                                    })()
+                                                """.trimIndent()
+                                                wv.evaluateJavascript(js) { raw ->
+                                                    if (touchSessionId != sessionId) return@evaluateJavascript
+                                                    val clean = raw?.trim()?.trim('"')
+                                                        ?.replace("\\u003C", "<")
+                                                        ?.replace("\\/", "/")
+                                                        .orEmpty()
+                                                    if (clean.startsWith("DATA:")) {
+                                                        val sepIdx = clean.indexOf("|SRC:")
+                                                        val dataUri = if (sepIdx != -1) clean.substring(5, sepIdx) else clean.substring(5)
+                                                        val srcUrl = if (sepIdx != -1) clean.substring(sepIdx + 5) else ""
+                                                        if (srcUrl.isNotBlank() && pendingImageUrl == null) {
+                                                            pendingImageUrl = srcUrl
+                                                        }
+                                                        coroutineScope.launch(Dispatchers.IO) {
+                                                            val decoded = DragDropImageHelper.decodePreviewFromDataUri(dataUri)
+                                                            if (decoded != null) {
+                                                                withContext(Dispatchers.Main) {
+                                                                    if (touchSessionId == sessionId) {
+                                                                        pendingPreviewBitmap = decoded
+                                                                        if (activeDragUrl != null) {
+                                                                            val d = wv.resources.displayMetrics.density
+                                                                            try {
+                                                                                wv.updateDragShadow(
+                                                                                    DragDropImageHelper.createBitmapDragShadow(decoded, d)
+                                                                                )
+                                                                            } catch (_: Exception) {
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    } else if (clean.startsWith("URL:")) {
+                                                        val srcUrl = clean.substring(4).trim()
+                                                        if (srcUrl.isNotBlank()) {
+                                                            pendingImageUrl = pendingImageUrl ?: srcUrl
+                                                            if (pendingPreviewBitmap == null) {
+                                                                prefetchUrlPreview(srcUrl, sessionId, wv)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        false
+                                    }
+                                    setOnLongClickListener { v ->
+                                        val wv = v as? WebView ?: return@setOnLongClickListener false
+                                        val hit = wv.hitTestResult
+                                        val isImageHit = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
+                                            hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                                            pendingImageUrl != null
+                                        val imageUrl = hit.extra?.takeIf { it.isNotBlank() } ?: pendingImageUrl
+                                        if (isImageHit && imageUrl != null) {
+                                            val density = wv.resources.displayMetrics.density
+                                            val previewBmp = pendingPreviewBitmap
+                                                ?: DragDropImageHelper.getCachedPreview(imageUrl)
+                                                ?: if (imageUrl.startsWith("data:image/", ignoreCase = true)) {
+                                                    DragDropImageHelper.decodePreviewFromDataUri(imageUrl)
+                                                } else {
+                                                    null
+                                                }
+                                            activeDragUrl = imageUrl
+                                            val clipData = ClipData.newPlainText("image_url", imageUrl)
+                                            val shadow = if (previewBmp != null) {
+                                                DragDropImageHelper.createBitmapDragShadow(previewBmp, density)
+                                            } else {
+                                                DragDropImageHelper.createCompactImageDragShadow(
+                                                    density = density,
+                                                    label = "Gambar"
+                                                )
+                                            }
+                                            wv.startDragAndDrop(clipData, shadow, null, View.DRAG_FLAG_GLOBAL)
+                                            if (previewBmp == null) {
+                                                prefetchUrlPreview(imageUrl, touchSessionId, wv)
+                                            }
+                                            true
+                                        } else {
+                                            false
+                                        }
                                     }
                                     loadUrl(tab.url)
                                 }

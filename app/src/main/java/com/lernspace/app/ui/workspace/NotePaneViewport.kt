@@ -22,10 +22,12 @@ import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -58,6 +60,10 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.DragAndDropEvent
+import androidx.compose.ui.draganddrop.DragAndDropTarget
+import androidx.compose.ui.draganddrop.mimeTypes
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
@@ -92,7 +98,9 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -133,10 +141,14 @@ import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.components.BringBackwardIcon
 import com.lernspace.app.ui.workspace.components.BringForwardIcon
 import com.lernspace.app.ui.workspace.components.DraggableImage
+import com.lernspace.app.ui.workspace.components.ImagePillLiveState
+import com.lernspace.app.ui.workspace.components.SelectedImageActionPillOverlay
 import com.lernspace.app.ui.workspace.components.computeSteppedZIndex
 import com.lernspace.app.ui.workspace.components.FreehandImageCropDialog
 import com.lernspace.app.ui.workspace.components.LockedImageBadge
 import com.lernspace.app.ui.workspace.components.DraggableTextBox
+import com.lernspace.app.ui.workspace.components.SelectedTextBoxActionPillOverlay
+import com.lernspace.app.ui.workspace.components.TextBoxPillLiveState
 import com.lernspace.app.ui.workspace.components.FloatingGraphWindow
 import com.lernspace.app.ui.workspace.components.InteractiveGraphModule
 import com.lernspace.app.ui.math3d.Math3DLabScreen
@@ -230,6 +242,278 @@ private fun isStrokeHoldAtEnd(
     return (endT - stationaryStartTime) >= threshold
 }
 
+private fun placeTextOrStickyAt(
+    state: NotePaneState,
+    activeTool: NoteTool,
+    worldTap: Offset
+) {
+    state.deselectAll()
+    state.pushUndoSnapshot()
+    val element = if (activeTool == NoteTool.STICKY_NOTE) {
+        val w = 260f
+        val h = 220f
+        TextBoxElement(
+            x = (worldTap.x - w * 0.5f).coerceAtLeast(16f),
+            y = (worldTap.y - h * 0.5f).coerceAtLeast(16f),
+            width = w,
+            height = h,
+            text = "",
+            fontSize = 24f,
+            stickyColorArgb = 0xFFFEF08A.toInt(),
+            isSelected = true
+        )
+    } else {
+        val w = 420f
+        val h = 140f
+        TextBoxElement(
+            x = (worldTap.x - w * 0.5f).coerceAtLeast(16f),
+            y = (worldTap.y - h * 0.5f).coerceAtLeast(16f),
+            width = w,
+            height = h,
+            text = "",
+            isSelected = true
+        )
+    }
+    state.textBoxes.add(element)
+    state.saveActivePageData()
+}
+
+private fun handleFinishedCanvasStrokes(
+    newStrokes: List<Stroke>,
+    lastTransformTime: Long,
+    rulerState: RulerState,
+    activeTool: NoteTool,
+    state: NotePaneState,
+    density: androidx.compose.ui.unit.Density,
+    view: android.view.View,
+    audioRecordingElapsedMsProvider: () -> Long,
+    triggerAutoMathCheck: (List<Stroke>) -> Unit
+) {
+    val isRecentTransform = System.currentTimeMillis() - lastTransformTime < 350L
+    if (isRecentTransform) return
+    val strokesToAdd = mutableListOf<Stroke>()
+    for (stroke in newStrokes) {
+        // ── Interactive Ruler & Protractor Edge Snap ──
+        if (rulerState.isVisible && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
+            val snappedToRuler = RulerGeometry.snapStrokeToRulerIfNear(
+                stroke = stroke,
+                ruler = rulerState,
+                scale = state.scale,
+                panX = state.panX,
+                panY = state.panY,
+                density = density.density
+            )
+            if (snappedToRuler != null) {
+                try {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                } catch (_: Exception) {}
+                strokesToAdd.add(snappedToRuler)
+                continue
+            }
+        }
+
+        // ── Scribble to Erase: Scratch-out gesture over handwriting or text ──
+        if (AppSettingsManager.isScribbleToEraseEnabled && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
+            if (ScribbleEraseRecognizer.isScribble(stroke)) {
+                val erased = state.eraseWithScribble(stroke)
+                if (erased) {
+                    try {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+                    } catch (_: Exception) {}
+                    continue // Gesture consumed! Do not add scribble stroke to canvas.
+                }
+            }
+        }
+
+        // ── Hold on an existing oval/closed-loop stroke (stylus or finger-draw) -> convert to Lasso ──
+        if ((activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER) && stroke.inputs.size >= 2) {
+            val sInputs = stroke.inputs
+            val sCount = sInputs.size
+            val tmpIn = androidx.ink.strokes.StrokeInput()
+            sInputs.populate(0, tmpIn)
+            val firstX = tmpIn.x
+            val firstY = tmpIn.y
+            val firstT = tmpIn.elapsedTimeMillis
+            sInputs.populate(sCount - 1, tmpIn)
+            val lastX = tmpIn.x
+            val lastY = tmpIn.y
+            val lastT = tmpIn.elapsedTimeMillis
+            val holdDur = lastT - firstT
+            val sb = LassoHelper.getStrokeBounds(stroke)
+            val maxDim = if (sb != null) maxOf(sb.width, sb.height) else 0f
+            val tapTol = maxOf(24f / state.scale.coerceAtLeast(0.2f), 16f)
+            if (holdDur >= 380L && maxDim <= tapTol) {
+                val centerPt = Offset((firstX + lastX) * 0.5f, (firstY + lastY) * 0.5f)
+                val converted = run {
+                    val hitTol = maxOf(28f / state.scale.coerceAtLeast(0.2f), 20f)
+                    var didConvert = false
+                    for (si in state.strokes.indices.reversed()) {
+                        val cand = state.strokes[si]
+                        val csb = LassoHelper.getStrokeBounds(cand) ?: continue
+                        if (csb.width < 32f || csb.height < 32f) continue
+                        if (centerPt.x !in (csb.left - hitTol)..(csb.right + hitTol) ||
+                            centerPt.y !in (csb.top - hitTol)..(csb.bottom + hitTol)
+                        ) continue
+                        val cIn = cand.inputs
+                        val cCnt = cIn.size
+                        if (cCnt < 10) continue
+                        val rawPts = ArrayList<Offset>(cCnt)
+                        var nearPath = false
+                        val hitTolSq = hitTol * hitTol
+                        for (k in 0 until cCnt) {
+                            cIn.populate(k, tmpIn)
+                            rawPts.add(Offset(tmpIn.x, tmpIn.y))
+                            val dx = tmpIn.x - centerPt.x
+                            val dy = tmpIn.y - centerPt.y
+                            if (!nearPath && (dx * dx + dy * dy) <= hitTolSq) nearPath = true
+                        }
+                        if (!nearPath) continue
+                        val st = rawPts.first()
+                        val en = rawPts.last()
+                        val cd = kotlin.math.hypot((en.x - st.x).toDouble(), (en.y - st.y).toDouble()).toFloat()
+                        if (cd > maxOf(56f / state.scale.coerceAtLeast(0.2f), minOf(csb.width, csb.height) * 0.55f)) continue
+                        val simp = LassoHelper.simplifyPolygon(rawPts, minDistance = 10f / state.scale.coerceAtLeast(0.1f))
+                        val pBounds = LassoHelper.computePolygonBounds(simp, padding = 8f) ?: continue
+                        val mStrokes = state.strokes.filter { it !== cand && LassoHelper.isStrokeSelected(it, simp, pBounds) }.toMutableList()
+                        val mBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, simp) }.toMutableList()
+                        val wImgs = state.imageElements.filter { LassoHelper.isWholeImageSelected(it, simp) }.toMutableList()
+                        val oImgs = state.imageElements.filter { img ->
+                            !img.isLocked && (Rect(img.x, img.y, img.x + img.width, img.y + img.height).overlaps(pBounds) || LassoHelper.isImageSelected(img, simp))
+                        }.toMutableList()
+                        val effImgs = if (wImgs.isNotEmpty()) wImgs else oImgs
+                        if (mStrokes.isNotEmpty() || mBoxes.isNotEmpty() || effImgs.isNotEmpty()) {
+                            val b = LassoHelper.computeCombinedBounds(mStrokes, mBoxes, wImgs) ?: pBounds
+                            state.pushUndoSnapshot()
+                            state.strokes.remove(cand)
+                            state.strokeAudioTimestamps.remove(cand)
+                            state.deselectAll()
+                            state.lassoSelection = LassoSelectionState(
+                                selectedStrokes = mStrokes,
+                                selectedTextBoxes = mBoxes,
+                                selectedImages = effImgs,
+                                bounds = b,
+                                isRegionCapture = wImgs.isEmpty() && effImgs.isNotEmpty(),
+                                lassoPolygon = simp
+                            )
+                            AppSettingsManager.updateActiveTool(NoteTool.LASSO)
+                            state.saveActivePageData()
+                            try { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Exception) {}
+                            didConvert = true
+                            break
+                        }
+                    }
+                    didConvert
+                }
+                if (converted) continue
+            }
+        }
+
+        // ── GoodNotes Circle-to-Lasso: Circle objects with any pen & hold at end ──
+        if ((activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER) &&
+            isStrokeHoldAtEnd(stroke, state.scale, customThresholdMs = 380L)
+        ) {
+            val inputs = stroke.inputs
+            val cnt = inputs.size
+            if (cnt >= 10) {
+                val tmp = androidx.ink.strokes.StrokeInput()
+                val rawPts = ArrayList<Offset>(cnt)
+                for (idx in 0 until cnt) {
+                    inputs.populate(idx, tmp)
+                    rawPts.add(Offset(tmp.x, tmp.y))
+                }
+                val simplified = LassoHelper.simplifyPolygon(
+                    rawPts,
+                    minDistance = 10f / state.scale.coerceAtLeast(0.1f)
+                )
+                val polyBounds = LassoHelper.computePolygonBounds(simplified, padding = 8f)
+                val startPt = rawPts.first()
+                val endPt = rawPts.last()
+                val closeDist = kotlin.math.hypot((endPt.x - startPt.x).toDouble(), (endPt.y - startPt.y).toDouble()).toFloat()
+                val isClosedLoop = polyBounds != null &&
+                    polyBounds.width >= 32f &&
+                    polyBounds.height >= 32f &&
+                    closeDist <= maxOf(56f / state.scale.coerceAtLeast(0.2f), minOf(polyBounds.width, polyBounds.height) * 0.55f)
+
+                if (isClosedLoop && polyBounds != null) {
+                    val matchedStrokes = state.strokes.filter {
+                        LassoHelper.isStrokeSelected(it, simplified, polyBounds)
+                    }.toMutableList()
+                    val matchedBoxes = state.textBoxes.filter {
+                        LassoHelper.isTextBoxSelected(it, simplified)
+                    }.toMutableList()
+                    val wholeImages = state.imageElements.filter {
+                        LassoHelper.isWholeImageSelected(it, simplified)
+                    }.toMutableList()
+                    val overlappingImages = state.imageElements.filter { img ->
+                        if (img.isLocked) return@filter false
+                        val imgRect = Rect(img.x, img.y, img.x + img.width, img.y + img.height)
+                        imgRect.overlaps(polyBounds) || LassoHelper.isImageSelected(img, simplified)
+                    }.toMutableList()
+                    val effectiveImages = if (wholeImages.isNotEmpty()) wholeImages else overlappingImages
+
+                    if (matchedStrokes.isNotEmpty() || matchedBoxes.isNotEmpty() || effectiveImages.isNotEmpty()) {
+                        val bounds = LassoHelper.computeCombinedBounds(matchedStrokes, matchedBoxes, wholeImages)
+                            ?: polyBounds
+                        state.deselectAll()
+                        state.lassoSelection = LassoSelectionState(
+                            selectedStrokes = matchedStrokes,
+                            selectedTextBoxes = matchedBoxes,
+                            selectedImages = effectiveImages,
+                            bounds = bounds,
+                            isRegionCapture = wholeImages.isEmpty() && effectiveImages.isNotEmpty(),
+                            lassoPolygon = simplified
+                        )
+                        AppSettingsManager.updateActiveTool(NoteTool.LASSO)
+                        try {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        } catch (_: Exception) {}
+                        continue
+                    }
+                }
+            }
+        }
+
+        if (activeTool == NoteTool.HIGHLIGHTER) {
+            val straightened = ShapeRecognizer.straightenHighlighterIfNearLine(stroke)
+            if (straightened !== stroke) {
+                try {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                } catch (_: Exception) {}
+            }
+            strokesToAdd.add(straightened)
+        } else if (isStrokeHoldAtEnd(stroke, state.scale)) {
+            val refined = ShapeRecognizer.refineStroke(stroke)
+            if (refined != null) {
+                try {
+                    view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                } catch (_: Exception) {}
+                strokesToAdd.add(refined)
+            } else {
+                strokesToAdd.add(stroke)
+            }
+        } else {
+            strokesToAdd.add(stroke)
+        }
+    }
+    if (strokesToAdd.isNotEmpty()) {
+        if (state.textBoxes.any { it.isSelected } || state.imageElements.any { it.isSelected }) {
+            state.deselectAll()
+        }
+        val recTs = audioRecordingElapsedMsProvider()
+        if (recTs >= 0L) {
+            strokesToAdd.forEach { s -> state.strokeAudioTimestamps[s] = recTs }
+        }
+        if (activeTool == NoteTool.PEN && AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
+            val style = AppSettingsManager.penStrokeStyle
+            strokesToAdd.forEach { s -> state.strokeLineStyles[s] = style }
+        }
+        state.pushUndoSnapshot()
+        state.strokes.addAll(strokesToAdd)
+        state.saveActivePageData()
+        triggerAutoMathCheck(strokesToAdd)
+    }
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // COMPONENT: NotePaneViewport (Clean Full-Height Canvas Viewport)
@@ -275,6 +559,45 @@ private enum class LassoAiMode(val label: String) {
     PRACTICE("Soal Serupa")
 }
 
+@Stable
+private class LassoTransformState {
+    var hiddenStrokes by mutableStateOf<Set<Stroke>>(emptySet())
+    var movingStrokes by mutableStateOf<List<Stroke>>(emptyList())
+    var dragOffset by mutableStateOf(Offset.Zero)
+    var scaleFactor by mutableFloatStateOf(1f)
+    var scalePivot by mutableStateOf(Offset.Zero)
+    var rotationDeg by mutableFloatStateOf(0f)
+    var rotationPivot by mutableStateOf(Offset.Zero)
+    var rectStart by mutableStateOf<Offset?>(null)
+    var rectCurrent by mutableStateOf<Offset?>(null)
+}
+
+private class CanvasLayerCallbacks(
+    val onOpenGraph: (String) -> Unit,
+    val onOpen3DLab: (String?) -> Unit,
+    val onOpenInBrowser: (String) -> Unit,
+    val onAutoSelectPen: () -> Unit,
+    val toggleImageLock: (String) -> Unit,
+    val stepImageZIndex: (String, Boolean) -> Unit,
+    val deleteImageById: (String) -> Unit,
+    val updateTextBoxStickyColor: (String, Int) -> Unit,
+    val stepTextBoxZIndex: (String, Boolean) -> Unit,
+    val deleteTextBoxById: (String) -> Unit,
+    val trySelectDiagramElement: (Offset) -> Boolean,
+    val triggerAutoMathCheck: (List<Stroke>) -> Unit,
+    val triggerLassoAi: (LassoSelectionState, String, LassoAiMode) -> Unit,
+    val triggerRedPenCheck: (Rect, List<Stroke>?, List<TextBoxElement>?, List<ImageElement>?, LassoSelectionState?) -> Unit,
+    val onShowSaveElementDialog: () -> Unit,
+    val onResetLassoAiCustomPrompt: () -> Unit,
+    val getSelectedShapeStroke: () -> Stroke?,
+    val setSelectedShapeStroke: (Stroke?) -> Unit,
+    val getSelectedConnectorBinding: () -> ConnectorBinding?,
+    val setSelectedConnectorBinding: (ConnectorBinding?) -> Unit,
+    val getCroppingImage: () -> ImageElement?,
+    val setCroppingImage: (ImageElement?) -> Unit
+)
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun NotePaneViewport(
     state: NotePaneState,
@@ -1022,22 +1345,29 @@ internal fun NotePaneViewport(
             }
     }
 
-    var lastStylusActivityMs by remember(state.note.id) { mutableLongStateOf(0L) }
+    val lastStylusActivityMsRef = remember(state.note.id) { LongArray(1) }
     val shouldRejectFloatingTouch = remember(state.note.id) {
-        { System.currentTimeMillis() - lastStylusActivityMs < 850L }
+        { System.currentTimeMillis() - lastStylusActivityMsRef[0] < 850L }
     }
+    val currentIsActive by rememberUpdatedState(isActive)
 
     Box(
         modifier = modifier
             .clipToBounds()
             // Track stylus activity (touch + hover) across the entire pane for palm rejection on floating bars,
-            // and auto-activate pane on press.
+            // and auto-activate pane on press or stylus hover.
             .pointerInput(state.note.id) {
                 awaitPointerEventScope {
                     while (true) {
                         val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                        if (event.changes.any { it.type == PointerType.Stylus || it.type == PointerType.Eraser }) {
-                            lastStylusActivityMs = System.currentTimeMillis()
+                        val isStylusEvent = event.changes.any {
+                            it.type == PointerType.Stylus || it.type == PointerType.Eraser
+                        }
+                        if (isStylusEvent) {
+                            lastStylusActivityMsRef[0] = System.currentTimeMillis()
+                            if (!currentIsActive) {
+                                onActivate()
+                            }
                         }
                         if (event.type == PointerEventType.Press) {
                             onActivate()
@@ -1051,6 +1381,248 @@ internal fun NotePaneViewport(
         var lastTransformTime by remember { mutableLongStateOf(0L) }
         var selectedShapeStroke by remember(state.note.id, state.currentPageIndex) { mutableStateOf<Stroke?>(null) }
         var selectedConnectorBinding by remember(state.note.id, state.currentPageIndex) { mutableStateOf<ConnectorBinding?>(null) }
+        var croppingImage by remember { mutableStateOf<ImageElement?>(null) }
+        var isDragHovering by remember { mutableStateOf(false) }
+        var isImportingDroppedImage by remember { mutableStateOf(false) }
+        var viewportRootOffset by remember { mutableStateOf(Offset.Zero) }
+        val latestOnActivate by rememberUpdatedState(onActivate)
+        val imagePillLiveState = remember(state.note.id) { ImagePillLiveState() }
+        val textBoxPillLiveState = remember(state.note.id) { TextBoxPillLiveState() }
+
+        val toggleImageLock: (String) -> Unit = { imageId ->
+            val idx = state.imageElements.indexOfFirst { it.id == imageId }
+            if (idx != -1) {
+                state.pushUndoSnapshot()
+                val nowLocked = !state.imageElements[idx].isLocked
+                state.imageElements[idx] = state.imageElements[idx].copy(
+                    isLocked = nowLocked,
+                    isSelected = !nowLocked
+                )
+                if (!nowLocked) {
+                    AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                }
+                state.saveActivePageData()
+                val msg = if (nowLocked) "Posisi gambar/grafik dikunci" else "Kunci posisi dibuka"
+                android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val stepImageZIndex: (String, Boolean) -> Unit = { imageId, forward ->
+            val idx = state.imageElements.indexOfFirst { it.id == imageId }
+            if (idx != -1) {
+                val curZ = state.imageElements[idx].zIndex
+                val otherZs = state.imageElements.filterIndexed { j, _ -> j != idx }.map { it.zIndex } +
+                    state.textBoxes.map { it.zIndex }
+                val sameAfter = if (forward) {
+                    state.imageElements.drop(idx + 1).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
+                        state.textBoxes.any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
+                        kotlin.math.abs(1f - curZ) <= 0.001f
+                } else false
+                val sameBefore = if (!forward) {
+                    state.imageElements.take(idx).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f }
+                } else false
+                val nextZ = computeSteppedZIndex(curZ, forward = forward, otherZLevels = otherZs, hasSameZAfter = sameAfter, hasSameZBefore = sameBefore)
+                if (nextZ != curZ) {
+                    state.pushUndoSnapshot()
+                    state.imageElements[idx] = state.imageElements[idx].copy(zIndex = nextZ)
+                    state.saveActivePageData()
+                }
+            }
+        }
+
+        val deleteImageById: (String) -> Unit = { imageId ->
+            val idx = state.imageElements.indexOfFirst { it.id == imageId }
+            if (idx != -1) {
+                state.pushUndoSnapshot()
+                state.imageElements.removeAt(idx)
+                state.saveActivePageData()
+            }
+        }
+
+        val updateTextBoxStickyColor: (String, Int) -> Unit = { boxId, newColorArgb ->
+            val idx = state.textBoxes.indexOfFirst { it.id == boxId }
+            if (idx != -1) {
+                state.pushUndoSnapshot()
+                state.textBoxes[idx] = state.textBoxes[idx].copy(stickyColorArgb = newColorArgb)
+                state.saveActivePageData()
+            }
+        }
+
+        val stepTextBoxZIndex: (String, Boolean) -> Unit = { boxId, forward ->
+            val idx = state.textBoxes.indexOfFirst { it.id == boxId }
+            if (idx != -1) {
+                val curZ = state.textBoxes[idx].zIndex
+                val otherZs = state.imageElements.map { it.zIndex } +
+                    state.textBoxes.filterIndexed { j, _ -> j != idx }.map { it.zIndex }
+                val sameAfter = if (forward) {
+                    state.textBoxes.drop(idx + 1).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f }
+                } else false
+                val sameBefore = if (!forward) {
+                    state.textBoxes.take(idx).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
+                        state.imageElements.any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
+                        kotlin.math.abs(1f - curZ) <= 0.001f
+                } else false
+                val nextZ = computeSteppedZIndex(curZ, forward = forward, otherZLevels = otherZs, hasSameZAfter = sameAfter, hasSameZBefore = sameBefore)
+                if (nextZ != curZ) {
+                    state.pushUndoSnapshot()
+                    state.textBoxes[idx] = state.textBoxes[idx].copy(zIndex = nextZ)
+                    state.saveActivePageData()
+                }
+            }
+        }
+
+        val deleteTextBoxById: (String) -> Unit = { boxId ->
+            state.pushUndoSnapshot()
+            state.textBoxes.removeAll { it.id == boxId }
+            state.saveActivePageData()
+        }
+
+        val currentIsAudioSyncTapMode by rememberUpdatedState(isAudioSyncTapMode)
+        val currentIsActiveForAudio by rememberUpdatedState(isActive)
+        val currentOnSeekAudioToTimestamp by rememberUpdatedState(onSeekAudioToTimestamp)
+        var syncRippleScreenPos by remember { mutableStateOf<Offset?>(null) }
+        var syncPopupTriggerId by remember { mutableIntStateOf(0) }
+
+        LaunchedEffect(syncPopupTriggerId) {
+            if (syncPopupTriggerId > 0) {
+                kotlinx.coroutines.delay(460L)
+                syncRippleScreenPos = null
+            }
+        }
+
+        val trySeekAudioAtTap: (Offset, Offset) -> Boolean = { screenPos, worldTap ->
+            if (!currentIsAudioSyncTapMode || !currentIsActiveForAudio || state.strokeAudioTimestamps.isEmpty()) {
+                false
+            } else {
+                val hitRadius = maxOf(28f, 36f / state.scale.coerceAtLeast(0.1f))
+                val hitRadiusSq = hitRadius * hitRadius
+                val tempInput = StrokeInput()
+                var matchedStroke: Stroke? = null
+                var matchedTs: Long? = null
+                for (i in state.strokes.indices.reversed()) {
+                    val stroke = state.strokes[i]
+                    val ts = state.strokeAudioTimestamps[stroke] ?: continue
+                    val sb = LassoHelper.getStrokeBounds(stroke) ?: continue
+                    if (worldTap.x < sb.left - hitRadius || worldTap.x > sb.right + hitRadius ||
+                        worldTap.y < sb.top - hitRadius || worldTap.y > sb.bottom + hitRadius
+                    ) continue
+                    val inputs = stroke.inputs
+                    for (k in 0 until inputs.size) {
+                        inputs.populate(k, tempInput)
+                        val dx = tempInput.x - worldTap.x
+                        val dy = tempInput.y - worldTap.y
+                        if (dx * dx + dy * dy <= hitRadiusSq) {
+                            matchedStroke = stroke
+                            matchedTs = ts
+                            break
+                        }
+                    }
+                    if (matchedTs != null) break
+                }
+                if (matchedTs != null) {
+                    try {
+                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                    } catch (_: Exception) {}
+                    val flowDurMs = matchedStroke?.let { ms ->
+                        val ins = ms.inputs
+                        if (ins.size >= 2) {
+                            ins.populate(0, tempInput)
+                            val t0 = tempInput.elapsedTimeMillis
+                            ins.populate(ins.size - 1, tempInput)
+                            (tempInput.elapsedTimeMillis - t0).coerceIn(180L, 1800L)
+                        } else 220L
+                    } ?: 220L
+                    currentOnSeekAudioToTimestamp((matchedTs - flowDurMs).coerceAtLeast(0L))
+                    syncRippleScreenPos = screenPos
+                    syncPopupTriggerId++
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+
+        val imageDropTarget = remember(state.note.id, isReadOnlyMode) {
+            object : DragAndDropTarget {
+                override fun onStarted(event: DragAndDropEvent) {
+                    if (!isReadOnlyMode) isDragHovering = true
+                }
+
+                override fun onEntered(event: DragAndDropEvent) {
+                    if (!isReadOnlyMode) isDragHovering = true
+                }
+
+                override fun onExited(event: DragAndDropEvent) {
+                    isDragHovering = false
+                }
+
+                override fun onEnded(event: DragAndDropEvent) {
+                    isDragHovering = false
+                }
+
+                override fun onDrop(event: DragAndDropEvent): Boolean {
+                    isDragHovering = false
+                    if (isReadOnlyMode) return false
+
+                    val androidEvent = event.toAndroidDragEvent()
+                    val payload = DragDropImageHelper.extractPayload(androidEvent)
+                    if (!DragDropImageHelper.hasAnyCandidate(payload)) return false
+
+                    val permissions = if (payload.contentUris.isNotEmpty()) {
+                        DragDropImageHelper.findActivity(context)
+                            ?.requestDragAndDropPermissions(androidEvent)
+                    } else {
+                        null
+                    }
+
+                    val imageId = UUID.randomUUID().toString()
+                    isImportingDroppedImage = true
+                    coroutineScope.launch {
+                        val bitmap = withContext(Dispatchers.IO) {
+                            DragDropImageHelper.resolveAndSaveImage(
+                                context = context,
+                                payload = payload,
+                                imageId = imageId,
+                                permissions = permissions
+                            )
+                        }
+                        isImportingDroppedImage = false
+                        if (bitmap != null) {
+                            val curScale = state.scale.coerceAtLeast(0.05f)
+                            val localDropX = payload.dropX - viewportRootOffset.x
+                            val localDropY = payload.dropY - viewportRootOffset.y
+                            val worldCenterX = (localDropX - state.panX) / curScale
+                            val worldCenterY = (localDropY - state.panY) / curScale
+                            val aspect = (bitmap.width.toFloat() / bitmap.height.toFloat()).coerceIn(0.2f, 5f)
+                            val baseWidth = 450f
+                            val baseHeight = baseWidth / aspect
+                            val spawnX = maxOf(16f, worldCenterX - baseWidth * 0.5f)
+                            val spawnY = maxOf(16f, worldCenterY - baseHeight * 0.5f)
+
+                            latestOnActivate()
+                            state.deselectAll()
+                            state.pushUndoSnapshot()
+                            state.imageElements.add(
+                                ImageElement(
+                                    id = imageId,
+                                    x = spawnX,
+                                    y = spawnY,
+                                    width = baseWidth,
+                                    height = baseHeight,
+                                    bitmap = bitmap.asImageBitmap(),
+                                    isSelected = true
+                                )
+                            )
+                            state.saveActivePageData(immediate = true)
+                            Toast.makeText(context, "Gambar disisipkan ke kanvas", Toast.LENGTH_SHORT).show()
+                        } else {
+                            Toast.makeText(context, "Gagal mengambil gambar yang di-drop", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    return true
+                }
+            }
+        }
 
         val trySelectDiagramElement: (Offset) -> Boolean = { worldPt ->
             val connHit = ShapeRecognizer.findConnectorAt(
@@ -1088,10 +1660,19 @@ internal fun NotePaneViewport(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onGloballyPositioned { coords ->
+                    viewportRootOffset = coords.positionInRoot()
+                }
                 .onSizeChanged {
                     viewportSize = it
                     state.lastViewportSize = it
                 }
+                .dragAndDropTarget(
+                    shouldStartDragAndDrop = { startEvent ->
+                        !isReadOnlyMode && DragDropImageHelper.canAcceptDrag(startEvent.mimeTypes())
+                    },
+                    target = imageDropTarget
+                )
                 .pointerInput(state.note.id, isFingerDrawing, activeTool) {
                     awaitEachGesture {
                         val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
@@ -1213,6 +1794,45 @@ internal fun NotePaneViewport(
                                     } else false
                                 } else false
                                 shapeHit || connHit
+                            } || run {
+                                val sel = state.lassoSelection
+                                if (sel != null && !sel.isEmpty) {
+                                    val pad = with(density) { 28.dp.toPx() } / state.scale
+                                    val rightPad = with(density) { 64.dp.toPx() } / state.scale
+                                    val hitLassoBox = worldDownX in (sel.bounds.left - pad)..(sel.bounds.right + rightPad) &&
+                                        worldDownY in (sel.bounds.top - pad)..(sel.bounds.bottom + pad)
+
+                                    val sLeft = sel.bounds.left * state.scale + state.panX
+                                    val sTop = sel.bounds.top * state.scale + state.panY
+                                    val sRight = sel.bounds.right * state.scale + state.panX
+                                    val sBottom = sel.bounds.bottom * state.scale + state.panY
+                                    val sWidth = maxOf(40f, sRight - sLeft)
+                                    val topSafePx = with(density) { 136.dp.toPx() }
+                                    val bottomSafePx = if (viewportSize.height > 0) {
+                                        (viewportSize.height - with(density) { 88.dp.toPx() }).coerceAtLeast(topSafePx)
+                                    } else {
+                                        topSafePx
+                                    }
+                                    val aboveY = sTop - with(density) { 56.dp.toPx() }
+                                    val belowY = sBottom + with(density) { 14.dp.toPx() }
+                                    val resolvedY = when {
+                                        aboveY >= topSafePx -> aboveY
+                                        belowY <= bottomSafePx -> belowY
+                                        else -> aboveY.coerceIn(topSafePx, bottomSafePx)
+                                    }
+                                    val minX = with(density) { 16.dp.toPx() }
+                                    val maxX = if (viewportSize.width > 0) {
+                                        (viewportSize.width - with(density) { 360.dp.toPx() }).coerceAtLeast(minX)
+                                    } else {
+                                        10_000f
+                                    }
+                                    val pillX = (sLeft + sWidth / 2f - with(density) { 190.dp.toPx() }).coerceIn(minX, maxX)
+                                    val pillPad = with(density) { 8.dp.toPx() }
+                                    val hitLassoPill = screenPos.x in (pillX - pillPad)..(pillX + with(density) { 428.dp.toPx() }) &&
+                                        screenPos.y in (resolvedY - pillPad)..(resolvedY + with(density) { 56.dp.toPx() })
+
+                                    hitLassoBox || hitLassoPill
+                                } else false
                             }
                         }
 
@@ -1321,7 +1941,7 @@ internal fun NotePaneViewport(
                             (selectedShapeStroke != null || selectedConnectorBinding != null) &&
                             isHittingPlacedElement(down.position)
 
-                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.IMAGE || hitInteractiveModule || hitDiagramElement) {
+                        if (!isFingerDrawing || activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE || activeTool == NoteTool.IMAGE || hitInteractiveModule || hitDiagramElement) {
                             // ── MODE HANYA STYLUS (Palm Rejection Maksimal) ──
                             // 1 Jari = Geser (Pan), 2 Jari = Zoom & Pan, Stylus = Tulis
                             // Pengecualian: sentuhan 1 jari di atas TextBox/Gambar tetap diteruskan agar bisa dipindah pakai tangan!
@@ -1359,11 +1979,11 @@ internal fun NotePaneViewport(
                                             }
                                         }
                                     }
-                                    if (!moved && !multiTouch) {
+                                    if (!moved && !multiTouch && state.lassoSelection == null) {
                                         val worldDownX = (down.position.x - state.panX) / state.scale
                                         val worldDownY = (down.position.y - state.panY) / state.scale
                                         val pad = 8f / state.scale
-                                        val hitTextIdx = if (activeTool != NoteTool.TEXT) {
+                                        val hitTextIdx = if (activeTool != NoteTool.TEXT && activeTool != NoteTool.STICKY_NOTE) {
                                             state.textBoxes.indexOfLast { tb ->
                                                 !tb.isSelected && isPointInRotatedBox(
                                                     worldDownX, worldDownY,
@@ -1473,8 +2093,19 @@ internal fun NotePaneViewport(
                                                 (down.position.x - state.panX) / state.scale,
                                                 (down.position.y - state.panY) / state.scale
                                             )
-                                            if (!trySelectDiagramElement(worldTap)) {
+                                            if (!trySeekAudioAtTap(down.position, worldTap) &&
+                                                !trySelectDiagramElement(worldTap)
+                                            ) {
+                                                val hadSelection = state.textBoxes.any { it.isSelected } ||
+                                                    state.imageElements.any { it.isSelected } ||
+                                                    state.interactiveModules.any { it.isSelected } ||
+                                                    state.lassoSelection != null
                                                 state.deselectAll()
+                                                if (!hadSelection && !isReadOnlyMode &&
+                                                    (activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE)
+                                                ) {
+                                                    placeTextOrStickyAt(state, activeTool, worldTap)
+                                                }
                                             }
                                         }
                                         if (isTransforming) {
@@ -1529,9 +2160,36 @@ internal fun NotePaneViewport(
                                     }
                                 }
                             } else if (down.type == PointerType.Stylus) {
-                                val hasSelection = state.textBoxes.any { it.isSelected } || state.imageElements.any { it.isSelected }
-                                if (hasSelection && !isHittingPlacedElement(down.position)) {
+                                val hasSelection = state.textBoxes.any { it.isSelected } ||
+                                    state.imageElements.any { it.isSelected } ||
+                                    state.interactiveModules.any { it.isSelected } ||
+                                    state.lassoSelection != null
+                                val hitPlaced = isHittingPlacedElement(down.position)
+                                if (hasSelection && !hitPlaced) {
                                     state.deselectAll()
+                                }
+                                if (!hasSelection && !hitPlaced && !isReadOnlyMode &&
+                                    (activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE)
+                                ) {
+                                    val slop = viewConfiguration.touchSlop
+                                    var maxMove = 0f
+                                    while (true) {
+                                        val ev = awaitPointerEvent(pass = PointerEventPass.Initial)
+                                        val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
+                                        maxMove = maxOf(maxMove, (ch.position - down.position).getDistance())
+                                        if (!ch.pressed) {
+                                            ch.consume()
+                                            break
+                                        }
+                                        ch.consume()
+                                    }
+                                    if (maxMove <= slop * 1.5f) {
+                                        val worldTap = Offset(
+                                            (down.position.x - state.panX) / state.scale,
+                                            (down.position.y - state.panY) / state.scale
+                                        )
+                                        placeTextOrStickyAt(state, activeTool, worldTap)
+                                    }
                                 }
                             }
                         } else {
@@ -1625,3619 +2283,77 @@ internal fun NotePaneViewport(
                     }
                 }
         ) {
-            // Background Layer: Either PDF Document Page or Paper Style (Strictly clipped)
-            if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) {
-                Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    clipRect(0f, 0f, size.width, size.height) {
-                        drawRect(if (state.isDarkPaper) Color(0xFF091426) else Color(0xFFE2E8F0)) // desk canvas background
-                        val dstW = state.pdfPageWorldWidth * state.scale
-                        val dstH = state.pdfPageWorldHeight * state.scale
-                        val strideScreen = (state.pdfPageWorldHeight + CanvasConstants.PAGE_GAP) * state.scale
-                        val pdfUriObj = state.note.pdfUri?.let { Uri.parse(it) }
-
-                        for (p in (state.currentPageIndex - 1)..(state.currentPageIndex + 1)) {
-                            if (p !in 0 until state.totalPages) continue
-                            val rel = p - state.currentPageIndex
-                            val pTop = state.panY + rel * strideScreen
-                            if (pTop + dstH < -8f || pTop > size.height + 8f) continue
-
-                            drawRoundRect(
-                                color = Color(0x1F0F172A),
-                                topLeft = Offset(state.panX + 4f, pTop + 6f),
-                                size = Size(dstW, dstH),
-                                cornerRadius = CornerRadius(6f, 6f)
-                            )
-                            drawRoundRect(
-                                color = Color.White,
-                                topLeft = Offset(state.panX, pTop),
-                                size = Size(dstW, dstH),
-                                cornerRadius = CornerRadius(4f, 4f)
-                            )
-
-                            val pageBmp: ImageBitmap? = if (p == state.currentPageIndex) {
-                                state.pdfPageBitmap
-                            } else if (pdfUriObj != null) {
-                                PdfNoteHelper.getCachedPage(pdfUriObj, p, 1400)?.bitmap?.asImageBitmap()
-                            } else {
-                                null
-                            }
-                            if (pageBmp != null) {
-                                drawImage(
-                                    image = pageBmp,
-                                    dstOffset = IntOffset(state.panX.roundToInt(), pTop.roundToInt()),
-                                    dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
-                                    filterQuality = FilterQuality.Medium
-                                )
-                            }
-
-                            if (p == state.currentPageIndex) {
-                                val tile = state.pdfTile
-                                if (tile != null && tile.pageIndex == state.currentPageIndex) {
-                                    val tLeft = state.panX + tile.worldLeft * state.scale
-                                    val tTop = pTop + tile.worldTop * state.scale
-                                    val tRight = state.panX + tile.worldRight * state.scale
-                                    val tBottom = pTop + tile.worldBottom * state.scale
-                                    drawImage(
-                                        image = tile.bitmap,
-                                        dstOffset = IntOffset(tLeft.roundToInt(), tTop.roundToInt()),
-                                        dstSize = IntSize(
-                                            (tRight - tLeft).roundToInt().coerceAtLeast(1),
-                                            (tBottom - tTop).roundToInt().coerceAtLeast(1)
-                                        ),
-                                        filterQuality = FilterQuality.Medium
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                PaperBackground(
-                    style = state.paperStyle,
-                    scaleProvider = { state.scale },
-                    panXProvider = { state.panX },
-                    panYProvider = { state.panY },
-                    isPaged = state.canvasType == NoteCanvasType.PAGED_NOTE,
-                    currentPageIndex = state.currentPageIndex,
-                    totalPages = state.totalPages,
-                    pageGap = CanvasConstants.PAGE_GAP,
-                    isDarkPaper = state.isDarkPaper,
-                    paperColor = state.paperColor,
-                    lineSpacing = state.paperLineSpacing,
-                    modifier = Modifier.fillMaxSize().clipToBounds()
-                )
-
-                // Interactive Page 0 Cover Overlay (for PAGED_NOTE with CoverStyle != NONE)
-                val editorCoverStyle = remember(state.note.coverStyle) { CoverStyle.fromString(state.note.coverStyle) }
-                if (state.canvasType == NoteCanvasType.PAGED_NOTE && editorCoverStyle != CoverStyle.NONE) {
-                    val editorCoverColor = remember(state.note.coverColorArgb) {
-                        CoverPalette.resolveColor(state.note.coverColorArgb, AccentBlue)
-                    }
-                    val editorCustomCoverBitmap by produceState<ImageBitmap?>(
-                        initialValue = null,
-                        state.note.id,
-                        state.note.coverStyle
-                    ) {
-                        value = if (editorCoverStyle == CoverStyle.CUSTOM_IMAGE) {
-                            withContext(Dispatchers.IO) {
-                                val file = NoteStorageManager.getCoverFile(context, state.note.id)
-                                if (file.exists()) {
-                                    NoteThumbnailCache.getOrLoad(
-                                        cacheKey = "editor_cover_${state.note.id}_${file.lastModified()}",
-                                        file = file,
-                                        maxDim = 1200
-                                    )
-                                } else {
-                                    null
-                                }
-                            }
-                        } else {
-                            null
-                        }
-                    }
-
-                    val strideWorld = CanvasConstants.PAGE_HEIGHT + CanvasConstants.PAGE_GAP
-                    val page0TopPx = state.panY + (0 - state.currentPageIndex) * strideWorld * state.scale
-                    val page0WidthPx = CanvasConstants.PAGE_WIDTH * state.scale
-                    val page0HeightPx = CanvasConstants.PAGE_HEIGHT * state.scale
-                    val page0BottomPx = page0TopPx + page0HeightPx
-
-                    if (page0BottomPx > -100f && page0TopPx < 4000f) {
-                        Box(
-                            modifier = Modifier.fillMaxSize().clipToBounds(),
-                            contentAlignment = Alignment.TopStart
-                        ) {
-                            NotebookCoverCanvas(
-                                coverStyle = editorCoverStyle,
-                                accentColor = editorCoverColor,
-                                title = state.note.title,
-                                subjectName = state.note.subject,
-                                customImageBitmap = editorCustomCoverBitmap,
-                                showCoverTypography = false,
-                                isEditorCanvas = true,
-                                modifier = Modifier
-                                    .layout { measurable, _ ->
-                                        val w = CanvasConstants.PAGE_WIDTH.toInt()
-                                        val h = CanvasConstants.PAGE_HEIGHT.toInt()
-                                        val placeable = measurable.measure(
-                                            androidx.compose.ui.unit.Constraints.fixed(w, h)
-                                        )
-                                        layout(0, 0) {
-                                            placeable.place(0, 0)
-                                        }
-                                    }
-                                    .graphicsLayer {
-                                        translationX = state.panX
-                                        translationY = page0TopPx
-                                        scaleX = state.scale
-                                        scaleY = state.scale
-                                        transformOrigin = TransformOrigin(0f, 0f)
-                                    }
-                                    .clip(RoundedCornerShape(4.dp))
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Neighboring Pages Ink Preview Layer (renders prev/next pages' strokes seamlessly during vertical scroll)
-            if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD && state.totalPages > 1) {
-                val neighborMatrix = remember { android.graphics.Matrix() }
-                Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    val pageH = if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) state.pdfPageWorldHeight else CanvasConstants.PAGE_HEIGHT
-                    val strideScreen = (pageH + CanvasConstants.PAGE_GAP) * state.scale
-                    val sheetH = pageH * state.scale
-                    val nc = drawContext.canvas.nativeCanvas
-                    for (p in (state.currentPageIndex - 1)..(state.currentPageIndex + 1)) {
-                        if (p == state.currentPageIndex || p !in 0 until state.note.pages.size) continue
-                        val rel = p - state.currentPageIndex
-                        val pTop = state.panY + rel * strideScreen
-                        if (pTop + sheetH < 0f || pTop > size.height) continue
-                        val pageStrokes = state.note.pages[p].strokes
-                        if (pageStrokes.isEmpty()) continue
-
-                        neighborMatrix.reset()
-                        neighborMatrix.postScale(state.scale, state.scale)
-                        neighborMatrix.postTranslate(state.panX, pTop)
-                        nc.save()
-                        nc.clipRect(0f, 0f, size.width, size.height)
-                        nc.translate(state.panX, pTop)
-                        nc.scale(state.scale, state.scale)
-                        for (i in pageStrokes.indices) {
-                            state.canvasStrokeRenderer.draw(
-                                canvas = nc,
-                                stroke = pageStrokes[i],
-                                strokeToScreenTransform = neighborMatrix
-                            )
-                        }
-                        nc.restore()
-                    }
-                }
-            }
-
-            // Viewport Spatial Culling for Placed Images & Text Boxes (Quantized derivedStateOf to prevent pan/zoom recomposition storms!)
-            val cullingBounds by remember(state) {
-                derivedStateOf {
-                    val curScale = state.scale.coerceAtLeast(0.05f)
-                    val qPanX = kotlin.math.floor(state.panX / 128f) * 128f
-                    val qPanY = kotlin.math.floor(state.panY / 128f) * 128f
-                    val qScale = (kotlin.math.floor(curScale / 0.25f) * 0.25f).coerceAtLeast(0.05f)
-                    val vpW = if (viewportSize.width > 0) viewportSize.width.toFloat() else 2400f
-                    val vpH = if (viewportSize.height > 0) viewportSize.height.toFloat() else 2400f
-                    val cullingMargin = 550f / qScale
-                    floatArrayOf(
-                        -qPanX / qScale - cullingMargin,
-                        -qPanY / qScale - cullingMargin,
-                        (vpW - qPanX) / qScale + cullingMargin,
-                        (vpH - qPanY) / qScale + cullingMargin
-                    )
-                }
-            }
-
-            var croppingImage by remember { mutableStateOf<ImageElement?>(null) }
-            var lassoHiddenStrokes by remember { mutableStateOf<Set<Stroke>>(emptySet()) }
-            var lassoMovingStrokes by remember { mutableStateOf<List<Stroke>>(emptyList()) }
-            var lassoDragOffset by remember { mutableStateOf(Offset.Zero) }
-            var lassoScaleFactor by remember { mutableFloatStateOf(1f) }
-            var lassoScalePivot by remember { mutableStateOf(Offset.Zero) }
-            var lassoRotationDeg by remember { mutableFloatStateOf(0f) }
-            var lassoRotationPivot by remember { mutableStateOf(Offset.Zero) }
-            var lassoRectStart by remember { mutableStateOf<Offset?>(null) }
-            var lassoRectCurrent by remember { mutableStateOf<Offset?>(null) }
-
-            val rebindAndRegenerateConnectors: (Map<Stroke, Stroke>, Float, Float) -> Unit = { strokeRemap, freeDx, freeDy ->
-                if (state.connectorBindings.isNotEmpty()) {
-                    val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
-                    for (idx in state.strokes.indices) {
-                        strokeIndexMap[state.strokes[idx]] = idx
-                    }
-                    state.connectorBindings.removeAll { !strokeIndexMap.containsKey(it.connectorStroke) }
-                    for (bi in state.connectorBindings.indices) {
-                        var b = state.connectorBindings[bi]
-                        val remappedConn = strokeRemap[b.connectorStroke]
-                        val newStartAnchor = b.startAnchor?.let { sa ->
-                            val remappedTarget = sa.targetStroke?.let { strokeRemap[it] }
-                            if (remappedTarget != null) sa.copy(targetStroke = remappedTarget) else sa
-                        }
-                        val newEndAnchor = b.endAnchor?.let { ea ->
-                            val remappedTarget = ea.targetStroke?.let { strokeRemap[it] }
-                            if (remappedTarget != null) ea.copy(targetStroke = remappedTarget) else ea
-                        }
-                        val newFreeStart = if (remappedConn != null) b.startFreePoint + Offset(freeDx, freeDy) else b.startFreePoint
-                        val newFreeEnd = if (remappedConn != null) b.endFreePoint + Offset(freeDx, freeDy) else b.endFreePoint
-                        b = b.copy(
-                            connectorStroke = remappedConn ?: b.connectorStroke,
-                            startAnchor = newStartAnchor,
-                            endAnchor = newEndAnchor,
-                            startFreePoint = newFreeStart,
-                            endFreePoint = newFreeEnd
-                        )
-
-                        val idxInMain = strokeIndexMap[b.connectorStroke]
-                        if (idxInMain != null && (b.startAnchor != null || b.endAnchor != null)) {
-                            val resolvedStart = b.startAnchor?.let {
-                                ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
-                            }
-                            val resolvedEnd = b.endAnchor?.let {
-                                ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
-                            }
-                            val pStart = resolvedStart?.position ?: b.startFreePoint
-                            val pEnd = resolvedEnd?.position ?: b.endFreePoint
-                            val newConn = ShapeRecognizer.generateConnectorStroke(
-                                start = pStart,
-                                end = pEnd,
-                                lineType = b.lineType,
-                                startEndpoint = b.startEndpoint,
-                                endEndpoint = b.endEndpoint,
-                                startNormal = resolvedStart?.normal,
-                                endNormal = resolvedEnd?.normal,
-                                brush = b.connectorStroke.brush
-                            )
-                            val oldConn = b.connectorStroke
-                            state.strokeLineStyles[oldConn]?.let { state.strokeLineStyles[newConn] = it }
-                            state.strokeAudioTimestamps[oldConn]?.let { state.strokeAudioTimestamps[newConn] = it }
-                            state.strokes[idxInMain] = newConn
-                            b = b.copy(
-                                connectorStroke = newConn,
-                                startAnchor = resolvedStart ?: b.startAnchor,
-                                endAnchor = resolvedEnd ?: b.endAnchor,
-                                startFreePoint = pStart,
-                                endFreePoint = pEnd
-                            )
-                        }
-                        state.connectorBindings[bi] = b
-                    }
-                }
-            }
-
-            // Placed Images Layer (Rendered inside pane on top of paper surface, below inking layer)
-            state.imageElements.forEachIndexed { index, img ->
-                key(img.id) {
-                    val rotPad = if (img.rotationDegrees != 0f) maxOf(img.width, img.height) * 0.25f else 0f
-                    val isVisible = img.isSelected || (
-                        img.x + img.width + rotPad >= cullingBounds[0] && img.x - rotPad <= cullingBounds[2] &&
-                        img.y + img.height + rotPad >= cullingBounds[1] && img.y - rotPad <= cullingBounds[3]
-                    )
-                    if (isVisible) {
-                        DraggableImage(
-                            image = img,
-                            isDarkTheme = state.isDarkPaper,
-                            scaleProvider = { state.scale },
-                            panXProvider = { state.panX },
-                            panYProvider = { state.panY },
-                            liveLassoTransformProvider = {
-                                val sel = state.lassoSelection
-                                if (sel != null && sel.selectedImages.any { it.id == img.id }) {
-                                    com.lernspace.app.ui.workspace.components.LiveLassoTransform(
-                                        lassoDragOffset,
-                                        lassoScaleFactor,
-                                        lassoRotationDeg,
-                                        lassoScalePivot
-                                    )
-                                } else null
-                            },
-                            onCommitMove = { newWorldX, newWorldY ->
-                                if (index < state.imageElements.size) {
-                                    state.pushUndoSnapshot()
-                                    state.imageElements[index] = state.imageElements[index].copy(x = newWorldX, y = newWorldY)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onCommitResize = { newWorldW, newWorldH ->
-                                if (index < state.imageElements.size) {
-                                    state.pushUndoSnapshot()
-                                    state.imageElements[index] = state.imageElements[index].copy(width = newWorldW, height = newWorldH)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onCommitRotate = { newRotationDeg ->
-                                if (index < state.imageElements.size) {
-                                    state.pushUndoSnapshot()
-                                    state.imageElements[index] = state.imageElements[index].copy(rotationDegrees = newRotationDeg)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onSelect = {
-                                state.deselectAll()
-                                if (index < state.imageElements.size) {
-                                    state.imageElements[index] = state.imageElements[index].copy(isSelected = true)
-                                }
-                                AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
-                            },
-                            onToggleLock = {
-                                if (index < state.imageElements.size) {
-                                    state.pushUndoSnapshot()
-                                    val nowLocked = !state.imageElements[index].isLocked
-                                    state.imageElements[index] = state.imageElements[index].copy(
-                                        isLocked = nowLocked,
-                                        isSelected = if (nowLocked) false else true
-                                    )
-                                    if (!nowLocked) {
-                                        AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
-                                    }
-                                    state.saveActivePageData()
-                                    val msg = if (nowLocked) "Posisi gambar/grafik dikunci" else "Kunci posisi dibuka"
-                                    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onCrop = {
-                                croppingImage = img
-                            },
-                            onBringForward = {
-                                if (index < state.imageElements.size) {
-                                    val curZ = state.imageElements[index].zIndex
-                                    val otherZs = state.imageElements.filterIndexed { j, _ -> j != index }.map { it.zIndex } +
-                                        state.textBoxes.map { it.zIndex }
-                                    val sameAfter = state.imageElements.drop(index + 1).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
-                                        state.textBoxes.any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
-                                        kotlin.math.abs(1f - curZ) <= 0.001f
-                                    val nextZ = computeSteppedZIndex(curZ, forward = true, otherZLevels = otherZs, hasSameZAfter = sameAfter, hasSameZBefore = false)
-                                    if (nextZ != curZ) {
-                                        state.pushUndoSnapshot()
-                                        state.imageElements[index] = state.imageElements[index].copy(zIndex = nextZ)
-                                        state.saveActivePageData()
-                                    }
-                                }
-                            },
-                            onBringBackward = {
-                                if (index < state.imageElements.size) {
-                                    val curZ = state.imageElements[index].zIndex
-                                    val otherZs = state.imageElements.filterIndexed { j, _ -> j != index }.map { it.zIndex } +
-                                        state.textBoxes.map { it.zIndex }
-                                    val sameBefore = state.imageElements.take(index).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f }
-                                    val prevZ = computeSteppedZIndex(curZ, forward = false, otherZLevels = otherZs, hasSameZAfter = false, hasSameZBefore = sameBefore)
-                                    if (prevZ != curZ) {
-                                        state.pushUndoSnapshot()
-                                        state.imageElements[index] = state.imageElements[index].copy(zIndex = prevZ)
-                                        state.saveActivePageData()
-                                    }
-                                }
-                            },
-                            onDelete = {
-                                state.pushUndoSnapshot()
-                                state.imageElements.remove(img)
-                                state.saveActivePageData()
-                            },
-                            isSelectionEnabled = !img.isLocked || activeTool == NoteTool.IMAGE || activeTool == NoteTool.LASSO,
-                            modifier = Modifier.zIndex(if (img.isLocked) 0f else img.zIndex)
-                        )
-                    }
-                }
-            }
-
-            croppingImage?.let { targetImg ->
-                FreehandImageCropDialog(
-                    sourceBitmap = targetImg.bitmap,
-                    onDismiss = { croppingImage = null },
-                    onCropApplied = { cropResult ->
-                        val idx = state.imageElements.indexOfFirst { it.id == targetImg.id }
-                        if (idx != -1) {
-                            state.pushUndoSnapshot()
-                            val newX = targetImg.x + targetImg.width * cropResult.offsetXRatio
-                            val newY = targetImg.y + targetImg.height * cropResult.offsetYRatio
-                            val newW = (targetImg.width * cropResult.widthRatio).coerceAtLeast(48f)
-                            val newH = (targetImg.height * cropResult.heightRatio).coerceAtLeast(48f)
-                            state.imageElements[idx] = ImageElement(
-                                id = UUID.randomUUID().toString(),
-                                x = newX,
-                                y = newY,
-                                bitmap = cropResult.croppedBitmap,
-                                width = newW,
-                                height = newH,
-                                isSelected = true,
-                                isLocked = false,
-                                rotationDegrees = targetImg.rotationDegrees,
-                                zIndex = targetImg.zIndex
-                            )
-                            state.saveActivePageData(immediate = true)
-                        }
-                        croppingImage = null
-                    }
-                )
-            }
-
-            // Interactive Modules Layer (Live widgets such as Graph + Auto-Sliders)
-            state.interactiveModules.forEachIndexed { index, mod ->
-                key(mod.id) {
-                    val isVisible = mod.isSelected || (
-                        mod.x + mod.width >= cullingBounds[0] && mod.x <= cullingBounds[2] &&
-                        mod.y + mod.height >= cullingBounds[1] && mod.y <= cullingBounds[3]
-                    )
-                    if (isVisible) {
-                        when (mod.moduleType) {
-                            InteractiveModuleType.EMBEDDED_LINK -> {
-                                com.lernspace.app.ui.workspace.components.EmbeddedLinkModule(
-                                    module = mod,
-                                    isDarkTheme = state.isDarkPaper,
-                                    scaleProvider = { state.scale },
-                                    panXProvider = { state.panX },
-                                    panYProvider = { state.panY },
-                                    onCommitMove = { newWorldX, newWorldY ->
-                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
-                                        if (idx != -1) {
-                                            state.pushUndoSnapshot()
-                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
-                                                x = newWorldX,
-                                                y = newWorldY
-                                            )
-                                            state.saveActivePageData(immediate = true)
-                                        }
-                                    },
-                                    onCommitResize = { newWorldW, newWorldH ->
-                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
-                                        if (idx != -1) {
-                                            state.pushUndoSnapshot()
-                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
-                                                width = newWorldW,
-                                                height = newWorldH
-                                            )
-                                            state.saveActivePageData(immediate = true)
-                                        }
-                                    },
-                                    onSelect = {
-                                        state.deselectAll()
-                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
-                                        if (idx != -1) {
-                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(isSelected = true)
-                                        }
-                                    },
-                                    onToggleLock = {
-                                        val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
-                                        if (idx != -1) {
-                                            state.pushUndoSnapshot()
-                                            val nowLocked = !state.interactiveModules[idx].isLocked
-                                            state.interactiveModules[idx] = state.interactiveModules[idx].copy(
-                                                isLocked = nowLocked,
-                                                isSelected = !nowLocked
-                                            )
-                                            state.saveActivePageData(immediate = true)
-                                        }
-                                    },
-                                    onDelete = {
-                                        state.pushUndoSnapshot()
-                                        state.interactiveModules.remove(mod)
-                                        state.saveActivePageData(immediate = true)
-                                    },
-                                    onOpenInBrowser = onOpenInBrowser,
-                                    modifier = Modifier.zIndex(if (mod.isSelected) 16.5f else 16.2f)
-                                )
-                            }
-                            InteractiveModuleType.GRAPH_SLIDER -> {
-                                InteractiveGraphModule(
-                            module = mod,
-                            isDarkTheme = state.isDarkPaper,
-                            scaleProvider = { state.scale },
-                            panXProvider = { state.panX },
-                            panYProvider = { state.panY },
-                            onCommitMove = { newWorldX, newWorldY ->
-                                if (index < state.interactiveModules.size) {
-                                    state.pushUndoSnapshot()
-                                    state.interactiveModules[index] = state.interactiveModules[index].copy(
-                                        x = newWorldX,
-                                        y = newWorldY
-                                    )
-                                    state.saveActivePageData(immediate = true)
-                                }
-                            },
-                            onCommitResize = { newWorldW, newWorldH ->
-                                if (index < state.interactiveModules.size) {
-                                    state.pushUndoSnapshot()
-                                    state.interactiveModules[index] = state.interactiveModules[index].copy(
-                                        width = newWorldW,
-                                        height = newWorldH
-                                    )
-                                    state.saveActivePageData(immediate = true)
-                                }
-                            },
-                            onUpdateModuleState = { eq, params ->
-                                if (index < state.interactiveModules.size) {
-                                    state.interactiveModules[index] = state.interactiveModules[index].copy(
-                                        equation = eq,
-                                        parameters = params
-                                    )
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onSelect = {
-                                state.deselectAll()
-                                if (index < state.interactiveModules.size) {
-                                    state.interactiveModules[index] = state.interactiveModules[index].copy(isSelected = true)
-                                }
-                            },
-                            onToggleLock = {
-                                if (index < state.interactiveModules.size) {
-                                    state.pushUndoSnapshot()
-                                    val nowLocked = !state.interactiveModules[index].isLocked
-                                    state.interactiveModules[index] = state.interactiveModules[index].copy(
-                                        isLocked = nowLocked,
-                                        isSelected = !nowLocked
-                                    )
-                                    state.saveActivePageData(immediate = true)
-                                }
-                            },
-                            onDelete = {
-                                state.pushUndoSnapshot()
-                                state.interactiveModules.remove(mod)
-                                state.saveActivePageData(immediate = true)
-                            },
-                            modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
-                        )
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Inking Layer (AndroidX Ink Native Vector Tessellation - Strictly clipped)
-            DrawingSurface(
-                strokes = state.strokes,
-                canvasStrokeRenderer = state.canvasStrokeRenderer,
+            NotePaneCanvasLayers(
+                state = state,
+                isActive = isActive,
+                activeTool = activeTool,
                 currentBrush = currentBrush,
-                onGetNextBrush = { currentBrush },
-                onStrokesFinished = { newStrokes ->
-                    val isRecentTransform = System.currentTimeMillis() - lastTransformTime < 350L
-                    if (!isRecentTransform) {
-                        val strokesToAdd = mutableListOf<Stroke>()
-                        for (stroke in newStrokes) {
-                            // ── Interactive Ruler & Protractor Edge Snap ──
-                            if (rulerState.isVisible && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
-                                val snappedToRuler = RulerGeometry.snapStrokeToRulerIfNear(
-                                    stroke = stroke,
-                                    ruler = rulerState,
-                                    scale = state.scale,
-                                    panX = state.panX,
-                                    panY = state.panY,
-                                    density = density.density
-                                )
-                                if (snappedToRuler != null) {
-                                    try {
-                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                    } catch (_: Exception) {}
-                                    strokesToAdd.add(snappedToRuler)
-                                    continue
-                                }
-                            }
-
-                            // ── Scribble to Erase: Scratch-out gesture over handwriting or text ──
-                            if (AppSettingsManager.isScribbleToEraseEnabled && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER)) {
-                                if (ScribbleEraseRecognizer.isScribble(stroke)) {
-                                    val erased = state.eraseWithScribble(stroke)
-                                    if (erased) {
-                                        try {
-                                            view.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
-                                        } catch (e: Exception) {}
-                                        continue // Gesture consumed! Do not add scribble stroke to canvas.
-                                    }
-                                }
-                            }
-
-                            // ── Hold on an existing oval/closed-loop stroke (stylus or finger-draw) -> convert to Lasso ──
-                            if ((activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER) && stroke.inputs.size >= 2) {
-                                val sInputs = stroke.inputs
-                                val sCount = sInputs.size
-                                val tmpIn = androidx.ink.strokes.StrokeInput()
-                                sInputs.populate(0, tmpIn)
-                                val firstX = tmpIn.x
-                                val firstY = tmpIn.y
-                                val firstT = tmpIn.elapsedTimeMillis
-                                sInputs.populate(sCount - 1, tmpIn)
-                                val lastX = tmpIn.x
-                                val lastY = tmpIn.y
-                                val lastT = tmpIn.elapsedTimeMillis
-                                val holdDur = lastT - firstT
-                                val sb = LassoHelper.getStrokeBounds(stroke)
-                                val maxDim = if (sb != null) maxOf(sb.width, sb.height) else 0f
-                                val tapTol = maxOf(24f / state.scale.coerceAtLeast(0.2f), 16f)
-                                if (holdDur >= 380L && maxDim <= tapTol) {
-                                    val centerPt = Offset((firstX + lastX) * 0.5f, (firstY + lastY) * 0.5f)
-                                    val converted = run {
-                                        val hitTol = maxOf(28f / state.scale.coerceAtLeast(0.2f), 20f)
-                                        var didConvert = false
-                                        for (si in state.strokes.indices.reversed()) {
-                                            val cand = state.strokes[si]
-                                            val csb = LassoHelper.getStrokeBounds(cand) ?: continue
-                                            if (csb.width < 32f || csb.height < 32f) continue
-                                            if (centerPt.x !in (csb.left - hitTol)..(csb.right + hitTol) ||
-                                                centerPt.y !in (csb.top - hitTol)..(csb.bottom + hitTol)
-                                            ) continue
-                                            val cIn = cand.inputs
-                                            val cCnt = cIn.size
-                                            if (cCnt < 10) continue
-                                            val rawPts = ArrayList<Offset>(cCnt)
-                                            var nearPath = false
-                                            val hitTolSq = hitTol * hitTol
-                                            for (k in 0 until cCnt) {
-                                                cIn.populate(k, tmpIn)
-                                                rawPts.add(Offset(tmpIn.x, tmpIn.y))
-                                                val dx = tmpIn.x - centerPt.x
-                                                val dy = tmpIn.y - centerPt.y
-                                                if (!nearPath && (dx * dx + dy * dy) <= hitTolSq) nearPath = true
-                                            }
-                                            if (!nearPath) continue
-                                            val st = rawPts.first()
-                                            val en = rawPts.last()
-                                            val cd = kotlin.math.hypot((en.x - st.x).toDouble(), (en.y - st.y).toDouble()).toFloat()
-                                            if (cd > maxOf(56f / state.scale.coerceAtLeast(0.2f), minOf(csb.width, csb.height) * 0.55f)) continue
-                                            val simp = LassoHelper.simplifyPolygon(rawPts, minDistance = 10f / state.scale.coerceAtLeast(0.1f))
-                                            val pBounds = LassoHelper.computePolygonBounds(simp, padding = 8f) ?: continue
-                                            val mStrokes = state.strokes.filter { it !== cand && LassoHelper.isStrokeSelected(it, simp, pBounds) }.toMutableList()
-                                            val mBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, simp) }.toMutableList()
-                                            val wImgs = state.imageElements.filter { LassoHelper.isWholeImageSelected(it, simp) }.toMutableList()
-                                            val oImgs = state.imageElements.filter { img ->
-                                                !img.isLocked && (Rect(img.x, img.y, img.x + img.width, img.y + img.height).overlaps(pBounds) || LassoHelper.isImageSelected(img, simp))
-                                            }.toMutableList()
-                                            val effImgs = if (wImgs.isNotEmpty()) wImgs else oImgs
-                                            if (mStrokes.isNotEmpty() || mBoxes.isNotEmpty() || effImgs.isNotEmpty()) {
-                                                val b = LassoHelper.computeCombinedBounds(mStrokes, mBoxes, wImgs) ?: pBounds
-                                                state.pushUndoSnapshot()
-                                                state.strokes.remove(cand)
-                                                state.strokeAudioTimestamps.remove(cand)
-                                                state.deselectAll()
-                                                state.lassoSelection = LassoSelectionState(
-                                                    selectedStrokes = mStrokes,
-                                                    selectedTextBoxes = mBoxes,
-                                                    selectedImages = effImgs,
-                                                    bounds = b,
-                                                    isRegionCapture = wImgs.isEmpty() && effImgs.isNotEmpty(),
-                                                    lassoPolygon = simp
-                                                )
-                                                AppSettingsManager.updateActiveTool(NoteTool.LASSO)
-                                                state.saveActivePageData()
-                                                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS) } catch (_: Exception) {}
-                                                didConvert = true
-                                                break
-                                            }
-                                        }
-                                        didConvert
-                                    }
-                                    if (converted) continue
-                                }
-                            }
-
-                            // ── GoodNotes Circle-to-Lasso: Circle objects with any pen & hold at end ──
-                            if ((activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER) &&
-                                isStrokeHoldAtEnd(stroke, state.scale, customThresholdMs = 380L)
-                            ) {
-                                val inputs = stroke.inputs
-                                val cnt = inputs.size
-                                if (cnt >= 10) {
-                                    val tmp = androidx.ink.strokes.StrokeInput()
-                                    val rawPts = ArrayList<Offset>(cnt)
-                                    for (idx in 0 until cnt) {
-                                        inputs.populate(idx, tmp)
-                                        rawPts.add(Offset(tmp.x, tmp.y))
-                                    }
-                                    val simplified = LassoHelper.simplifyPolygon(
-                                        rawPts,
-                                        minDistance = 10f / state.scale.coerceAtLeast(0.1f)
-                                    )
-                                    val polyBounds = LassoHelper.computePolygonBounds(simplified, padding = 8f)
-                                    val startPt = rawPts.first()
-                                    val endPt = rawPts.last()
-                                    val closeDist = kotlin.math.hypot((endPt.x - startPt.x).toDouble(), (endPt.y - startPt.y).toDouble()).toFloat()
-                                    val isClosedLoop = polyBounds != null &&
-                                        polyBounds.width >= 32f &&
-                                        polyBounds.height >= 32f &&
-                                        closeDist <= maxOf(56f / state.scale.coerceAtLeast(0.2f), minOf(polyBounds.width, polyBounds.height) * 0.55f)
-
-                                    if (isClosedLoop && polyBounds != null) {
-                                        val matchedStrokes = state.strokes.filter {
-                                            LassoHelper.isStrokeSelected(it, simplified, polyBounds)
-                                        }.toMutableList()
-                                        val matchedBoxes = state.textBoxes.filter {
-                                            LassoHelper.isTextBoxSelected(it, simplified)
-                                        }.toMutableList()
-                                        val wholeImages = state.imageElements.filter {
-                                            LassoHelper.isWholeImageSelected(it, simplified)
-                                        }.toMutableList()
-                                        val overlappingImages = state.imageElements.filter { img ->
-                                            if (img.isLocked) return@filter false
-                                            val imgRect = Rect(img.x, img.y, img.x + img.width, img.y + img.height)
-                                            imgRect.overlaps(polyBounds) || LassoHelper.isImageSelected(img, simplified)
-                                        }.toMutableList()
-                                        val effectiveImages = if (wholeImages.isNotEmpty()) wholeImages else overlappingImages
-
-                                        if (matchedStrokes.isNotEmpty() || matchedBoxes.isNotEmpty() || effectiveImages.isNotEmpty()) {
-                                            val bounds = LassoHelper.computeCombinedBounds(matchedStrokes, matchedBoxes, wholeImages)
-                                                ?: polyBounds
-                                            state.deselectAll()
-                                            state.lassoSelection = LassoSelectionState(
-                                                selectedStrokes = matchedStrokes,
-                                                selectedTextBoxes = matchedBoxes,
-                                                selectedImages = effectiveImages,
-                                                bounds = bounds,
-                                                isRegionCapture = wholeImages.isEmpty() && effectiveImages.isNotEmpty(),
-                                                lassoPolygon = simplified
-                                            )
-                                            AppSettingsManager.updateActiveTool(NoteTool.LASSO)
-                                            try {
-                                                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                                            } catch (_: Exception) {}
-                                            continue
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (activeTool == NoteTool.HIGHLIGHTER) {
-                                val straightened = ShapeRecognizer.straightenHighlighterIfNearLine(stroke)
-                                if (straightened !== stroke) {
-                                    try {
-                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                    } catch (_: Exception) {}
-                                }
-                                strokesToAdd.add(straightened)
-                            } else if (isStrokeHoldAtEnd(stroke, state.scale)) {
-                                val refined = ShapeRecognizer.refineStroke(stroke)
-                                if (refined != null) {
-                                    try {
-                                        view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
-                                    } catch (e: Exception) {}
-                                    strokesToAdd.add(refined)
-                                } else {
-                                    strokesToAdd.add(StrokeSmoother.smoothStroke(stroke, state.scale))
-                                }
-                            } else {
-                                strokesToAdd.add(StrokeSmoother.smoothStroke(stroke, state.scale))
-                            }
-                        }
-                        if (strokesToAdd.isNotEmpty()) {
-                            if (state.textBoxes.any { it.isSelected } || state.imageElements.any { it.isSelected }) {
-                                state.deselectAll()
-                            }
-                            val recTs = audioRecordingElapsedMsProvider()
-                            if (recTs >= 0L) {
-                                strokesToAdd.forEach { s -> state.strokeAudioTimestamps[s] = recTs }
-                            }
-                            if (activeTool == NoteTool.PEN && AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
-                                val style = AppSettingsManager.penStrokeStyle
-                                strokesToAdd.forEach { s -> state.strokeLineStyles[s] = style }
-                            }
-                            state.pushUndoSnapshot()
-                            state.strokes.addAll(strokesToAdd)
-                            state.saveActivePageData()
-                            triggerAutoMathCheck(strokesToAdd)
-                        }
-                    }
-                },
-                isEraserMode = activeTool == NoteTool.ERASER && isActive,
-                isDarkPaper = state.isDarkPaper,
-                isDrawingEnabled = !isReadOnlyMode && !isAudioSyncTapMode && state.lassoSelection == null && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
-                isFingerDrawingEnabled = isFingerDrawing,
+                selectedColor = selectedColor,
+                selectedThickness = selectedThickness,
+                selectedShapeType = selectedShapeType,
+                isReadOnlyMode = isReadOnlyMode,
+                isFingerDrawing = isFingerDrawing,
+                viewportSize = viewportSize,
+                rulerState = rulerState,
                 transformGeneration = transformGeneration,
-                eraserRadiusPx = AppSettingsManager.eraserRadius,
-                scaleProvider = { state.scale },
-                panXProvider = { state.panX },
-                panYProvider = { state.panY },
-                onEraseStart = { state.beginUndoTransaction() },
-                onErase = { worldX, worldY -> state.eraseNear(worldX, worldY, AppSettingsManager.eraserRadius, AppSettingsManager.eraserMode) },
-                onEraseEnd = {
-                    state.commitUndoTransactionIfChanged()
-                    state.saveActivePageData()
-                    if (AppSettingsManager.autoSelectPenAfterErase && activeTool == NoteTool.ERASER) {
-                        onAutoSelectPen()
-                    }
-                },
-                hiddenStrokes = lassoHiddenStrokes,
-                movingStrokes = lassoMovingStrokes,
-                movingOffsetProvider = { lassoDragOffset },
-                movingScaleProvider = { lassoScaleFactor },
-                movingPivotProvider = { lassoScalePivot },
-                movingRotationDegProvider = { lassoRotationDeg },
-                isAudioSyncActive = isAudioPlaybackHighlightActive,
-                audioPlaybackPosMsProvider = { audioPlaybackPositionMsProvider().toLong() },
-                strokeAudioTimestamps = state.strokeAudioTimestamps,
-                strokeLineStyles = state.strokeLineStyles,
-                modifier = Modifier.fillMaxSize().clipToBounds().zIndex(1f)
+                lastTransformTimeProvider = { lastTransformTime },
+                isAudioPlaybackHighlightActive = isAudioPlaybackHighlightActive,
+                audioRecordingElapsedMsProvider = audioRecordingElapsedMsProvider,
+                audioPlaybackPositionMsProvider = audioPlaybackPositionMsProvider,
+                imagePillLiveState = imagePillLiveState,
+                textBoxPillLiveState = textBoxPillLiveState,
+                callbacks = CanvasLayerCallbacks(
+                    onOpenGraph = onOpenGraph,
+                    onOpen3DLab = onOpen3DLab,
+                    onOpenInBrowser = onOpenInBrowser,
+                    onAutoSelectPen = onAutoSelectPen,
+                    toggleImageLock = toggleImageLock,
+                    stepImageZIndex = stepImageZIndex,
+                    deleteImageById = deleteImageById,
+                    updateTextBoxStickyColor = updateTextBoxStickyColor,
+                    stepTextBoxZIndex = stepTextBoxZIndex,
+                    deleteTextBoxById = deleteTextBoxById,
+                    trySelectDiagramElement = trySelectDiagramElement,
+                    triggerAutoMathCheck = triggerAutoMathCheck,
+                    triggerLassoAi = triggerLassoAi,
+                    triggerRedPenCheck = triggerRedPenCheck,
+                    onShowSaveElementDialog = { showSaveElementDialog = true },
+                    onResetLassoAiCustomPrompt = { lassoAiCustomPrompt = "" },
+                    getSelectedShapeStroke = { selectedShapeStroke },
+                    setSelectedShapeStroke = { selectedShapeStroke = it },
+                    getSelectedConnectorBinding = { selectedConnectorBinding },
+                    setSelectedConnectorBinding = { selectedConnectorBinding = it },
+                    getCroppingImage = { croppingImage },
+                    setCroppingImage = { croppingImage = it }
+                )
             )
-
-            // Search Highlight Overlay (marks exact handwriting / text box locations)
-            if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
-                androidx.compose.foundation.Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .zIndex(3f)
-                ) {
-                    state.searchHighlightBoxes.forEachIndexed { idx, seg ->
-                        val left = state.panX + seg.minX * state.scale
-                        val top = state.panY + seg.minY * state.scale
-                        val width = ((seg.maxX - seg.minX) * state.scale).coerceAtLeast(24f)
-                        val height = ((seg.maxY - seg.minY) * state.scale).coerceAtLeast(20f)
-                        val isFocused = idx == state.searchHighlightActiveIndex
-                        drawRoundRect(
-                            color = if (isFocused) Color(0xFFFACC15).copy(alpha = 0.44f) else Color(0xFFFDE047).copy(alpha = 0.28f),
-                            topLeft = Offset(left, top),
-                            size = androidx.compose.ui.geometry.Size(width, height),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
-                        )
-                        drawRoundRect(
-                            color = if (isFocused) Color(0xFFEA580C) else Color(0xFFEAB308),
-                            topLeft = Offset(left, top),
-                            size = androidx.compose.ui.geometry.Size(width, height),
-                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
-                            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                                width = if (isFocused) 2.5.dp.toPx() else 1.5.dp.toPx()
-                            )
-                        )
-                    }
-                }
-            }
-
-            // Socratic Red Pen Markup Overlay (non-blocking highlights & wavy red-pen underlines)
-            val activeRedPenForPage = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
-            if (activeRedPenForPage != null) {
-                RedPenMarkupLayer(
-                    session = activeRedPenForPage,
-                    scaleProvider = { state.scale },
-                    panXProvider = { state.panX },
-                    panYProvider = { state.panY },
-                    modifier = Modifier.zIndex(3.5f)
-                )
-            }
-
-            if (state.isLoadingFromDisk) {
-                Box(
-                    modifier = Modifier.fillMaxSize().zIndex(20f),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (state.isDarkPaper) Color(0xE61E293B) else Color(0xF2FFFFFF),
-                        shadowElevation = 6.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                strokeWidth = 2.5.dp,
-                                color = AccentBlue
-                            )
-                            Text(
-                                text = "Memuat catatan...",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = if (state.isDarkPaper) Color.White else LernspaceDark
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Locked Image Unlock Badges (Floating on top of Inking Layer so user can tap lock to unlock from ANY tool!)
-            state.imageElements.forEachIndexed { index, img ->
-                if (img.isLocked && !img.isSelected) {
-                    key("locked-badge-${img.id}") {
-                        LockedImageBadge(
-                            image = img,
-                            scaleProvider = { state.scale },
-                            panXProvider = { state.panX },
-                            panYProvider = { state.panY },
-                            isDarkTheme = state.isDarkPaper,
-                            onUnlock = {
-                                state.pushUndoSnapshot()
-                                state.deselectAll()
-                                state.imageElements[index] = state.imageElements[index].copy(
-                                    isLocked = false,
-                                    isSelected = true
-                                )
-                                AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
-                                state.saveActivePageData()
-                                android.widget.Toast.makeText(context, "Kunci posisi dibuka", android.widget.Toast.LENGTH_SHORT).show()
-                            },
-                            modifier = Modifier.zIndex(9.8f)
-                        )
-                    }
-                }
-            }
-
-            // Shape Tool Drawing & Live Preview Layer (Strictly clipped)
-            if (activeTool == NoteTool.SHAPE && isActive) {
-                val isConnectorTool = selectedShapeType == GeometricShapeType.ARROW
-                val canvasAnchors by remember(state, isConnectorTool) {
-                    derivedStateOf {
-                        if (isConnectorTool) {
-                            ShapeRecognizer.extractCanvasAnchors(
-                                strokes = state.strokes,
-                                textBoxes = state.textBoxes,
-                                imageElements = state.imageElements
-                            )
-                        } else emptyList()
-                    }
-                }
-                var snappedStartAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
-                var snappedEndAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .pointerInput(state.note.id, selectedShapeType, currentBrush, isFingerDrawing, canvasAnchors) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
-                                if (!isAllowed) {
-                                    return@awaitEachGesture
-                                }
-
-                                val snapRadius = 42f / state.scale.coerceAtLeast(0.25f)
-                                val rawStart = Offset((down.position.x - state.panX) / state.scale, (down.position.y - state.panY) / state.scale)
-                                val startHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawStart, canvasAnchors, snapRadius) else null
-                                snappedStartAnchor = startHit
-                                snappedEndAnchor = null
-                                val worldStart = startHit?.position ?: rawStart
-                                state.shapeDrawStart = worldStart
-                                state.shapeDrawCurrent = worldStart
-
-                                drag(down.id) { change ->
-                                    val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
-                                    if (isChangeAllowed) {
-                                        change.consume()
-                                        val rawCur = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
-                                        val endHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawCur, canvasAnchors, snapRadius) else null
-                                        snappedEndAnchor = endHit
-                                        state.shapeDrawCurrent = endHit?.position ?: rawCur
-                                    }
-                                }
-
-                                val start = state.shapeDrawStart
-                                val end = state.shapeDrawCurrent
-                                if (start != null && end != null && (end - start).getDistance() > 15f) {
-                                    val newStroke = if (isConnectorTool) {
-                                        ShapeRecognizer.generateConnectorStroke(
-                                            start = start,
-                                            end = end,
-                                            lineType = AppSettingsManager.connectorLineType,
-                                            startEndpoint = AppSettingsManager.connectorStartEndpoint,
-                                            endEndpoint = AppSettingsManager.connectorEndEndpoint,
-                                            startNormal = snappedStartAnchor?.normal,
-                                            endNormal = snappedEndAnchor?.normal,
-                                            brush = currentBrush
-                                        )
-                                    } else {
-                                        ShapeRecognizer.generateGeometricShape(
-                                            type = selectedShapeType,
-                                            start = start,
-                                            end = end,
-                                            brush = currentBrush
-                                        )
-                                    }
-                                    val recTs = audioRecordingElapsedMsProvider()
-                                    if (recTs >= 0L) {
-                                        state.strokeAudioTimestamps[newStroke] = recTs
-                                    }
-                                    state.pushUndoSnapshot()
-                                    if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
-                                        state.strokeLineStyles[newStroke] = AppSettingsManager.penStrokeStyle
-                                    }
-                                    state.strokes.add(newStroke)
-                                    if (isConnectorTool) {
-                                        state.connectorBindings.add(
-                                            ConnectorBinding(
-                                                connectorStroke = newStroke,
-                                                lineType = AppSettingsManager.connectorLineType,
-                                                startEndpoint = AppSettingsManager.connectorStartEndpoint,
-                                                endEndpoint = AppSettingsManager.connectorEndEndpoint,
-                                                startAnchor = snappedStartAnchor,
-                                                endAnchor = snappedEndAnchor,
-                                                startFreePoint = start,
-                                                endFreePoint = end
-                                            )
-                                        )
-                                    }
-                                    state.saveActivePageData()
-                                }
-                                state.shapeDrawStart = null
-                                state.shapeDrawCurrent = null
-                                snappedStartAnchor = null
-                                snappedEndAnchor = null
-                            }
-                        }
-                )
-
-                // Live Preview Canvas (+ Box Anchor Points when Connector tool is active)
-                Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    clipRect(0f, 0f, size.width, size.height) {
-                        if (isConnectorTool && canvasAnchors.isNotEmpty()) {
-                            val dotR = 4.5.dp.toPx()
-                            val activeR = 7.5.dp.toPx()
-                            for (a in canvasAnchors) {
-                                val isMoving = a.targetStroke != null && lassoMovingStrokes.any { it === a.targetStroke }
-                                val worldPos = if (isMoving) a.position + lassoDragOffset else a.position
-                                val ax = worldPos.x * state.scale + state.panX
-                                val ay = worldPos.y * state.scale + state.panY
-                                if (ax < -24f || ax > size.width + 24f || ay < -24f || ay > size.height + 24f) continue
-                                val isSnapped = a == snappedStartAnchor || a == snappedEndAnchor
-                                if (isSnapped) {
-                                    drawCircle(color = AccentBlue.copy(alpha = 0.28f), radius = activeR * 1.45f, center = Offset(ax, ay))
-                                    drawCircle(color = AccentBlue, radius = activeR * 0.7f, center = Offset(ax, ay))
-                                } else {
-                                    drawCircle(color = Color.White, radius = dotR, center = Offset(ax, ay))
-                                    drawCircle(color = AccentBlue.copy(alpha = 0.7f), radius = dotR, center = Offset(ax, ay), style = DrawStroke(width = 1.5.dp.toPx()))
-                                }
-                            }
-                        }
-
-                        val start = state.shapeDrawStart
-                        val end = state.shapeDrawCurrent
-                        if (start != null && end != null) {
-                            val sX = start.x * state.scale + state.panX
-                            val sY = start.y * state.scale + state.panY
-                            val eX = end.x * state.scale + state.panX
-                            val eY = end.y * state.scale + state.panY
-
-                            val minX = minOf(sX, eX)
-                            val maxX = maxOf(sX, eX)
-                            val minY = minOf(sY, eY)
-                            val maxY = maxOf(sY, eY)
-                            val w = maxOf(10f, maxX - minX)
-                            val h = maxOf(10f, maxY - minY)
-                            val strokeW = selectedThickness * state.scale
-                            val shapePreviewColor = if (state.isDarkPaper && (selectedColor == Color.Black || selectedColor == Color(0xFF0F172A) || selectedColor == Color(0xFF191C1E))) Color(0xFFF8FAFC) else selectedColor
-
-                            when (selectedShapeType) {
-                                GeometricShapeType.LINE -> {
-                                    drawLine(color = shapePreviewColor, start = Offset(sX, sY), end = Offset(eX, eY), strokeWidth = strokeW)
-                                }
-                                GeometricShapeType.RECTANGLE -> {
-                                    drawRect(color = shapePreviewColor, topLeft = Offset(minX, minY), size = Size(w, h), style = DrawStroke(width = strokeW))
-                                }
-                                GeometricShapeType.CIRCLE -> {
-                                    drawOval(color = shapePreviewColor, topLeft = Offset(minX, minY), size = Size(w, h), style = DrawStroke(width = strokeW))
-                                }
-                                GeometricShapeType.TRIANGLE -> {
-                                    val path = Path().apply {
-                                        moveTo((minX + maxX) / 2f, minY)
-                                        lineTo(maxX, maxY)
-                                        lineTo(minX, maxY)
-                                        close()
-                                    }
-                                    drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
-                                }
-                                GeometricShapeType.ARROW -> {
-                                    val worldPts = ShapeRecognizer.buildConnectorPathPoints(
-                                        start = start,
-                                        end = end,
-                                        lineType = AppSettingsManager.connectorLineType,
-                                        startNormal = snappedStartAnchor?.normal,
-                                        endNormal = snappedEndAnchor?.normal
-                                    )
-                                    if (worldPts.size >= 2) {
-                                        val path = Path().apply {
-                                            val first = worldPts.first()
-                                            moveTo(first.x * state.scale + state.panX, first.y * state.scale + state.panY)
-                                            for (i in 1 until worldPts.size) {
-                                                val p = worldPts[i]
-                                                lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
-                                            }
-                                        }
-                                        drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
-
-                                        val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
-                                        val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
-                                        val headAngle = Math.toRadians(32.0).toFloat()
-
-                                        fun drawPreviewEndpoint(tipWorld: Offset, prevWorld: Offset, ep: ConnectorEndpoint) {
-                                            val tx = tipWorld.x * state.scale + state.panX
-                                            val ty = tipWorld.y * state.scale + state.panY
-                                            val px = prevWorld.x * state.scale + state.panX
-                                            val py = prevWorld.y * state.scale + state.panY
-                                            when (ep) {
-                                                ConnectorEndpoint.NONE -> Unit
-                                                ConnectorEndpoint.ARROW -> {
-                                                    val angle = kotlin.math.atan2(ty - py, tx - px)
-                                                    drawLine(
-                                                        color = shapePreviewColor,
-                                                        start = Offset(tx, ty),
-                                                        end = Offset(tx - headLen * kotlin.math.cos(angle - headAngle), ty - headLen * kotlin.math.sin(angle - headAngle)),
-                                                        strokeWidth = strokeW
-                                                    )
-                                                    drawLine(
-                                                        color = shapePreviewColor,
-                                                        start = Offset(tx, ty),
-                                                        end = Offset(tx - headLen * kotlin.math.cos(angle + headAngle), ty - headLen * kotlin.math.sin(angle + headAngle)),
-                                                        strokeWidth = strokeW
-                                                    )
-                                                }
-                                                ConnectorEndpoint.DOT -> {
-                                                    drawCircle(
-                                                        color = shapePreviewColor,
-                                                        radius = maxOf(5f * state.scale, strokeW * 1.2f),
-                                                        center = Offset(tx, ty)
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        drawPreviewEndpoint(worldPts.first(), worldPts[1], AppSettingsManager.connectorStartEndpoint)
-                                        drawPreviewEndpoint(worldPts.last(), worldPts[worldPts.size - 2], AppSettingsManager.connectorEndEndpoint)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Placed Draggable Text Boxes Layer (Rendered inside pane with viewport culling)
-            state.textBoxes.forEachIndexed { index, boxElement ->
-                key(boxElement.id) {
-                    val rotPad = if (boxElement.rotationDegrees != 0f) maxOf(boxElement.width, boxElement.height) * 0.25f else 0f
-                    val isVisible = boxElement.isSelected || (
-                        boxElement.x + boxElement.width + rotPad >= cullingBounds[0] && boxElement.x - rotPad <= cullingBounds[2] &&
-                        boxElement.y + boxElement.height + rotPad >= cullingBounds[1] && boxElement.y - rotPad <= cullingBounds[3]
-                    )
-                    if (isVisible) {
-                        DraggableTextBox(
-                            box = boxElement,
-                            scaleProvider = { state.scale },
-                            panXProvider = { state.panX },
-                            panYProvider = { state.panY },
-                            liveLassoTransformProvider = {
-                                val sel = state.lassoSelection
-                                if (sel != null && sel.selectedTextBoxes.any { it.id == boxElement.id }) {
-                                    com.lernspace.app.ui.workspace.components.LiveLassoTransform(
-                                        lassoDragOffset,
-                                        lassoScaleFactor,
-                                        lassoRotationDeg,
-                                        lassoScalePivot
-                                    )
-                                } else null
-                            },
-                            isDarkPaper = state.isDarkPaper,
-                            onCommitMove = { newWorldX, newWorldY ->
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.pushUndoSnapshot()
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(x = newWorldX, y = newWorldY)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onCommitResize = { newWorldW, newWorldH ->
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.pushUndoSnapshot()
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(width = newWorldW, height = newWorldH)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onCommitRotate = { newRotationDeg ->
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.pushUndoSnapshot()
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(rotationDegrees = newRotationDeg)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onTextChange = { newText ->
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(text = newText)
-                                }
-                            },
-                            onStickyColorChange = { newColorArgb ->
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.pushUndoSnapshot()
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(stickyColorArgb = newColorArgb)
-                                    state.saveActivePageData()
-                                }
-                            },
-                            onBringForward = {
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    val curZ = state.textBoxes[idx].zIndex
-                                    val otherZs = state.imageElements.map { it.zIndex } +
-                                        state.textBoxes.filterIndexed { j, _ -> j != idx }.map { it.zIndex }
-                                    val sameAfter = state.textBoxes.drop(idx + 1).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f }
-                                    val nextZ = computeSteppedZIndex(curZ, forward = true, otherZLevels = otherZs, hasSameZAfter = sameAfter, hasSameZBefore = false)
-                                    if (nextZ != curZ) {
-                                        state.pushUndoSnapshot()
-                                        state.textBoxes[idx] = state.textBoxes[idx].copy(zIndex = nextZ)
-                                        state.saveActivePageData()
-                                    }
-                                }
-                            },
-                            onBringBackward = {
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    val curZ = state.textBoxes[idx].zIndex
-                                    val otherZs = state.imageElements.map { it.zIndex } +
-                                        state.textBoxes.filterIndexed { j, _ -> j != idx }.map { it.zIndex }
-                                    val sameBefore = state.textBoxes.take(idx).any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
-                                        state.imageElements.any { kotlin.math.abs(it.zIndex - curZ) <= 0.001f } ||
-                                        kotlin.math.abs(1f - curZ) <= 0.001f
-                                    val prevZ = computeSteppedZIndex(curZ, forward = false, otherZLevels = otherZs, hasSameZAfter = false, hasSameZBefore = sameBefore)
-                                    if (prevZ != curZ) {
-                                        state.pushUndoSnapshot()
-                                        state.textBoxes[idx] = state.textBoxes[idx].copy(zIndex = prevZ)
-                                        state.saveActivePageData()
-                                    }
-                                }
-                            },
-                            onSelect = {
-                                state.deselectAll()
-                                val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
-                                if (idx != -1) {
-                                    state.textBoxes[idx] = state.textBoxes[idx].copy(isSelected = true)
-                                }
-                                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                            },
-                            onDelete = {
-                                state.pushUndoSnapshot()
-                                state.textBoxes.removeAll { it.id == boxElement.id }
-                                state.saveActivePageData()
-                            },
-                            modifier = Modifier.zIndex(boxElement.zIndex)
-                        )
-                    }
-                }
-            }
-
-            // Lasso Tool Selection & Manipulation Layer (Strictly clipped - Top-most layer)
-            if ((activeTool == NoteTool.LASSO || state.lassoSelection != null) && isActive) {
-                var lassoCommitJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
-
-                val beginLassoMove: (LassoSelectionState) -> Unit = { sel ->
-                    if (lassoCommitJob?.isActive == true) {
-                        // Lanjutkan drag dari posisi visual yang sedang di-render MovingStrokesCache
-                        lassoCommitJob?.cancel()
-                        lassoCommitJob = null
-                    } else {
-                        state.beginUndoTransaction()
-                        val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                        val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                        sel.selectedStrokes.forEach { selStrokeSet.add(it) }
-                        val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
-                        val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
-
-                        val stretchConnectors = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                        if (state.connectorBindings.isNotEmpty()) {
-                            val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                            state.strokes.forEach { activeStrokeSet.add(it) }
-                            state.connectorBindings.removeAll { it.connectorStroke !in activeStrokeSet }
-                            for (b in state.connectorBindings) {
-                                val startAttached = b.startAnchor?.let { a ->
-                                    (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
-                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
-                                        (a.targetImageId != null && a.targetImageId in selImgIds)
-                                } == true
-                                val endAttached = b.endAnchor?.let { a ->
-                                    (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
-                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
-                                        (a.targetImageId != null && a.targetImageId in selImgIds)
-                                } == true
-                                // If only one end is attached to the moving selection, stretch it live instead of moving rigidly
-                                if (startAttached xor endAttached) {
-                                    stretchConnectors.add(b.connectorStroke)
-                                    hidden.add(b.connectorStroke)
-                                }
-                            }
-                        }
-                        if (sel.selectedStrokes.isNotEmpty()) {
-                            hidden.addAll(sel.selectedStrokes)
-                            lassoMovingStrokes = sel.selectedStrokes.filter { it !in stretchConnectors }
-                        }
-                        lassoHiddenStrokes = hidden
-                        lassoDragOffset = Offset.Zero
-                    }
-                }
-                val applyLassoOffsetToItems: (LassoSelectionState, Float, Float) -> Unit = { sel, dx, dy ->
-                    for (i in sel.selectedTextBoxes.indices) {
-                        val b = sel.selectedTextBoxes[i]
-                        val updated = b.copy(x = b.x + dx, y = b.y + dy)
-                        sel.selectedTextBoxes[i] = updated
-                        val idx = state.textBoxes.indexOfFirst { it.id == b.id }
-                        if (idx != -1) state.textBoxes[idx] = updated
-                    }
-                    for (i in sel.selectedImages.indices) {
-                        val im = sel.selectedImages[i]
-                        val updated = im.copy(x = im.x + dx, y = im.y + dy)
-                        sel.selectedImages[i] = updated
-                        val idx = state.imageElements.indexOfFirst { it.id == im.id }
-                        if (idx != -1) state.imageElements[idx] = updated
-                    }
-                }
-                val commitLassoMove: (LassoSelectionState?) -> Unit = { sel ->
-                    val totalDx = lassoDragOffset.x
-                    val totalDy = lassoDragOffset.y
-                    if (sel == null || (totalDx == 0f && totalDy == 0f)) {
-                        lassoHiddenStrokes = emptySet()
-                        lassoMovingStrokes = emptyList()
-                        lassoDragOffset = Offset.Zero
-                        state.commitUndoTransactionIfChanged()
-                        state.saveActivePageData()
-                    } else if (sel.selectedStrokes.isEmpty()) {
-                        Snapshot.withMutableSnapshot {
-                            applyLassoOffsetToItems(sel, totalDx, totalDy)
-                            rebindAndRegenerateConnectors(emptyMap(), 0f, 0f)
-                            val latestSel = state.lassoSelection ?: sel
-                            state.lassoSelection = latestSel.copy(
-                                bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
-                            )
-                            lassoHiddenStrokes = emptySet()
-                            lassoMovingStrokes = emptyList()
-                            lassoDragOffset = Offset.Zero
-                        }
-                        state.commitUndoTransactionIfChanged()
-                        state.saveActivePageData()
-                    } else {
-                        // Pertahankan lassoMovingStrokes & lassoDragOffset di layar selama tessellation
-                        // berjalan di background agar UI tidak freeze saat stylus diangkat.
-                        val oldStrokes = sel.selectedStrokes.toList()
-                        lassoCommitJob?.cancel()
-                        lassoCommitJob = coroutineScope.launch {
-                            val translatedStrokes = withContext(Dispatchers.Default) {
-                                ArrayList<Stroke>(oldStrokes.size).apply {
-                                    for (i in oldStrokes.indices) {
-                                        add(ShapeRecognizer.translateStroke(oldStrokes[i], totalDx, totalDy))
-                                    }
-                                }
-                            }
-                            Snapshot.withMutableSnapshot {
-                                val indexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
-                                for (idx in state.strokes.indices) {
-                                    indexMap[state.strokes[idx]] = idx
-                                }
-                                val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
-                                for (i in oldStrokes.indices) {
-                                    val oldStroke = oldStrokes[i]
-                                    val newStroke = translatedStrokes[i]
-                                    strokeRemap[oldStroke] = newStroke
-                                    state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
-                                    state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
-                                    val idxInMain = indexMap[oldStroke]
-                                    if (idxInMain != null) {
-                                        state.strokes[idxInMain] = newStroke
-                                    }
-                                    if (i < sel.selectedStrokes.size && sel.selectedStrokes[i] === oldStroke) {
-                                        sel.selectedStrokes[i] = newStroke
-                                    }
-                                }
-                                val latestSel = state.lassoSelection
-                                applyLassoOffsetToItems(latestSel ?: sel, totalDx, totalDy)
-                                rebindAndRegenerateConnectors(strokeRemap, totalDx, totalDy)
-                                if (latestSel != null) {
-                                    state.lassoSelection = latestSel.copy(
-                                        bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
-                                    )
-                                }
-                                lassoHiddenStrokes = emptySet()
-                                lassoMovingStrokes = emptyList()
-                                lassoDragOffset = Offset.Zero
-                            }
-                            lassoCommitJob = null
-                            state.commitUndoTransactionIfChanged()
-                            state.saveActivePageData()
-                        }
-                    }
-                }
-
-                LaunchedEffect(AppSettingsManager.lassoMode) {
-                    lassoRectStart = null
-                    lassoRectCurrent = null
-                    state.currentLassoLoop.clear()
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clipToBounds()
-                        .zIndex(16f)
-                        .pointerInput(state.note.id, activeTool, AppSettingsManager.lassoMode, state.lassoSelection == null, isFingerDrawing) {
-                            awaitEachGesture {
-                                val down = awaitFirstDown(requireUnconsumed = false)
-                                if (down.isConsumed) {
-                                    return@awaitEachGesture
-                                }
-                                val screenPoint = down.position
-                                val worldPoint = Offset((screenPoint.x - state.panX) / state.scale, (screenPoint.y - state.panY) / state.scale)
-
-                                val curSel = state.lassoSelection
-                                if (curSel != null && !curSel.isEmpty) {
-                                    val activeOff = lassoDragOffset
-                                    val screenBounds = Rect(
-                                        (curSel.bounds.left + activeOff.x) * state.scale + state.panX,
-                                        (curSel.bounds.top + activeOff.y) * state.scale + state.panY,
-                                        (curSel.bounds.right + activeOff.x) * state.scale + state.panX,
-                                        (curSel.bounds.bottom + activeOff.y) * state.scale + state.panY
-                                    )
-                                    val handleHitRadius = 24f * density.density
-                                    val corners = listOf(
-                                        Offset(screenBounds.left, screenBounds.top),
-                                        Offset(screenBounds.right, screenBounds.top),
-                                        Offset(screenBounds.left, screenBounds.bottom),
-                                        Offset(screenBounds.right, screenBounds.bottom),
-                                        Offset(screenBounds.right + 30f * density.density, (screenBounds.top + screenBounds.bottom) * 0.5f)
-                                    )
-                                    val hitTransformHandle = corners.any { pt ->
-                                        kotlin.math.hypot(
-                                            (screenPoint.x - pt.x).toDouble(),
-                                            (screenPoint.y - pt.y).toDouble()
-                                        ).toFloat() <= handleHitRadius
-                                    }
-                                    if (hitTransformHandle) {
-                                        return@awaitEachGesture
-                                    }
-                                    val hitBounds = screenBounds.inflate(24f)
-                                    val isDragPointer = down.type == PointerType.Stylus || down.type == PointerType.Eraser || down.type == PointerType.Touch
-                                    if (isDragPointer && hitBounds.contains(screenPoint)) {
-                                        down.consume()
-                                        beginLassoMove(curSel)
-
-                                        try {
-                                            drag(down.id) { change ->
-                                                val delta = change.positionChange()
-                                                change.consume()
-                                                val dx = delta.x / state.scale
-                                                val dy = delta.y / state.scale
-
-                                                if (dx != 0f || dy != 0f) {
-                                                    lassoDragOffset += Offset(dx, dy)
-                                                }
-                                            }
-                                        } finally {
-                                            commitLassoMove(state.lassoSelection ?: curSel)
-                                        }
-                                        return@awaitEachGesture
-                                    }
-                                }
-
-                                val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
-                                if (!isAllowed) {
-                                    return@awaitEachGesture
-                                }
-
-                                if (curSel != null && !curSel.isEmpty) {
-                                    state.lassoSelection = null
-                                }
-
-                                if (activeTool == NoteTool.LASSO) {
-                                    val isRectMode = AppSettingsManager.lassoMode == LassoMode.RECTANGULAR
-                                    var loopCopyForMatch: List<Offset>? = null
-                                    var polyBoundsForMatch: Rect? = null
-
-                                    if (isRectMode) {
-                                        var rStart: Offset? = worldPoint
-                                        var rEnd: Offset? = worldPoint
-                                        lassoRectStart = worldPoint
-                                        lassoRectCurrent = worldPoint
-
-                                        try {
-                                            drag(down.id) { change ->
-                                                val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
-                                                if (isChangeAllowed) {
-                                                    change.consume()
-                                                    val curWorld = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
-                                                    rEnd = curWorld
-                                                    lassoRectCurrent = curWorld
-                                                }
-                                            }
-                                        } finally {
-                                            lassoRectStart = null
-                                            lassoRectCurrent = null
-                                        }
-
-                                        val startPt = rStart
-                                        val endPt = rEnd
-                                        if (startPt != null && endPt != null) {
-                                            val rLeft = minOf(startPt.x, endPt.x)
-                                            val rTop = minOf(startPt.y, endPt.y)
-                                            val rRight = maxOf(startPt.x, endPt.x)
-                                            val rBottom = maxOf(startPt.y, endPt.y)
-                                            val minWorldSide = 20f / state.scale.coerceAtLeast(0.2f)
-                                            if (rRight - rLeft >= minWorldSide && rBottom - rTop >= minWorldSide) {
-                                                val rect = Rect(rLeft, rTop, rRight, rBottom)
-                                                polyBoundsForMatch = rect
-                                                loopCopyForMatch = listOf(
-                                                    Offset(rLeft, rTop),
-                                                    Offset(rRight, rTop),
-                                                    Offset(rRight, rBottom),
-                                                    Offset(rLeft, rBottom)
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        state.currentLassoLoop.clear()
-                                        state.currentLassoLoop.add(worldPoint)
-
-                                        try {
-                                            drag(down.id) { change ->
-                                                val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
-                                                if (isChangeAllowed) {
-                                                    change.consume()
-                                                    val curWorld = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
-                                                    val lastPt = state.currentLassoLoop.lastOrNull()
-                                                    val minStep = 5f / state.scale.coerceAtLeast(0.1f)
-                                                    if (lastPt == null || (curWorld - lastPt).getDistanceSquared() >= minStep * minStep) {
-                                                        state.currentLassoLoop.add(curWorld)
-                                                    }
-                                                }
-                                            }
-                                            if (state.currentLassoLoop.size >= 4) {
-                                                val simplified = LassoHelper.simplifyPolygon(
-                                                    state.currentLassoLoop,
-                                                    minDistance = 10f / state.scale.coerceAtLeast(0.1f)
-                                                )
-                                                loopCopyForMatch = simplified
-                                                polyBoundsForMatch = LassoHelper.computePolygonBounds(simplified, padding = 8f)
-                                            }
-                                        } finally {
-                                            state.currentLassoLoop.clear()
-                                        }
-                                    }
-
-                                    if (loopCopyForMatch != null) {
-                                        val loopCopy = loopCopyForMatch
-                                        val polyBounds = polyBoundsForMatch
-
-                                        if (state.canvasType == NoteCanvasType.PDF_DOCUMENT && polyBounds != null && polyBounds.width >= 24f && polyBounds.height >= 24f) {
-                                            // Di mode PDF: dukung deteksi konten teks/gambar/soal PDF secara langsung
-                                            val matchedStrokes = state.strokes.filter {
-                                                LassoHelper.isStrokeSelected(it, loopCopy, polyBounds) || LassoHelper.isStrokeInBounds(it, polyBounds)
-                                            }.toMutableList()
-                                            val matchedBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, loopCopy) }.toMutableList()
-                                            val matchedImages = state.imageElements.filter { LassoHelper.isImageSelected(it, loopCopy) }.toMutableList()
-
-                                            state.lassoSelection = LassoSelectionState(
-                                                selectedStrokes = matchedStrokes,
-                                                selectedTextBoxes = matchedBoxes,
-                                                selectedImages = matchedImages,
-                                                bounds = polyBounds,
-                                                isRegionCapture = true,
-                                                lassoPolygon = loopCopy
-                                            )
-                                        } else {
-                                            val matchedStrokes = state.strokes.filter { LassoHelper.isStrokeSelected(it, loopCopy, polyBounds) }.toMutableList()
-                                            val matchedBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, loopCopy) }.toMutableList()
-                                            val wholeImages = state.imageElements.filter { LassoHelper.isWholeImageSelected(it, loopCopy) }.toMutableList()
-                                            val overlappingImages = state.imageElements.filter { img ->
-                                                if (img.isLocked) return@filter false
-                                                val imgRect = Rect(img.x, img.y, img.x + img.width, img.y + img.height)
-                                                (polyBounds != null && imgRect.overlaps(polyBounds)) || LassoHelper.isImageSelected(img, loopCopy)
-                                            }.toMutableList()
-
-                                            val effectiveImages = if (wholeImages.isNotEmpty()) wholeImages else overlappingImages
-
-                                            if (wholeImages.isNotEmpty() || matchedBoxes.isNotEmpty() || matchedStrokes.isNotEmpty()) {
-                                                val bounds = LassoHelper.computeCombinedBounds(matchedStrokes, matchedBoxes, wholeImages)
-                                                val finalBounds = if (wholeImages.isEmpty() && polyBounds != null) polyBounds else bounds
-                                                if (finalBounds != null) {
-                                                    state.lassoSelection = LassoSelectionState(
-                                                        selectedStrokes = matchedStrokes,
-                                                        selectedTextBoxes = matchedBoxes,
-                                                        selectedImages = effectiveImages,
-                                                        bounds = finalBounds,
-                                                        isRegionCapture = wholeImages.isEmpty() && effectiveImages.isNotEmpty(),
-                                                        lassoPolygon = loopCopy
-                                                    )
-                                                }
-                                            } else if (polyBounds != null && polyBounds.width >= 24f && polyBounds.height >= 24f) {
-                                                val regionStrokes = state.strokes.filter {
-                                                    LassoHelper.isStrokeInBounds(it, polyBounds) || LassoHelper.isStrokeSelected(it, loopCopy, polyBounds)
-                                                }.toMutableList()
-                                                val regionBoxes = state.textBoxes.filter {
-                                                    LassoHelper.isTextBoxSelected(it, loopCopy)
-                                                }.toMutableList()
-
-                                                if (regionStrokes.isNotEmpty() || regionBoxes.isNotEmpty() || overlappingImages.isNotEmpty()) {
-                                                    state.lassoSelection = LassoSelectionState(
-                                                        selectedStrokes = regionStrokes,
-                                                        selectedTextBoxes = regionBoxes,
-                                                        selectedImages = overlappingImages,
-                                                        bounds = polyBounds,
-                                                        isRegionCapture = true,
-                                                        lassoPolygon = loopCopy
-                                                    )
-                                                } else {
-                                                    state.lassoSelection = null
-                                                }
-                                            } else {
-                                                state.lassoSelection = null
-                                                trySelectDiagramElement(worldPoint)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                )
-
-                // Render in-progress Rectangular marquee and Freehand Lasso loop independently
-                val rStart = lassoRectStart
-                val rEnd = lassoRectCurrent
-                if (rStart != null && rEnd != null &&
-                    kotlin.math.abs(rEnd.x - rStart.x) * state.scale >= 6f &&
-                    kotlin.math.abs(rEnd.y - rStart.y) * state.scale >= 6f
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                        clipRect(0f, 0f, size.width, size.height) {
-                            val sLeft = minOf(rStart.x, rEnd.x) * state.scale + state.panX
-                            val sTop = minOf(rStart.y, rEnd.y) * state.scale + state.panY
-                            val sRight = maxOf(rStart.x, rEnd.x) * state.scale + state.panX
-                            val sBottom = maxOf(rStart.y, rEnd.y) * state.scale + state.panY
-                            val rectSize = Size(sRight - sLeft, sBottom - sTop)
-                            drawRect(color = AccentBlue.copy(alpha = 0.12f), topLeft = Offset(sLeft, sTop), size = rectSize, style = Fill)
-                            drawRect(
-                                color = AccentBlue,
-                                topLeft = Offset(sLeft, sTop),
-                                size = rectSize,
-                                style = DrawStroke(
-                                    width = 2.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-                                )
-                            )
-                        }
-                    }
-                }
-                if (state.currentLassoLoop.size >= 2) {
-                    Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                        clipRect(0f, 0f, size.width, size.height) {
-                            val path = Path().apply {
-                                val p0 = state.currentLassoLoop[0]
-                                moveTo(p0.x * state.scale + state.panX, p0.y * state.scale + state.panY)
-                                for (i in 1 until state.currentLassoLoop.size) {
-                                    val p = state.currentLassoLoop[i]
-                                    lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
-                                }
-                            }
-                            drawPath(path = path, color = AccentBlue.copy(alpha = 0.12f), style = Fill)
-                            drawPath(
-                                path = path,
-                                color = AccentBlue,
-                                style = DrawStroke(
-                                    width = 2.dp.toPx(),
-                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // Render Lasso Selection Marquee & Action Menu
-                val curSel = state.lassoSelection
-                if (curSel != null && !curSel.isEmpty) {
-                    var isTransformingLasso by remember { mutableStateOf(false) }
-                    Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                        val sel = state.lassoSelection ?: return@Canvas
-                        if (sel.isEmpty) return@Canvas
-                        val dragOff = lassoDragOffset
-                        val sc = lassoScaleFactor
-                        val rotDeg = lassoRotationDeg
-                        val piv = if (sc != 1f || rotDeg != 0f) lassoScalePivot else sel.bounds.center
-                        val wLeft = if (sc != 1f) piv.x + (sel.bounds.left - piv.x) * sc else sel.bounds.left + dragOff.x
-                        val wTop = if (sc != 1f) piv.y + (sel.bounds.top - piv.y) * sc else sel.bounds.top + dragOff.y
-                        val wRight = if (sc != 1f) piv.x + (sel.bounds.right - piv.x) * sc else sel.bounds.right + dragOff.x
-                        val wBottom = if (sc != 1f) piv.y + (sel.bounds.bottom - piv.y) * sc else sel.bounds.bottom + dragOff.y
-                        val sLeft = wLeft * state.scale + state.panX
-                        val sTop = wTop * state.scale + state.panY
-                        val sRight = wRight * state.scale + state.panX
-                        val sBottom = wBottom * state.scale + state.panY
-                        val sWidth = maxOf(40f, sRight - sLeft)
-                        val sHeight = maxOf(40f, sBottom - sTop)
-
-                        clipRect(0f, 0f, size.width, size.height) {
-                            if (dragOff != Offset.Zero && state.connectorBindings.isNotEmpty()) {
-                                val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                                state.strokes.forEach { activeStrokeSet.add(it) }
-                                val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                                sel.selectedStrokes.forEach { selStrokeSet.add(it) }
-                                val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
-                                val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
-
-                                fun isAnchorSelected(a: ShapeAnchorPoint?): Boolean {
-                                    if (a == null) return false
-                                    return (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
-                                        (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
-                                        (a.targetImageId != null && a.targetImageId in selImgIds)
-                                }
-
-                                for (b in state.connectorBindings) {
-                                    if (b.connectorStroke !in activeStrokeSet) continue
-                                    val startMoved = isAnchorSelected(b.startAnchor)
-                                    val endMoved = isAnchorSelected(b.endAnchor)
-                                    if (!(startMoved xor endMoved)) continue
-
-                                    val baseStart = b.startAnchor?.position ?: b.startFreePoint
-                                    val baseEnd = b.endAnchor?.position ?: b.endFreePoint
-                                    val liveStart = if (startMoved) baseStart + dragOff else baseStart
-                                    val liveEnd = if (endMoved) baseEnd + dragOff else baseEnd
-                                    val worldPts = ShapeRecognizer.buildConnectorPathPoints(
-                                        start = liveStart,
-                                        end = liveEnd,
-                                        lineType = b.lineType,
-                                        startNormal = b.startAnchor?.normal,
-                                        endNormal = b.endAnchor?.normal
-                                    )
-                                    if (worldPts.size >= 2) {
-                                        val connColor = Color(b.connectorStroke.brush.colorIntArgb)
-                                        val connW = b.connectorStroke.brush.size * state.scale
-                                        val path = Path().apply {
-                                            moveTo(worldPts.first().x * state.scale + state.panX, worldPts.first().y * state.scale + state.panY)
-                                            for (pi in 1 until worldPts.size) {
-                                                val p = worldPts[pi]
-                                                lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
-                                            }
-                                        }
-                                        drawPath(path = path, color = connColor, style = DrawStroke(width = connW))
-
-                                        val sX = liveStart.x * state.scale + state.panX
-                                        val sY = liveStart.y * state.scale + state.panY
-                                        val eX = liveEnd.x * state.scale + state.panX
-                                        val eY = liveEnd.y * state.scale + state.panY
-                                        val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
-                                        val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
-                                        val headAngle = Math.toRadians(32.0).toFloat()
-
-                                        fun drawLiveEp(tipW: Offset, prevW: Offset, ep: ConnectorEndpoint) {
-                                            val tx = tipW.x * state.scale + state.panX
-                                            val ty = tipW.y * state.scale + state.panY
-                                            val px = prevW.x * state.scale + state.panX
-                                            val py = prevW.y * state.scale + state.panY
-                                            when (ep) {
-                                                ConnectorEndpoint.NONE -> Unit
-                                                ConnectorEndpoint.ARROW -> {
-                                                    val ang = kotlin.math.atan2(ty - py, tx - px)
-                                                    drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang - headAngle), ty - headLen * kotlin.math.sin(ang - headAngle)), connW)
-                                                    drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang + headAngle), ty - headLen * kotlin.math.sin(ang + headAngle)), connW)
-                                                }
-                                                ConnectorEndpoint.DOT -> {
-                                                    drawCircle(connColor, radius = maxOf(5f * state.scale, connW * 1.2f), center = Offset(tx, ty))
-                                                }
-                                            }
-                                        }
-                                        drawLiveEp(worldPts.first(), worldPts[1], b.startEndpoint)
-                                        drawLiveEp(worldPts.last(), worldPts[worldPts.size - 2], b.endEndpoint)
-                                    }
-                                }
-                            }
-
-                            val rotPivotScreen = Offset(
-                                piv.x * state.scale + state.panX,
-                                piv.y * state.scale + state.panY
-                            )
-                            val selectionBlue = Color(0xFF4F7DF3)
-                            if (rotDeg != 0f) {
-                                rotate(degrees = rotDeg, pivot = rotPivotScreen) {
-                                    drawRect(
-                                        color = selectionBlue,
-                                        topLeft = Offset(sLeft, sTop),
-                                        size = Size(sWidth, sHeight),
-                                        style = DrawStroke(
-                                            width = 1.5.dp.toPx(),
-                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
-                                        )
-                                    )
-                                }
-                            } else {
-                                drawRect(
-                                    color = selectionBlue,
-                                    topLeft = Offset(sLeft, sTop),
-                                    size = Size(sWidth, sHeight),
-                                    style = DrawStroke(
-                                        width = 1.5.dp.toPx(),
-                                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    // Goodnotes-style 4 Blue Corner Dots + Right-Side Rotation Lever for Lasso & Template Elements/Stamps
-                    if (curSel.selectedStrokes.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty() || curSel.selectedImages.isNotEmpty()) {
-                        var transformStartDistPx by remember { mutableFloatStateOf(1f) }
-                        var transformStartAngleRad by remember { mutableFloatStateOf(0f) }
-
-                        val commitLassoTransform: () -> Unit = {
-                            isTransformingLasso = false
-                            val sel = state.lassoSelection
-                            val factor = lassoScaleFactor
-                            val deg = lassoRotationDeg
-                            val pivot = lassoScalePivot
-                            val hasScale = kotlin.math.abs(factor - 1f) > 0.01f
-                            val hasRotate = kotlin.math.abs(deg) > 0.5f
-
-                            if (sel != null && (hasScale || hasRotate)) {
-                                val rad = if (hasRotate) Math.toRadians(deg.toDouble()).toFloat() else 0f
-                                for (i in sel.selectedTextBoxes.indices) {
-                                    val box = sel.selectedTextBoxes[i]
-                                    val c = Offset(box.x + box.width * 0.5f, box.y + box.height * 0.5f)
-                                    val scaledC = Offset(
-                                        pivot.x + (c.x - pivot.x) * factor,
-                                        pivot.y + (c.y - pivot.y) * factor
-                                    )
-                                    val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
-                                    val newW = (box.width * factor).coerceAtLeast(60f)
-                                    val newH = (box.height * factor).coerceAtLeast(40f)
-                                    val updated = box.copy(
-                                        x = finalC.x - newW * 0.5f,
-                                        y = finalC.y - newH * 0.5f,
-                                        width = newW,
-                                        height = newH,
-                                        rotationDegrees = if (hasRotate) box.rotationDegrees + deg else box.rotationDegrees
-                                    )
-                                    sel.selectedTextBoxes[i] = updated
-                                    val idx = state.textBoxes.indexOfFirst { it.id == box.id }
-                                    if (idx != -1) state.textBoxes[idx] = updated
-                                }
-                                for (i in sel.selectedImages.indices) {
-                                    val img = sel.selectedImages[i]
-                                    val c = Offset(img.x + img.width * 0.5f, img.y + img.height * 0.5f)
-                                    val scaledC = Offset(
-                                        pivot.x + (c.x - pivot.x) * factor,
-                                        pivot.y + (c.y - pivot.y) * factor
-                                    )
-                                    val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
-                                    val newW = (img.width * factor).coerceAtLeast(40f)
-                                    val newH = (img.height * factor).coerceAtLeast(40f)
-                                    val updated = img.copy(
-                                        x = finalC.x - newW * 0.5f,
-                                        y = finalC.y - newH * 0.5f,
-                                        width = newW,
-                                        height = newH,
-                                        rotationDegrees = if (hasRotate) img.rotationDegrees + deg else img.rotationDegrees
-                                    )
-                                    sel.selectedImages[i] = updated
-                                    val idx = state.imageElements.indexOfFirst { it.id == img.id }
-                                    if (idx != -1) state.imageElements[idx] = updated
-                                }
-                                if (sel.selectedStrokes.isNotEmpty()) {
-                                    val oldStrokes = sel.selectedStrokes.toList()
-                                    lassoCommitJob?.cancel()
-                                    lassoCommitJob = coroutineScope.launch {
-                                        val transformedStrokes = withContext(Dispatchers.Default) {
-                                            ArrayList<Stroke>(oldStrokes.size).apply {
-                                                for (i in oldStrokes.indices) {
-                                                    var s = oldStrokes[i]
-                                                    if (hasScale) {
-                                                        s = ShapeRecognizer.scaleStroke(s, factor, pivot)
-                                                    }
-                                                    if (hasRotate) {
-                                                        s = ShapeRecognizer.rotateStroke(s, rad, pivot)
-                                                    }
-                                                    add(s)
-                                                }
-                                            }
-                                        }
-                                        Snapshot.withMutableSnapshot {
-                                            val indexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
-                                            for (idx in state.strokes.indices) {
-                                                indexMap[state.strokes[idx]] = idx
-                                            }
-                                            val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
-                                            for (i in oldStrokes.indices) {
-                                                val oldStroke = oldStrokes[i]
-                                                val newStroke = transformedStrokes[i]
-                                                strokeRemap[oldStroke] = newStroke
-                                                state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
-                                                state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
-                                                val idxInMain = indexMap[oldStroke]
-                                                if (idxInMain != null) {
-                                                    state.strokes[idxInMain] = newStroke
-                                                }
-                                                if (i < sel.selectedStrokes.size && sel.selectedStrokes[i] === oldStroke) {
-                                                    sel.selectedStrokes[i] = newStroke
-                                                }
-                                            }
-                                            rebindAndRegenerateConnectors(strokeRemap, 0f, 0f)
-                                            val latestSel = state.lassoSelection
-                                            if (latestSel != null) {
-                                                val newBounds = LassoHelper.computeCombinedBounds(
-                                                    latestSel.selectedStrokes,
-                                                    latestSel.selectedTextBoxes,
-                                                    latestSel.selectedImages
-                                                ) ?: latestSel.bounds
-                                                state.lassoSelection = latestSel.copy(bounds = newBounds)
-                                            }
-                                            lassoHiddenStrokes = emptySet()
-                                            lassoMovingStrokes = emptyList()
-                                            lassoDragOffset = Offset.Zero
-                                            lassoScaleFactor = 1f
-                                            lassoRotationDeg = 0f
-                                        }
-                                        lassoCommitJob = null
-                                        state.commitUndoTransactionIfChanged()
-                                        state.saveActivePageData()
-                                    }
-                                } else {
-                                    val newBounds = LassoHelper.computeCombinedBounds(
-                                        sel.selectedStrokes,
-                                        sel.selectedTextBoxes,
-                                        sel.selectedImages
-                                    ) ?: sel.bounds
-                                    state.lassoSelection = sel.copy(bounds = newBounds)
-                                    lassoHiddenStrokes = emptySet()
-                                    lassoMovingStrokes = emptyList()
-                                    lassoDragOffset = Offset.Zero
-                                    lassoScaleFactor = 1f
-                                    lassoRotationDeg = 0f
-                                    state.commitUndoTransactionIfChanged()
-                                    state.saveActivePageData()
-                                }
-                            } else {
-                                lassoHiddenStrokes = emptySet()
-                                lassoMovingStrokes = emptyList()
-                                lassoDragOffset = Offset.Zero
-                                lassoScaleFactor = 1f
-                                lassoRotationDeg = 0f
-                            }
-                        }
-
-                        val cancelLassoTransform: () -> Unit = {
-                            isTransformingLasso = false
-                            lassoHiddenStrokes = emptySet()
-                            lassoMovingStrokes = emptyList()
-                            lassoDragOffset = Offset.Zero
-                            lassoScaleFactor = 1f
-                            lassoRotationDeg = 0f
-                        }
-
-                        // Helper to compute live rotated & scaled screen position for any point in sel.bounds
-                        fun lassoWorldToScreen(wx: Float, wy: Float): Offset {
-                            val sel = state.lassoSelection ?: return Offset(-1000f, -1000f)
-                            val dragOff = lassoDragOffset
-                            val sc = lassoScaleFactor
-                            val rotDeg = lassoRotationDeg
-                            val piv = if (sc != 1f || rotDeg != 0f) lassoScalePivot else sel.bounds.center
-                            val sx = if (sc != 1f) piv.x + (wx - piv.x) * sc else wx + dragOff.x
-                            val sy = if (sc != 1f) piv.y + (wy - piv.y) * sc else wy + dragOff.y
-                            val pt = if (rotDeg != 0f) {
-                                ShapeRecognizer.rotatePoint(
-                                    Offset(sx, sy),
-                                    Math.toRadians(rotDeg.toDouble()).toFloat(),
-                                    piv
-                                )
-                            } else {
-                                Offset(sx, sy)
-                            }
-                            return Offset(pt.x * state.scale + state.panX, pt.y * state.scale + state.panY)
-                        }
-
-                        // 4 Blue Circular Corner Resize Handles
-                        val cornerSpecs = listOf(
-                            0 to { s: Rect -> Offset(s.left, s.top) },
-                            1 to { s: Rect -> Offset(s.right, s.top) },
-                            2 to { s: Rect -> Offset(s.left, s.bottom) },
-                            3 to { s: Rect -> Offset(s.right, s.bottom) }
-                        )
-                        cornerSpecs.forEach { (cornerId, cornerWorldFn) ->
-                            Box(
-                                modifier = Modifier
-                                    .zIndex(18f)
-                                    .offset {
-                                        val sel = state.lassoSelection
-                                        if (sel != null && !sel.isEmpty) {
-                                            val wPt = cornerWorldFn(sel.bounds)
-                                            val sPt = lassoWorldToScreen(wPt.x, wPt.y)
-                                            IntOffset(
-                                                x = (sPt.x - 18.dp.toPx()).roundToInt(),
-                                                y = (sPt.y - 18.dp.toPx()).roundToInt()
-                                            )
-                                        } else {
-                                            IntOffset(-1000, -1000)
-                                        }
-                                    }
-                                    .size(36.dp)
-                                    .pointerInput(state.note.id, cornerId) {
-                                        var curScreenPos = Offset.Zero
-                                        detectDragGestures(
-                                            onDragStart = { startOffset ->
-                                                val sel = state.lassoSelection ?: return@detectDragGestures
-                                                beginLassoMove(sel)
-                                                val pivot = sel.bounds.center
-                                                lassoScalePivot = pivot
-                                                lassoRotationPivot = pivot
-                                                lassoScaleFactor = 1f
-                                                lassoRotationDeg = 0f
-                                                isTransformingLasso = true
-
-                                                val wPt = cornerWorldFn(sel.bounds)
-                                                val boxOriginX = wPt.x * state.scale + state.panX - 18.dp.toPx()
-                                                val boxOriginY = wPt.y * state.scale + state.panY - 18.dp.toPx()
-                                                curScreenPos = Offset(boxOriginX + startOffset.x, boxOriginY + startOffset.y)
-                                                val screenPivotX = pivot.x * state.scale + state.panX
-                                                val screenPivotY = pivot.y * state.scale + state.panY
-                                                transformStartDistPx = kotlin.math.hypot(
-                                                    (curScreenPos.x - screenPivotX).toDouble(),
-                                                    (curScreenPos.y - screenPivotY).toDouble()
-                                                ).toFloat().coerceAtLeast(24f)
-                                            },
-                                            onDragEnd = commitLassoTransform,
-                                            onDragCancel = cancelLassoTransform,
-                                            onDrag = { change, dragAmount ->
-                                                change.consume()
-                                                curScreenPos += dragAmount
-                                                val screenPivotX = lassoScalePivot.x * state.scale + state.panX
-                                                val screenPivotY = lassoScalePivot.y * state.scale + state.panY
-                                                val curDist = kotlin.math.hypot(
-                                                    (curScreenPos.x - screenPivotX).toDouble(),
-                                                    (curScreenPos.y - screenPivotY).toDouble()
-                                                ).toFloat()
-                                                lassoScaleFactor = (curDist / transformStartDistPx).coerceIn(0.35f, 3.5f)
-                                            }
-                                        )
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(10.dp)
-                                        .shadow(1.5.dp, CircleShape)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF4F7DF3))
-                                        .border(1.2.dp, Color.White, CircleShape)
-                                )
-                            }
-                        }
-
-                        // Right-Side Extending Blue Rotation Lever
-                        Box(
-                            modifier = Modifier
-                                .zIndex(18f)
-                                .offset {
-                                    val sel = state.lassoSelection
-                                    if (sel != null && !sel.isEmpty) {
-                                        val sRightCenter = lassoWorldToScreen(
-                                            sel.bounds.right,
-                                            (sel.bounds.top + sel.bounds.bottom) * 0.5f
-                                        )
-                                        IntOffset(
-                                            x = sRightCenter.x.roundToInt(),
-                                            y = (sRightCenter.y - 22.dp.toPx()).roundToInt()
-                                        )
-                                    } else {
-                                        IntOffset(-1000, -1000)
-                                    }
-                                }
-                                .size(width = 52.dp, height = 44.dp)
-                                .graphicsLayer {
-                                    rotationZ = lassoRotationDeg
-                                    transformOrigin = TransformOrigin(0f, 0.5f)
-                                }
-                                .pointerInput(state.note.id, "lasso_rotate") {
-                                    var curScreenPos = Offset.Zero
-                                    detectDragGestures(
-                                        onDragStart = { startOffset ->
-                                            val sel = state.lassoSelection ?: return@detectDragGestures
-                                            beginLassoMove(sel)
-                                            val pivot = sel.bounds.center
-                                            lassoScalePivot = pivot
-                                            lassoRotationPivot = pivot
-                                            lassoScaleFactor = 1f
-                                            lassoRotationDeg = 0f
-                                            isTransformingLasso = true
-
-                                            val sRightCenter = lassoWorldToScreen(
-                                                sel.bounds.right,
-                                                (sel.bounds.top + sel.bounds.bottom) * 0.5f
-                                            )
-                                            curScreenPos = Offset(
-                                                sRightCenter.x + startOffset.x,
-                                                sRightCenter.y - 22.dp.toPx() + startOffset.y
-                                            )
-                                            val screenPivotX = pivot.x * state.scale + state.panX
-                                            val screenPivotY = pivot.y * state.scale + state.panY
-                                            transformStartAngleRad = kotlin.math.atan2(
-                                                (curScreenPos.y - screenPivotY).toDouble(),
-                                                (curScreenPos.x - screenPivotX).toDouble()
-                                            ).toFloat()
-                                        },
-                                        onDragEnd = commitLassoTransform,
-                                        onDragCancel = cancelLassoTransform,
-                                        onDrag = { change, dragAmount ->
-                                            change.consume()
-                                            val rotRad = Math.toRadians(lassoRotationDeg.toDouble())
-                                            val cosR = kotlin.math.cos(rotRad).toFloat()
-                                            val sinR = kotlin.math.sin(rotRad).toFloat()
-                                            val screenDeltaX = dragAmount.x * cosR - dragAmount.y * sinR
-                                            val screenDeltaY = dragAmount.x * sinR + dragAmount.y * cosR
-                                            curScreenPos += Offset(screenDeltaX, screenDeltaY)
-
-                                            val screenPivotX = lassoScalePivot.x * state.scale + state.panX
-                                            val screenPivotY = lassoScalePivot.y * state.scale + state.panY
-                                            val curAngle = kotlin.math.atan2(
-                                                (curScreenPos.y - screenPivotY).toDouble(),
-                                                (curScreenPos.x - screenPivotX).toDouble()
-                                            ).toFloat()
-                                            var diffDeg = Math.toDegrees((curAngle - transformStartAngleRad).toDouble()).toFloat()
-                                            while (diffDeg > 180f) diffDeg -= 360f
-                                            while (diffDeg < -180f) diffDeg += 360f
-                                            lassoRotationDeg = if (kotlin.math.abs(diffDeg) < 2.5f) 0f else diffDeg
-                                        }
-                                    )
-                                }
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .width(26.dp)
-                                    .height(1.8.dp)
-                                    .background(Color(0xFF4F7DF3))
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.CenterStart)
-                                    .offset(x = 24.dp)
-                                    .size(12.dp)
-                                    .shadow(2.dp, CircleShape)
-                                    .clip(CircleShape)
-                                    .background(if (isTransformingLasso) Color(0xFF2563EB) else Color(0xFF4F7DF3))
-                                    .border(1.5.dp, Color.White, CircleShape)
-                            )
-                            if (isTransformingLasso) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF0F172A).copy(alpha = 0.88f),
-                                    modifier = Modifier
-                                        .align(Alignment.TopCenter)
-                                        .offset(y = (-12).dp)
-                                        .wrapContentSize(unbounded = true)
-                                ) {
-                                    Text(
-                                        text = "${lassoRotationDeg.roundToInt()}°",
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Scale percentage badge when resizing from a corner
-                        if (isTransformingLasso && kotlin.math.abs(lassoScaleFactor - 1f) > 0.01f) {
-                            Box(
-                                modifier = Modifier
-                                    .zIndex(19f)
-                                    .offset {
-                                        val sel = state.lassoSelection
-                                        if (sel != null && !sel.isEmpty) {
-                                            val sPt = lassoWorldToScreen(sel.bounds.right, sel.bounds.bottom)
-                                            IntOffset((sPt.x + 12.dp.toPx()).roundToInt(), (sPt.y - 12.dp.toPx()).roundToInt())
-                                        } else {
-                                            IntOffset(-1000, -1000)
-                                        }
-                                    }
-                            ) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xFF4F7DF3),
-                                    shadowElevation = 2.dp
-                                ) {
-                                    Text(
-                                        text = "${(lassoScaleFactor * 100).roundToInt()}%",
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // Floating Action Menu (Follows selection bounds dynamically, hidden while rotating/resizing)
-                    if (!isTransformingLasso) {
-                    Box(
-                        modifier = Modifier
-                            .zIndex(18f)
-                            .offset {
-                                val sel = state.lassoSelection
-                                if (sel != null && !sel.isEmpty) {
-                                    val dragOff = lassoDragOffset
-                                    val sLeft = (sel.bounds.left + dragOff.x) * state.scale + state.panX
-                                    val sTop = (sel.bounds.top + dragOff.y) * state.scale + state.panY
-                                    val sRight = (sel.bounds.right + dragOff.x) * state.scale + state.panX
-                                    val sBottom = (sel.bounds.bottom + dragOff.y) * state.scale + state.panY
-                                    val sWidth = maxOf(40f, sRight - sLeft)
-
-                                    val topSafePx = 136.dp.toPx()
-                                    val bottomSafePx = if (viewportSize.height > 0) {
-                                        (viewportSize.height - 88.dp.toPx()).coerceAtLeast(topSafePx)
-                                    } else {
-                                        topSafePx
-                                    }
-                                    val aboveY = sTop - 56.dp.toPx()
-                                    val belowY = sBottom + 14.dp.toPx()
-                                    val resolvedY = when {
-                                        aboveY >= topSafePx -> aboveY
-                                        belowY <= bottomSafePx -> belowY
-                                        else -> aboveY.coerceIn(topSafePx, bottomSafePx)
-                                    }
-                                    val minX = 16.dp.toPx()
-                                    val maxX = if (viewportSize.width > 0) {
-                                        (viewportSize.width - 360.dp.toPx()).coerceAtLeast(minX)
-                                    } else {
-                                        10_000f
-                                    }
-                                    IntOffset(
-                                        x = (sLeft + sWidth / 2f - 190.dp.toPx()).coerceIn(minX, maxX).roundToInt(),
-                                        y = resolvedY.roundToInt()
-                                    )
-                                } else {
-                                    IntOffset.Zero
-                                }
-                            }
-                    ) {
-                        val hasAiContent = curSel.selectedStrokes.isNotEmpty() ||
-                                curSel.selectedTextBoxes.isNotEmpty() ||
-                                curSel.selectedImages.isNotEmpty() ||
-                                curSel.isRegionCapture ||
-                                state.canvasType == NoteCanvasType.PDF_DOCUMENT
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = LernspaceSurfaceCard,
-                            shadowElevation = 8.dp,
-                            border = BorderStroke(1.dp, LernspaceBorder),
-                            modifier = Modifier.widthIn(max = 420.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                // Geser (pinned left, tidak ikut horizontalScroll agar drag mulus)
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier
-                                        .pointerInput(state.note.id, state.lassoSelection == null) {
-                                            detectDragGestures(
-                                                onDragStart = {
-                                                    state.lassoSelection?.let { beginLassoMove(it) }
-                                                },
-                                                onDragEnd = {
-                                                    commitLassoMove(state.lassoSelection)
-                                                },
-                                                onDragCancel = {
-                                                    commitLassoMove(state.lassoSelection)
-                                                }
-                                            ) { change, dragAmount ->
-                                                change.consume()
-                                                val sel = state.lassoSelection ?: return@detectDragGestures
-                                                val dx = dragAmount.x / state.scale
-                                                val dy = dragAmount.y / state.scale
-                                                if (dx != 0f || dy != 0f) {
-                                                    lassoDragOffset += Offset(dx, dy)
-                                                    for (box in sel.selectedTextBoxes) {
-                                                        box.x += dx
-                                                        box.y += dy
-                                                    }
-                                                    for (img in sel.selectedImages) {
-                                                        img.x += dx
-                                                        img.y += dy
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        .padding(horizontal = 4.dp, vertical = 2.dp)
-                                ) {
-                                    Icon(Icons.Filled.OpenWith, contentDescription = "Geser", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
-                                    Text("Geser", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceTextPrimary)
-                                }
-
-                                VerticalDivider(modifier = Modifier.height(16.dp), color = LernspaceBorder)
-
-                                // Bagian tengah scrollable 1 baris
-                                Row(
-                                    modifier = Modifier
-                                        .weight(1f, fill = false)
-                                        .horizontalScroll(rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    if (hasAiContent) {
-                                        // 📈 Tombol Langsung Buka Grafik jika Terdeteksi Fungsi / Lingkaran dari Kotak Teks
-                                        val mathFormula = state.lassoSelection?.selectedTextBoxes?.firstOrNull()?.text?.trim() ?: ""
-                                        val isGraphable2D = mathFormula.isNotBlank() && MathPlotHelper.isPlottableFunction(mathFormula)
-                                        val isGraphable3D = mathFormula.isNotBlank() && isPlottable3DEquation(mathFormula)
-                                        if (isGraphable2D) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = LernspaceDark,
-                                                modifier = Modifier.clickable {
-                                                    onOpenGraph(cleanLatexFormula(mathFormula))
-                                                    state.lassoSelection = null
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.ShowChart, contentDescription = "Grafik 2D", tint = Color.White, modifier = Modifier.size(13.dp))
-                                                    Text("Grafik 2D", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                                                }
-                                            }
-                                        }
-                                        if (isGraphable3D) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = LernspaceSurfaceLow,
-                                                border = BorderStroke(1.dp, LernspaceBorder),
-                                                modifier = Modifier.clickable {
-                                                    onOpen3DLab(cleanLatexFormula(mathFormula))
-                                                    state.lassoSelection = null
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    Icon(Icons.Filled.ViewInAr, contentDescription = "GeoNix 3D", tint = LernspaceDark, modifier = Modifier.size(13.dp))
-                                                    Text("GeoNix 3D", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-                                                }
-                                            }
-                                        }
-
-                                        // AI Tutor (Tombol Utama)
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceDark,
-                                            modifier = Modifier.clickable {
-                                                lassoAiCustomPrompt = ""
-                                                triggerLassoAi(curSel, "", LassoAiMode.AI_TUTOR)
-                                            }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Tutor", tint = LernspaceSurfaceCard, modifier = Modifier.size(13.dp))
-                                                Text("AI Tutor", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceSurfaceCard)
-                                            }
-                                        }
-
-                                        // Ubah ke Rumus, Cek Langkah (Socratic Red Pen), Soal Serupa
-                                        LassoAiMode.entries.filter { it != LassoAiMode.AI_TUTOR }.forEach { mode ->
-                                            val isCheckMode = mode == LassoAiMode.CHECK
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (isCheckMode) Color(0xFFFEF2F2) else LernspaceSurfaceLow,
-                                                border = BorderStroke(
-                                                    1.dp,
-                                                    if (isCheckMode) Color(0xFFFCA5A5) else LernspaceBorder
-                                                ),
-                                                modifier = Modifier.clickable {
-                                                    if (isCheckMode) {
-                                                        triggerRedPenCheck(
-                                                            curSel.bounds,
-                                                            curSel.selectedStrokes.toList(),
-                                                            curSel.selectedTextBoxes.toList(),
-                                                            curSel.selectedImages.toList(),
-                                                            curSel
-                                                        )
-                                                    } else {
-                                                        lassoAiCustomPrompt = ""
-                                                        triggerLassoAi(curSel, "", mode)
-                                                    }
-                                                }
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                                ) {
-                                                    if (mode == LassoAiMode.FORMULA) {
-                                                        Icon(Icons.Filled.Functions, contentDescription = null, tint = LernspaceDark, modifier = Modifier.size(12.dp))
-                                                    } else if (isCheckMode) {
-                                                        Icon(Icons.Filled.EditNote, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(13.dp))
-                                                    }
-                                                    Text(
-                                                        text = if (isCheckMode) l10n("Check Steps", "Cek Langkah") else mode.label,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (isCheckMode) FontWeight.SemiBold else FontWeight.Medium,
-                                                        color = if (isCheckMode) Color(0xFFB91C1C) else LernspaceTextPrimary
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    if (curSel.selectedStrokes.isNotEmpty()) {
-                                        // Ganti Warna Stroke Lasso
-                                        val lassoColors = listOf(
-                                            Color(0xFF0F172A), // Dark Charcoal
-                                            AccentBlue,        // Biru
-                                            AccentRed,         // Merah
-                                            Color(0xFF059669), // Hijau
-                                            Color(0xFFD97706)  // Amber / Oranye
-                                        )
-                                        lassoColors.forEach { col ->
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(20.dp)
-                                                    .clip(CircleShape)
-                                                    .background(col)
-                                                    .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
-                                                    .clickable {
-                                                        state.pushUndoSnapshot()
-                                                        for (i in curSel.selectedStrokes.indices) {
-                                                            val oldStroke = curSel.selectedStrokes[i]
-                                                            val recolored = ShapeRecognizer.recolorStroke(oldStroke, col)
-                                                            state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[recolored] = it }
-                                                            val idxInMain = state.strokes.indexOf(oldStroke)
-                                                            if (idxInMain != -1) {
-                                                                state.strokes[idxInMain] = recolored
-                                                            }
-                                                            curSel.selectedStrokes[i] = recolored
-                                                        }
-                                                        state.saveActivePageData()
-                                                    }
-                                            )
-                                        }
-
-                                        VerticalDivider(modifier = Modifier.height(16.dp), color = LernspaceBorder)
-                                    }
-
-                                    // Simpan ke Elements Library
-                                    if (curSel.selectedStrokes.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty() || curSel.selectedImages.isNotEmpty()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder),
-                                            modifier = Modifier.clickable { showSaveElementDialog = true }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                            ) {
-                                                Icon(Icons.Filled.Layers, contentDescription = "Simpan Element", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
-                                                Text("Simpan Element", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
-                                            }
-                                        }
-                                    }
-
-                                    // Duplikat
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = LernspaceSurfaceLow,
-                                        border = BorderStroke(1.dp, LernspaceBorder),
-                                        modifier = Modifier.clickable {
-                                            val sel = state.lassoSelection ?: return@clickable
-                                            val offsetDelta = 35f
-                                            state.pushUndoSnapshot()
-
-                                            // 1. Duplikasi strokes jika ada
-                                            if (sel.selectedStrokes.isNotEmpty()) {
-                                                val newDuplicates = sel.selectedStrokes.map { ShapeRecognizer.translateStroke(it, offsetDelta, offsetDelta) }
-                                                state.strokes.addAll(newDuplicates)
-                                                sel.selectedStrokes.clear()
-                                                sel.selectedStrokes.addAll(newDuplicates)
-                                            }
-
-                                            // 2. Duplikasi images utuh jika ada (hanya saat seleksi seluruh gambar, bukan region crop)
-                                            if (sel.selectedImages.isNotEmpty() && !sel.isRegionCapture) {
-                                                val newImgDups = sel.selectedImages.map { img ->
-                                                    img.copy(
-                                                        id = UUID.randomUUID().toString(),
-                                                        x = img.x + offsetDelta,
-                                                        y = img.y + offsetDelta,
-                                                        isSelected = false
-                                                    )
-                                                }
-                                                state.imageElements.addAll(newImgDups)
-                                            }
-
-                                            // 3. Jika region capture pada PDF atau Gambar (crop potongan ke catatan baru)
-                                            if (sel.isRegionCapture) {
-                                                if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) {
-                                                    state.pdfPageBitmap?.let { pdfImageBitmap ->
-                                                        runCatching {
-                                                            val pdfBmp = pdfImageBitmap.asAndroidBitmap()
-                                                            if (!pdfBmp.isRecycled) {
-                                                                val scaleX = pdfBmp.width.toFloat() / state.pdfPageWorldWidth.coerceAtLeast(1f)
-                                                                val scaleY = pdfBmp.height.toFloat() / state.pdfPageWorldHeight.coerceAtLeast(1f)
-                                                                val leftPx = (sel.bounds.left * scaleX).roundToInt().coerceIn(0, pdfBmp.width - 1)
-                                                                val topPx = (sel.bounds.top * scaleY).roundToInt().coerceIn(0, pdfBmp.height - 1)
-                                                                val rightPx = (sel.bounds.right * scaleX).roundToInt().coerceIn(leftPx + 1, pdfBmp.width)
-                                                                val bottomPx = (sel.bounds.bottom * scaleY).roundToInt().coerceIn(topPx + 1, pdfBmp.height)
-                                                                val cropW = rightPx - leftPx
-                                                                val cropH = bottomPx - topPx
-                                                                if (cropW > 4 && cropH > 4) {
-                                                                    val cropped = android.graphics.Bitmap.createBitmap(pdfBmp, leftPx, topPx, cropW, cropH)
-                                                                    val newElem = ImageElement(
-                                                                        id = UUID.randomUUID().toString(),
-                                                                        bitmap = cropped.asImageBitmap(),
-                                                                        x = sel.bounds.left + offsetDelta,
-                                                                        y = sel.bounds.top + offsetDelta,
-                                                                        width = sel.bounds.width,
-                                                                        height = sel.bounds.height
-                                                                    )
-                                                                    state.imageElements.add(newElem)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                } else if (sel.selectedImages.isNotEmpty()) {
-                                                    val img = sel.selectedImages.firstOrNull()
-                                                    if (img != null) {
-                                                        runCatching {
-                                                            val src = img.bitmap.asAndroidBitmap()
-                                                            if (!src.isRecycled) {
-                                                                val scaleX = src.width.toFloat() / img.width.coerceAtLeast(1f)
-                                                                val scaleY = src.height.toFloat() / img.height.coerceAtLeast(1f)
-                                                                val intersectLeft = maxOf(sel.bounds.left, img.x)
-                                                                val intersectTop = maxOf(sel.bounds.top, img.y)
-                                                                val cropX = ((intersectLeft - img.x) * scaleX).roundToInt().coerceIn(0, src.width - 1)
-                                                                val cropY = ((intersectTop - img.y) * scaleY).roundToInt().coerceIn(0, src.height - 1)
-                                                                val cropW = (sel.bounds.width * scaleX).roundToInt().coerceIn(1, src.width - cropX)
-                                                                val cropH = (sel.bounds.height * scaleY).roundToInt().coerceIn(1, src.height - cropY)
-                                                                if (cropW > 4 && cropH > 4) {
-                                                                    val cropped = android.graphics.Bitmap.createBitmap(src, cropX, cropY, cropW, cropH)
-                                                                    val newElem = ImageElement(
-                                                                        id = UUID.randomUUID().toString(),
-                                                                        bitmap = cropped.asImageBitmap(),
-                                                                        x = sel.bounds.left + offsetDelta,
-                                                                        y = sel.bounds.top + offsetDelta,
-                                                                        width = sel.bounds.width,
-                                                                        height = sel.bounds.height
-                                                                    )
-                                                                    state.imageElements.add(newElem)
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-
-                                            val newBounds = sel.bounds.translate(Offset(offsetDelta, offsetDelta))
-                                            state.lassoSelection = sel.copy(bounds = newBounds)
-                                            state.saveActivePageData()
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(Icons.Filled.ContentCopy, contentDescription = "Duplikat", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
-                                            Text("Duplikat", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
-                                        }
-                                    }
-
-                                    if (curSel.selectedImages.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty()) {
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder),
-                                            modifier = Modifier.clickable {
-                                                val selImgIds = curSel.selectedImages.mapTo(HashSet()) { it.id }
-                                                val selTbIds = curSel.selectedTextBoxes.mapTo(HashSet()) { it.id }
-                                                val unselectedZs = state.imageElements.filter { it.id !in selImgIds }.map { it.zIndex } +
-                                                    state.textBoxes.filter { it.id !in selTbIds }.map { it.zIndex }
-                                                val maxSelZ = (curSel.selectedImages.map { it.zIndex } + curSel.selectedTextBoxes.map { it.zIndex }).maxOrNull() ?: 2f
-                                                val nextZ = computeSteppedZIndex(maxSelZ, forward = true, otherZLevels = unselectedZs, hasSameZAfter = unselectedZs.any { kotlin.math.abs(it - maxSelZ) <= 0.001f }, hasSameZBefore = false)
-                                                if (nextZ != maxSelZ) {
-                                                    state.pushUndoSnapshot()
-                                                    curSel.selectedImages.forEach { selImg ->
-                                                        val i = state.imageElements.indexOfFirst { it.id == selImg.id }
-                                                        if (i != -1) {
-                                                            state.imageElements[i] = state.imageElements[i].copy(zIndex = nextZ)
-                                                            selImg.zIndex = nextZ
-                                                        }
-                                                    }
-                                                    curSel.selectedTextBoxes.forEach { selTb ->
-                                                        val i = state.textBoxes.indexOfFirst { it.id == selTb.id }
-                                                        if (i != -1) {
-                                                            state.textBoxes[i] = state.textBoxes[i].copy(zIndex = nextZ)
-                                                            selTb.zIndex = nextZ
-                                                        }
-                                                    }
-                                                    state.saveActivePageData()
-                                                }
-                                            }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(BringForwardIcon, contentDescription = "Bring Forward", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
-                                            }
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder),
-                                            modifier = Modifier.clickable {
-                                                val selImgIds = curSel.selectedImages.mapTo(HashSet()) { it.id }
-                                                val selTbIds = curSel.selectedTextBoxes.mapTo(HashSet()) { it.id }
-                                                val unselectedZs = state.imageElements.filter { it.id !in selImgIds }.map { it.zIndex } +
-                                                    state.textBoxes.filter { it.id !in selTbIds }.map { it.zIndex }
-                                                val minSelZ = (curSel.selectedImages.map { it.zIndex } + curSel.selectedTextBoxes.map { it.zIndex }).minOrNull() ?: 2f
-                                                val prevZ = computeSteppedZIndex(minSelZ, forward = false, otherZLevels = unselectedZs, hasSameZAfter = false, hasSameZBefore = unselectedZs.any { kotlin.math.abs(it - minSelZ) <= 0.001f } || kotlin.math.abs(1f - minSelZ) <= 0.001f)
-                                                if (prevZ != minSelZ) {
-                                                    state.pushUndoSnapshot()
-                                                    curSel.selectedImages.forEach { selImg ->
-                                                        val i = state.imageElements.indexOfFirst { it.id == selImg.id }
-                                                        if (i != -1) {
-                                                            state.imageElements[i] = state.imageElements[i].copy(zIndex = prevZ)
-                                                            selImg.zIndex = prevZ
-                                                        }
-                                                    }
-                                                    curSel.selectedTextBoxes.forEach { selTb ->
-                                                        val i = state.textBoxes.indexOfFirst { it.id == selTb.id }
-                                                        if (i != -1) {
-                                                            state.textBoxes[i] = state.textBoxes[i].copy(zIndex = prevZ)
-                                                            selTb.zIndex = prevZ
-                                                        }
-                                                    }
-                                                    state.saveActivePageData()
-                                                }
-                                            }
-                                        ) {
-                                            Box(
-                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(BringBackwardIcon, contentDescription = "Bring Backward", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
-                                            }
-                                        }
-                                    }
-
-                                    // Hapus
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = LernspaceSurfaceLow,
-                                        border = BorderStroke(1.dp, LernspaceBorder),
-                                        modifier = Modifier.clickable {
-                                            state.pushUndoSnapshot()
-                                            state.strokes.removeAll(curSel.selectedStrokes)
-                                            state.textBoxes.removeAll(curSel.selectedTextBoxes)
-                                            state.imageElements.removeAll(curSel.selectedImages)
-                                            state.lassoSelection = null
-                                            state.saveActivePageData()
-                                        }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(3.dp)
-                                        ) {
-                                            Icon(Icons.Filled.Delete, contentDescription = "Hapus", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
-                                            Text("Hapus", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
-                                        }
-                                    }
-                                }
-
-                                // Selesai (pinned right)
-                                Surface(
-                                    shape = CircleShape,
-                                    color = LernspaceSurfaceLow,
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    modifier = Modifier.size(26.dp).clickable { state.lassoSelection = null }
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Filled.Close, contentDescription = "Selesai", tint = LernspaceTextSecondary, modifier = Modifier.size(14.dp))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    }
-                }
-            }
-
-            val activeSelShape = selectedShapeStroke?.takeIf { st -> state.strokes.any { it === st } }
-            val activeSelShapeBounds = activeSelShape?.let { ShapeRecognizer.getStrokeBounds(it) }
-            if (isActive && activeSelShape != null && activeSelShapeBounds != null) {
-                val allAnchors by remember(state, activeSelShape) {
-                    derivedStateOf {
-                        ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
-                    }
-                }
-                com.lernspace.app.ui.workspace.components.DiagramShapeSelectionOverlay(
-                    shapeStroke = activeSelShape,
-                    shapeBounds = activeSelShapeBounds,
-                    scale = state.scale,
-                    panX = state.panX,
-                    panY = state.panY,
-                    allCanvasAnchors = allAnchors,
-                    connectorBindings = state.connectorBindings,
-                    onMoveShapeLive = { dragOff ->
-                        val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
-                        hidden.add(activeSelShape)
-                        state.connectorBindings.forEach { b ->
-                            if (b.startAnchor?.targetStroke === activeSelShape || b.endAnchor?.targetStroke === activeSelShape) {
-                                hidden.add(b.connectorStroke)
-                            }
-                        }
-                        lassoHiddenStrokes = hidden
-                        lassoMovingStrokes = listOf(activeSelShape)
-                        lassoDragOffset = dragOff
-                    },
-                    onCommitMoveShape = { finalOff ->
-                        if (finalOff != Offset.Zero) {
-                            state.pushUndoSnapshot()
-                            val translated = ShapeRecognizer.translateStroke(activeSelShape, finalOff.x, finalOff.y)
-                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
-                            if (idx != -1) {
-                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[translated] = it }
-                                state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[translated] = it }
-                                state.strokes[idx] = translated
-                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, translated) }
-                                rebindAndRegenerateConnectors(remap, 0f, 0f)
-                                selectedShapeStroke = translated
-                                state.saveActivePageData()
-                            }
-                        }
-                        lassoHiddenStrokes = emptySet()
-                        lassoMovingStrokes = emptyList()
-                        lassoDragOffset = Offset.Zero
-                    },
-                    onCommitResizeShape = { factor, pivot ->
-                        if (kotlin.math.abs(factor - 1f) > 0.01f) {
-                            state.pushUndoSnapshot()
-                            val scaled = ShapeRecognizer.scaleStroke(activeSelShape, factor, pivot, scaleBrushSize = false)
-                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
-                            if (idx != -1) {
-                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[scaled] = it }
-                                state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[scaled] = it }
-                                state.strokes[idx] = scaled
-                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, scaled) }
-                                rebindAndRegenerateConnectors(remap, 0f, 0f)
-                                selectedShapeStroke = scaled
-                                state.saveActivePageData()
-                            }
-                        }
-                    },
-                    onStartConnectorDrag = {},
-                    onCreateConnectorFromAnchor = { startAnchor, endPoint, endAnchor ->
-                        val newConn = ShapeRecognizer.generateConnectorStroke(
-                            start = startAnchor.position,
-                            end = endPoint,
-                            lineType = AppSettingsManager.connectorLineType,
-                            startEndpoint = AppSettingsManager.connectorStartEndpoint,
-                            endEndpoint = AppSettingsManager.connectorEndEndpoint,
-                            startNormal = startAnchor.normal,
-                            endNormal = endAnchor?.normal,
-                            brush = activeSelShape.brush
-                        )
-                        state.pushUndoSnapshot()
-                        if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
-                            state.strokeLineStyles[newConn] = AppSettingsManager.penStrokeStyle
-                        }
-                        state.strokes.add(newConn)
-                        state.connectorBindings.add(
-                            ConnectorBinding(
-                                connectorStroke = newConn,
-                                lineType = AppSettingsManager.connectorLineType,
-                                startEndpoint = AppSettingsManager.connectorStartEndpoint,
-                                endEndpoint = AppSettingsManager.connectorEndEndpoint,
-                                startAnchor = startAnchor,
-                                endAnchor = endAnchor,
-                                startFreePoint = startAnchor.position,
-                                endFreePoint = endPoint
-                            )
-                        )
-                        state.saveActivePageData()
-                    },
-                    onAddTextInsideShape = { bounds ->
-                        state.pushUndoSnapshot()
-                        state.deselectAll()
-                        selectedShapeStroke = null
-                        val tbW = (bounds.width * 0.85f).coerceAtLeast(160f)
-                        val tbH = (bounds.height * 0.6f).coerceAtLeast(80f)
-                        val newTb = TextBoxElement(
-                            x = bounds.center.x - tbW * 0.5f,
-                            y = bounds.center.y - tbH * 0.5f,
-                            width = tbW,
-                            height = tbH,
-                            text = "",
-                            isSelected = true
-                        )
-                        state.textBoxes.add(newTb)
-                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                        state.saveActivePageData()
-                    },
-                    onDuplicateShape = {
-                        state.pushUndoSnapshot()
-                        val dup = ShapeRecognizer.translateStroke(activeSelShape, 40f, 40f)
-                        state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[dup] = it }
-                        state.strokes.add(dup)
-                        selectedShapeStroke = dup
-                        state.saveActivePageData()
-                    },
-                    onChangeShapeThickness = { newThickness ->
-                        val oldBrush = activeSelShape.brush
-                        val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
-                            family = oldBrush.family,
-                            colorIntArgb = oldBrush.colorIntArgb,
-                            size = newThickness,
-                            epsilon = oldBrush.epsilon
-                        )
-                        val pts = ShapeRecognizer.extractPoints(activeSelShape)
-                        if (pts.isNotEmpty()) {
-                            state.pushUndoSnapshot()
-                            val updated = ShapeRecognizer.createStrokeFromPoints(pts, newBrush)
-                            val idx = state.strokes.indexOfFirst { it === activeSelShape }
-                            if (idx != -1) {
-                                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[updated] = it }
-                                state.strokes[idx] = updated
-                                val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, updated) }
-                                rebindAndRegenerateConnectors(remap, 0f, 0f)
-                                selectedShapeStroke = updated
-                                state.saveActivePageData()
-                            }
-                        }
-                    },
-                    onDeleteShape = {
-                        state.pushUndoSnapshot()
-                        state.strokes.removeAll { it === activeSelShape }
-                        for (bi in state.connectorBindings.indices) {
-                            val b = state.connectorBindings[bi]
-                            val detachStart = b.startAnchor?.targetStroke === activeSelShape
-                            val detachEnd = b.endAnchor?.targetStroke === activeSelShape
-                            if (detachStart || detachEnd) {
-                                state.connectorBindings[bi] = b.copy(
-                                    startAnchor = if (detachStart) null else b.startAnchor,
-                                    startFreePoint = if (detachStart) b.startAnchor!!.position else b.startFreePoint,
-                                    endAnchor = if (detachEnd) null else b.endAnchor,
-                                    endFreePoint = if (detachEnd) b.endAnchor!!.position else b.endFreePoint
-                                )
-                            }
-                        }
-                        selectedShapeStroke = null
-                        state.saveActivePageData()
-                    },
-                    modifier = Modifier.zIndex(16.8f)
-                )
-            }
-
-            val activeSelConn = selectedConnectorBinding?.takeIf { b -> state.strokes.any { it === b.connectorStroke } }
-            if (isActive && activeSelConn != null) {
-                val connAnchors by remember(state, activeSelConn) {
-                    derivedStateOf {
-                        ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
-                    }
-                }
-                com.lernspace.app.ui.workspace.components.DiagramConnectorSelectionOverlay(
-                    binding = activeSelConn,
-                    scale = state.scale,
-                    panX = state.panX,
-                    panY = state.panY,
-                    allCanvasAnchors = connAnchors,
-                    onEndpointDragStateChanged = { isDragging ->
-                        lassoHiddenStrokes = if (isDragging) {
-                            java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>()).apply {
-                                add(activeSelConn.connectorStroke)
-                            }
-                        } else {
-                            emptySet()
-                        }
-                    },
-                    onCommitMoveEndpoint = { isStart, newFreePt, newAnchor ->
-                        val newStartAnchor = if (isStart) newAnchor else activeSelConn.startAnchor
-                        val newEndAnchor = if (!isStart) newAnchor else activeSelConn.endAnchor
-                        val newStartFree = if (isStart) newFreePt else activeSelConn.startFreePoint
-                        val newEndFree = if (!isStart) newFreePt else activeSelConn.endFreePoint
-                        val pStart = newStartAnchor?.position ?: newStartFree
-                        val pEnd = newEndAnchor?.position ?: newEndFree
-                        val newConn = ShapeRecognizer.generateConnectorStroke(
-                            start = pStart,
-                            end = pEnd,
-                            lineType = activeSelConn.lineType,
-                            startEndpoint = activeSelConn.startEndpoint,
-                            endEndpoint = activeSelConn.endEndpoint,
-                            startNormal = newStartAnchor?.normal,
-                            endNormal = newEndAnchor?.normal,
-                            brush = activeSelConn.connectorStroke.brush
-                        )
-                        state.pushUndoSnapshot()
-                        val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
-                        if (idx != -1) {
-                            state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
-                            state.strokeAudioTimestamps[activeSelConn.connectorStroke]?.let { state.strokeAudioTimestamps[newConn] = it }
-                            state.strokes[idx] = newConn
-                        }
-                        val updatedBinding = activeSelConn.copy(
-                            connectorStroke = newConn,
-                            startAnchor = newStartAnchor,
-                            endAnchor = newEndAnchor,
-                            startFreePoint = pStart,
-                            endFreePoint = pEnd
-                        )
-                        val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
-                        if (bIdx != -1) {
-                            state.connectorBindings[bIdx] = updatedBinding
-                        }
-                        selectedConnectorBinding = updatedBinding
-                        state.saveActivePageData()
-                    },
-                    onUpdateConnector = { newLt, newStartEp, newEndEp, newThickness ->
-                        val oldBrush = activeSelConn.connectorStroke.brush
-                        val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
-                            family = oldBrush.family,
-                            colorIntArgb = oldBrush.colorIntArgb,
-                            size = newThickness,
-                            epsilon = oldBrush.epsilon
-                        )
-                        val pStart = activeSelConn.startAnchor?.position ?: activeSelConn.startFreePoint
-                        val pEnd = activeSelConn.endAnchor?.position ?: activeSelConn.endFreePoint
-                        val newConn = ShapeRecognizer.generateConnectorStroke(
-                            start = pStart,
-                            end = pEnd,
-                            lineType = newLt,
-                            startEndpoint = newStartEp,
-                            endEndpoint = newEndEp,
-                            startNormal = activeSelConn.startAnchor?.normal,
-                            endNormal = activeSelConn.endAnchor?.normal,
-                            brush = newBrush
-                        )
-                        state.pushUndoSnapshot()
-                        val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
-                        if (idx != -1) {
-                            state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
-                            state.strokes[idx] = newConn
-                        }
-                        val updatedBinding = activeSelConn.copy(
-                            connectorStroke = newConn,
-                            lineType = newLt,
-                            startEndpoint = newStartEp,
-                            endEndpoint = newEndEp
-                        )
-                        val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
-                        if (bIdx != -1) {
-                            state.connectorBindings[bIdx] = updatedBinding
-                        }
-                        selectedConnectorBinding = updatedBinding
-                        state.saveActivePageData()
-                    },
-                    onDeleteConnector = {
-                        state.pushUndoSnapshot()
-                        state.strokes.removeAll { it === activeSelConn.connectorStroke }
-                        state.connectorBindings.removeAll { it === activeSelConn }
-                        selectedConnectorBinding = null
-                        state.saveActivePageData()
-                    },
-                    modifier = Modifier.zIndex(16.8f)
-                )
-            }
         }
 
         // Selected TextBox Rich Formatting Floating Bar
-        val selectedTbIndex = state.textBoxes.indexOfFirst { it.isSelected }
-        if (isActive && selectedTbIndex in state.textBoxes.indices) {
-            val activeTb = state.textBoxes[selectedTbIndex]
-            val colorPresets: List<Pair<String, Int?>> = listOf(
-                "Auto" to null,
-                "Biru" to Color(0xFF2563EB).toArgb(),
-                "Merah" to Color(0xFFDC2626).toArgb(),
-                "Hijau" to Color(0xFF059669).toArgb(),
-                "Ungu" to Color(0xFF7C3AED).toArgb(),
-                "Oranye" to Color(0xFFD97706).toArgb()
-            )
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = Color.White.copy(alpha = 0.97f),
-                shadowElevation = 8.dp,
-                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 82.dp)
-                    .zIndex(14f)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    // Font size stepper: A- / size / A+
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            val nextSize = (activeTb.fontSize - 4f).coerceIn(14f, 110f)
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(fontSize = nextSize)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Text("A-", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LernspaceDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
-                    }
-                    Text(
-                        text = "${activeTb.fontSize.roundToInt()}",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = AccentBlue,
-                        modifier = Modifier.padding(horizontal = 2.dp)
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            val nextSize = (activeTb.fontSize + 4f).coerceIn(14f, 110f)
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(fontSize = nextSize)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Text("A+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LernspaceDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
-                    }
-
-                    VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
-
-                    // Bold toggle
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (activeTb.isBold) Color(0xFFDBEAFE) else Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(isBold = !activeTb.isBold)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Text(
-                            "B",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = if (activeTb.isBold) AccentBlue else LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    // Italic toggle
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (activeTb.isItalic) Color(0xFFDBEAFE) else Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(isItalic = !activeTb.isItalic)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Text(
-                            "I",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontStyle = FontStyle.Italic,
-                            color = if (activeTb.isItalic) AccentBlue else LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-
-                    // Alignment cycle button
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            val nextAlign = when (activeTb.textAlign) {
-                                TextBoxAlign.LEFT -> TextBoxAlign.CENTER
-                                TextBoxAlign.CENTER -> TextBoxAlign.RIGHT
-                                TextBoxAlign.RIGHT -> TextBoxAlign.LEFT
-                            }
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(textAlign = nextAlign)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        val alignIcon = when (activeTb.textAlign) {
-                            TextBoxAlign.LEFT -> Icons.AutoMirrored.Filled.FormatAlignLeft
-                            TextBoxAlign.CENTER -> Icons.Filled.FormatAlignCenter
-                            TextBoxAlign.RIGHT -> Icons.AutoMirrored.Filled.FormatAlignRight
-                        }
-                        Icon(
-                            imageVector = alignIcon,
-                            contentDescription = "Rata Teks",
-                            tint = LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp).size(15.dp)
-                        )
-                    }
-
-                    // Card background toggle
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = if (activeTb.hasBackground) Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
-                        modifier = Modifier.clickable {
-                            state.pushUndoSnapshot()
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(hasBackground = !activeTb.hasBackground)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Text(
-                            "Kartu",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = if (activeTb.hasBackground) Color(0xFF15803D) else LernspaceDark,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
-                        )
-                    }
-
-                    VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
-
-                    // Color Swatches
-                    colorPresets.forEach { (_, argb) ->
-                        val isPicked = activeTb.colorArgb == argb
-                        val swatchColor = argb?.let { Color(it) } ?: if (state.isDarkPaper) Color(0xFFF8FAFC) else Color(0xFF0F172A)
-                        Box(
-                            modifier = Modifier
-                                .size(20.dp)
-                                .clip(CircleShape)
-                                .background(swatchColor)
-                                .then(
-                                    if (isPicked) Modifier.padding(2.dp) else Modifier
-                                )
-                                .clickable {
-                                    state.pushUndoSnapshot()
-                                    state.textBoxes[selectedTbIndex] = activeTb.copy(colorArgb = argb)
-                                    state.saveActivePageData()
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isPicked) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .clip(CircleShape)
-                                        .background(if (swatchColor == Color(0xFFF8FAFC)) LernspaceDark else Color.White)
-                                )
-                            }
-                        }
-                    }
-
-                    VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
-
-                    // Done button to preview Markdown + LaTeX immediately
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = AccentBlue,
-                        modifier = Modifier.clickable {
-                            state.textBoxes[selectedTbIndex] = activeTb.copy(isSelected = false)
-                            state.saveActivePageData()
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Check,
-                            contentDescription = "Selesai",
-                            tint = Color.White,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp).size(15.dp)
-                        )
-                    }
-                }
-            }
+        if (isActive) {
+            SelectedTextBoxFormatBar(state = state)
         }
 
         // Lasso Tanya AI (Gemini Vision) Result Dialog
         if (showLassoAiDialog) {
-            AlertDialog(
-                onDismissRequest = {
-                    if (!isAskingLassoAi) showLassoAiDialog = false
+            LassoAiResultDialog(
+                state = state,
+                isAskingLassoAi = isAskingLassoAi,
+                lassoAiResponse = lassoAiResponse,
+                lassoAiError = lassoAiError,
+                lassoAiCustomPrompt = lassoAiCustomPrompt,
+                lassoAiMode = lassoAiMode,
+                onCustomPromptChange = { lassoAiCustomPrompt = it },
+                onCancelAi = {
+                    lassoAiJob?.cancel()
+                    lassoAiJob = null
+                    isAskingLassoAi = false
+                    lassoAiError = "Permintaan AI dibatalkan."
                 },
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = LernspaceDark)
-                        Text(lassoAiMode.label, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = LernspaceDark)
-                    }
-                },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        val curSel = state.lassoSelection
-                        if (curSel != null && GeminiApiClient.isConfigured()) {
-                            // Quick Action Chips inside dialog (monokrom sesuai tema)
-                            Row(
-                                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                LassoAiMode.entries.forEach { mode ->
-                                    val isSelectedMode = mode == lassoAiMode
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = if (isSelectedMode) LernspaceDark else LernspaceSurfaceLow,
-                                        border = BorderStroke(1.dp, if (isSelectedMode) LernspaceDark else LernspaceBorder),
-                                        modifier = Modifier.clickable(enabled = !isAskingLassoAi) {
-                                            triggerLassoAi(curSel, lassoAiCustomPrompt, mode)
-                                        }
-                                    ) {
-                                        Text(
-                                            text = mode.label,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (isSelectedMode) FontWeight.SemiBold else FontWeight.Medium,
-                                            color = if (isSelectedMode) LernspaceSurfaceCard else LernspaceTextPrimary,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = lassoAiCustomPrompt,
-                                    onValueChange = { lassoAiCustomPrompt = it },
-                                    placeholder = { Text("Tanya spesifik (opsional)...", fontSize = 12.sp) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(fontSize = 13.sp, color = LernspaceTextPrimary),
-                                    modifier = Modifier.weight(1f)
-                                )
-                                FilledIconButton(
-                                    onClick = {
-                                        if (!isAskingLassoAi) {
-                                            triggerLassoAi(curSel, lassoAiCustomPrompt, lassoAiMode)
-                                        }
-                                    },
-                                    enabled = !isAskingLassoAi,
-                                    colors = IconButtonDefaults.filledIconButtonColors(containerColor = LernspaceDark)
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Kirim", tint = LernspaceSurfaceCard, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        }
-
-                        when {
-                            isAskingLassoAi && lassoAiResponse.isNullOrBlank() -> {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = LernspaceDark)
-                                    Text("Learnspace AI sedang membaca area yang dilingkari...", fontSize = 13.sp, color = LernspaceTextSecondary)
-                                }
-                            }
-                            lassoAiError != null && lassoAiResponse.isNullOrBlank() -> {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = LernspaceSurfaceLow,
-                                    border = BorderStroke(1.dp, LernspaceBorder)
-                                ) {
-                                    Text(
-                                        text = lassoAiError ?: "",
-                                        fontSize = 13.sp,
-                                        color = LernspaceTextPrimary,
-                                        modifier = Modifier.padding(12.dp)
-                                    )
-                                }
-                            }
-                            !lassoAiResponse.isNullOrBlank() -> {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = LernspaceSurfaceLow,
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Column(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(max = 360.dp)
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(12.dp)
-                                    ) {
-                                        val formulaContent = lassoAiResponse ?: ""
-                                        val displayContent = remember(formulaContent, lassoAiMode) {
-                                            if (lassoAiMode == LassoAiMode.FORMULA && formulaContent.isNotBlank()) {
-                                                formatLatexForCanvas(formulaContent)
-                                            } else {
-                                                formulaContent
-                                            }
-                                        }
-                                        MarkdownLatexContent(
-                                            markdown = displayContent,
-                                            baseFontSize = if (lassoAiMode == LassoAiMode.FORMULA) 18.sp else 13.5.sp,
-                                            textColor = LernspaceTextPrimary,
-                                            accentColor = LernspaceDark,
-                                            isDarkSurface = LocalIsDarkTheme.current,
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-
-                                        val currentFormulaReply = lassoAiResponse ?: ""
-                                        val detectedCircle = remember(currentFormulaReply) { MathPlotHelper.parseCircle(currentFormulaReply) }
-                                        if (lassoAiMode == LassoAiMode.FORMULA && isPlottable3DEquation(currentFormulaReply)) {
-                                            Spacer(Modifier.height(8.dp))
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = if (LocalIsDarkTheme.current) Color(0xFF1F2937) else Color(0xFFF8FAFC),
-                                                border = BorderStroke(1.dp, LernspaceBorder),
-                                                modifier = Modifier.fillMaxWidth()
-                                            ) {
-                                                Row(
-                                                    modifier = Modifier.padding(10.dp),
-                                                    verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                                ) {
-                                                    Icon(
-                                                        if (detectedCircle != null) Icons.Filled.CenterFocusStrong else Icons.Filled.ShowChart,
-                                                        contentDescription = null,
-                                                        tint = LernspaceDark,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                    Column(modifier = Modifier.weight(1f)) {
-                                                        Text(
-                                                            text = if (detectedCircle != null) "Persamaan Lingkaran Terdeteksi" else "Persamaan Matematika Terdeteksi",
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Bold,
-                                                            color = LernspaceDark
-                                                        )
-                                                        Text(
-                                                            text = if (detectedCircle != null) {
-                                                                "Pusat P(${MathPlotHelper.formatNumber(detectedCircle.centerX)}, ${MathPlotHelper.formatNumber(detectedCircle.centerY)}), r = ${MathPlotHelper.formatNumber(detectedCircle.radius)}. Plot ke Grafik 2D, GeoNix 3D, atau selesaikan."
-                                                            } else {
-                                                                "Langsung plot ke Grafik 2D, GeoNix 3D, atau selesaikan langkah demi langkah."
-                                                            },
-                                                            fontSize = 11.5.sp,
-                                                            color = LernspaceTextSecondary
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                confirmButton = {
-                    val reply = lassoAiResponse
-                    val sel = state.lassoSelection
-                    if (!reply.isNullOrBlank() && sel != null && !isAskingLassoAi) {
-                        Row(
-                            modifier = Modifier.horizontalScroll(rememberScrollState()),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (lassoAiMode == LassoAiMode.FORMULA) {
-                                // 1. Salin LaTeX
-                                OutlinedButton(
-                                    onClick = {
-                                        val clean = cleanLatexFormula(reply)
-                                        clipboard.setText(AnnotatedString(clean))
-                                        Toast.makeText(context, "Rumus LaTeX disalin", Toast.LENGTH_SHORT).show()
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Salin LaTeX", fontSize = 12.sp, color = LernspaceTextPrimary)
-                                }
-
-                                // 1b. Selesaikan langkah demi langkah
-                                OutlinedButton(
-                                    onClick = {
-                                        triggerLassoAi(
-                                            sel,
-                                            "Selesaikan persamaan atau soal ini langkah demi langkah secara jelas dan terstruktur.",
-                                            LassoAiMode.AI_TUTOR
-                                        )
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Selesaikan", fontSize = 12.sp, color = LernspaceTextPrimary)
-                                }
-
-                                if (MathPlotHelper.isPlottableFunction(reply)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            onOpenGraph(cleanLatexFormula(reply))
-                                            showLassoAiDialog = false
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, LernspaceDark),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(Icons.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("Grafik 2D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                if (isPlottable3DEquation(reply)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            onOpen3DLab(cleanLatexFormula(reply))
-                                            showLassoAiDialog = false
-                                        },
-                                        shape = RoundedCornerShape(8.dp),
-                                        border = BorderStroke(1.dp, LernspaceDark),
-                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                    ) {
-                                        Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("GeoNix 3D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
-                                    }
-                                }
-
-                                // 2. Gantikan Tulisan (In-Place Replace)
-                                Button(
-                                    onClick = {
-                                        val formatted = formatLatexForCanvas(reply)
-                                        state.deselectAll()
-                                        state.pushUndoSnapshot()
-                                        state.strokes.removeAll(sel.selectedStrokes)
-                                        val boxW = maxOf(sel.bounds.width + 48f, 220f)
-                                        val boxH = maxOf(sel.bounds.height + 28f, 80f)
-                                        state.textBoxes.add(
-                                            TextBoxElement(
-                                                x = sel.bounds.left.coerceAtLeast(16f),
-                                                y = sel.bounds.top.coerceAtLeast(16f),
-                                                width = boxW,
-                                                height = boxH,
-                                                text = formatted,
-                                                isSelected = true,
-                                                fontSize = 32f,
-                                                hasBackground = false
-                                            )
-                                        )
-                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                                        state.saveActivePageData()
-                                        showLassoAiDialog = false
-                                        state.lassoSelection = null
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = LernspaceDark,
-                                        contentColor = LernspaceSurfaceCard
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceSurfaceCard)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Gantikan Tulisan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            } else {
-                                // Salin Teks Penjelasan
-                                OutlinedButton(
-                                    onClick = {
-                                        clipboard.setText(AnnotatedString(reply))
-                                        Toast.makeText(context, "Teks disalin", Toast.LENGTH_SHORT).show()
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Salin", fontSize = 12.sp, color = LernspaceTextPrimary)
-                                }
-
-                                // Sisipkan ke Kanvas
-                                Button(
-                                    onClick = {
-                                        val boxW = 760f
-                                        val approxLines = reply.lines().sumOf { ((it.length / 44) + 1) }.coerceIn(4, 14)
-                                        val boxH = (approxLines * 42f + 56f).coerceIn(220f, 480f)
-                                        val insertX = sel.bounds.left.coerceAtLeast(32f)
-                                        val insertY = (sel.bounds.bottom + 24f).coerceAtLeast(32f)
-                                        state.deselectAll()
-                                        state.pushUndoSnapshot()
-                                        val textToInsert = if (lassoAiMode == LassoAiMode.FORMULA) {
-                                            formatLatexForCanvas(reply)
-                                        } else {
-                                            reply
-                                        }
-                                        state.textBoxes.add(
-                                            TextBoxElement(
-                                                x = insertX,
-                                                y = insertY,
-                                                width = boxW,
-                                                height = boxH,
-                                                text = textToInsert,
-                                                isSelected = true,
-                                                fontSize = 30f,
-                                                hasBackground = true
-                                            )
-                                        )
-                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                                        state.saveActivePageData()
-                                        showLassoAiDialog = false
-                                        state.lassoSelection = null
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = LernspaceDark,
-                                        contentColor = LernspaceSurfaceCard
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Text("Sisipkan ke Kanvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                }
-                            }
-                        }
-                    }
-                },
-                dismissButton = {
-                    if (isAskingLassoAi) {
-                        TextButton(
-                            onClick = {
-                                lassoAiJob?.cancel()
-                                lassoAiJob = null
-                                isAskingLassoAi = false
-                                lassoAiError = "Permintaan AI dibatalkan."
-                            }
-                        ) {
-                            Text("Batal", color = AccentRed, fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val reply = lassoAiResponse
-                            val sel = state.lassoSelection
-                            if (!reply.isNullOrBlank() && sel != null && lassoAiMode == LassoAiMode.FORMULA) {
-                                if (MathPlotHelper.isPlottableFunction(reply)) {
-                                    TextButton(
-                                        onClick = {
-                                            onOpenGraph(cleanLatexFormula(reply))
-                                            showLassoAiDialog = false
-                                        }
-                                    ) {
-                                        Text("📈 Grafik Floating", fontSize = 12.sp, color = if (state.isDarkPaper) Color(0xFF38BDF8) else Color(0xFF0284C7), fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = {
-                                        val formatted = formatLatexForCanvas(reply)
-                                        val insertX = sel.bounds.left.coerceAtLeast(32f)
-                                        val insertY = (sel.bounds.bottom + 20f).coerceAtLeast(32f)
-                                        val boxW = maxOf(sel.bounds.width + 48f, 220f)
-                                        val boxH = maxOf(sel.bounds.height + 28f, 80f)
-                                        state.deselectAll()
-                                        state.pushUndoSnapshot()
-                                        state.textBoxes.add(
-                                            TextBoxElement(
-                                                x = insertX,
-                                                y = insertY,
-                                                width = boxW,
-                                                height = boxH,
-                                                text = formatted,
-                                                isSelected = true,
-                                                fontSize = 30f,
-                                                hasBackground = true
-                                            )
-                                        )
-                                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
-                                        state.saveActivePageData()
-                                        showLassoAiDialog = false
-                                        state.lassoSelection = null
-                                    }
-                                ) {
-                                    Text("Sisipkan di Bawah", fontSize = 12.sp, color = LernspaceTextSecondary)
-                                }
-                            }
-                            TextButton(
-                                onClick = { showLassoAiDialog = false }
-                            ) {
-                                Text("Tutup", color = LernspaceTextSecondary)
-                            }
-                        }
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                containerColor = LernspaceSurfaceCard
+                onDismiss = { showLassoAiDialog = false },
+                triggerLassoAi = triggerLassoAi,
+                onOpenGraph = onOpenGraph,
+                onOpen3DLab = onOpen3DLab
             )
         }
 
@@ -5302,766 +2418,3967 @@ internal fun NotePaneViewport(
             )
         }
 
-        // Audio-Ink Sync Tap-to-Seek Overlay (tap any synced stroke to jump playback)
-        var syncPopupTimestampMs by remember { mutableStateOf<Long?>(null) }
-        var syncPopupNoMatch by remember { mutableStateOf(false) }
-        var syncRippleScreenPos by remember { mutableStateOf<Offset?>(null) }
-        var syncPopupTriggerId by remember { mutableIntStateOf(0) }
-
-        LaunchedEffect(syncPopupTriggerId) {
-            if (syncPopupTriggerId > 0) {
-                kotlinx.coroutines.delay(1800L)
-                syncPopupTimestampMs = null
-                syncPopupNoMatch = false
-                syncRippleScreenPos = null
+        // Subtle tap-to-seek ripple feedback (popup card removed per user preference)
+        val ripplePos = syncRippleScreenPos
+        if (ripplePos != null) {
+            val rippleProgress = remember(syncPopupTriggerId) { Animatable(0f) }
+            LaunchedEffect(syncPopupTriggerId) {
+                rippleProgress.snapTo(0f)
+                rippleProgress.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+            }
+            Canvas(modifier = Modifier.fillMaxSize().zIndex(21f)) {
+                val p = rippleProgress.value
+                if (p < 1f) {
+                    val accentPink = Color(0xFFEC4899)
+                    val r = (12.dp.toPx() + 30.dp.toPx() * p)
+                    drawCircle(
+                        color = accentPink.copy(alpha = 0.22f * (1f - p)),
+                        radius = r,
+                        center = ripplePos
+                    )
+                    drawCircle(
+                        color = accentPink.copy(alpha = 0.70f * (1f - p)),
+                        radius = r,
+                        center = ripplePos,
+                        style = DrawStroke(width = 2.dp.toPx())
+                    )
+                }
             }
         }
 
-        if (isAudioSyncTapMode && isActive) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .zIndex(19f)
-                    .pointerInput(state.note.id, state.currentPageIndex) {
-                        detectTapGestures { screenPos ->
-                            val worldX = (screenPos.x - state.panX) / state.scale
-                            val worldY = (screenPos.y - state.panY) / state.scale
-                            val hitRadius = maxOf(28f, 36f / state.scale.coerceAtLeast(0.1f))
-                            val hitRadiusSq = hitRadius * hitRadius
-                            val tempInput = StrokeInput()
-                            var matchedTs: Long? = null
-                            for (i in state.strokes.indices.reversed()) {
-                                val stroke = state.strokes[i]
-                                val ts = state.strokeAudioTimestamps[stroke] ?: continue
-                                val sb = LassoHelper.getStrokeBounds(stroke) ?: continue
-                                if (worldX < sb.left - hitRadius || worldX > sb.right + hitRadius ||
-                                    worldY < sb.top - hitRadius || worldY > sb.bottom + hitRadius
-                                ) continue
-                                val inputs = stroke.inputs
-                                for (k in 0 until inputs.size) {
-                                    inputs.populate(k, tempInput)
-                                    val dx = tempInput.x - worldX
-                                    val dy = tempInput.y - worldY
-                                    if (dx * dx + dy * dy <= hitRadiusSq) {
-                                        matchedTs = ts
-                                        break
-                                    }
-                                }
-                                if (matchedTs != null) break
-                            }
-                            if (matchedTs != null) {
-                                try {
-                                    view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
-                                } catch (_: Exception) {}
-                                onSeekAudioToTimestamp(matchedTs)
-                                syncPopupTimestampMs = matchedTs
-                                syncPopupNoMatch = false
-                                syncRippleScreenPos = screenPos
-                                syncPopupTriggerId++
-                            } else {
-                                syncPopupTimestampMs = null
-                                syncPopupNoMatch = true
-                                syncRippleScreenPos = null
-                                syncPopupTriggerId++
-                            }
-                        }
-                    }
-            ) {
-                // Soft expanding tap ripple at stroke position
-                val ripplePos = syncRippleScreenPos
-                if (ripplePos != null) {
-                    val rippleProgress = remember(syncPopupTriggerId) { Animatable(0f) }
-                    LaunchedEffect(syncPopupTriggerId) {
-                        rippleProgress.snapTo(0f)
-                        rippleProgress.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
-                    }
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val p = rippleProgress.value
-                        if (p < 1f) {
-                            val r = (14.dp.toPx() + 34.dp.toPx() * p)
-                            drawCircle(
-                                color = AccentBlue.copy(alpha = 0.25f * (1f - p)),
-                                radius = r,
-                                center = ripplePos
-                            )
-                            drawCircle(
-                                color = AccentBlue.copy(alpha = 0.75f * (1f - p)),
-                                radius = r,
-                                center = ripplePos,
-                                style = DrawStroke(width = 2.dp.toPx())
-                            )
-                        }
-                    }
+        if (isActive) {
+            val selectedImg = state.imageElements.firstOrNull { it.isSelected }
+            if (selectedImg != null) {
+                key("selected-img-pill-${selectedImg.id}") {
+                    SelectedImageActionPillOverlay(
+                        image = selectedImg,
+                        livePillState = imagePillLiveState,
+                        isDarkTheme = state.isDarkPaper,
+                        scaleProvider = { state.scale },
+                        panXProvider = { state.panX },
+                        panYProvider = { state.panY },
+                        onToggleLock = { toggleImageLock(selectedImg.id) },
+                        onCrop = { croppingImage = selectedImg },
+                        onBringForward = { stepImageZIndex(selectedImg.id, true) },
+                        onBringBackward = { stepImageZIndex(selectedImg.id, false) },
+                        onDelete = { deleteImageById(selectedImg.id) },
+                        modifier = Modifier.zIndex(24f)
+                    )
                 }
+            }
 
-                // Sleek Animated Sync Jump Popup Card
-                AnimatedVisibility(
-                    visible = syncPopupTimestampMs != null || syncPopupNoMatch,
-                    enter = fadeIn(tween(130)) + scaleIn(tween(160), initialScale = 0.92f),
-                    exit = fadeOut(tween(140)),
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 122.dp)
-                        .zIndex(22f)
-                ) {
-                    val isMatched = syncPopupTimestampMs != null
-                    val tsVal = syncPopupTimestampMs ?: 0L
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LernspaceSurfaceCard,
-                        border = BorderStroke(
-                            1.dp,
-                            if (isMatched) AccentBlue.copy(alpha = 0.4f) else LernspaceBorder
-                        ),
-                        shadowElevation = 6.dp
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(32.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isMatched) AccentBlue.copy(alpha = 0.14f) else LernspaceSurfaceLow
-                                    ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = if (isMatched) Icons.Filled.GraphicEq else Icons.Filled.Info,
-                                    contentDescription = null,
-                                    tint = if (isMatched) AccentBlue else LernspaceTextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                            Column {
-                                Text(
-                                    text = if (isMatched) {
-                                        "Audio → ${NoteAudioController.formatDuration(tsVal)}"
-                                    } else {
-                                        "Belum ada audio tersinkron"
-                                    },
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = LernspaceDark
-                                )
-                                Text(
-                                    text = if (isMatched) {
-                                        "Memutar rekaman pada momen tulisan dibuat"
-                                    } else {
-                                        "Ketuk coretan biru yang dibuat saat merekam"
-                                    },
-                                    fontSize = 11.sp,
-                                    color = LernspaceTextSecondary
-                                )
-                            }
-                        }
-                    }
+            val selectedBox = state.textBoxes.firstOrNull { it.isSelected }
+            if (selectedBox != null) {
+                key("selected-tb-pill-${selectedBox.id}") {
+                    SelectedTextBoxActionPillOverlay(
+                        box = selectedBox,
+                        livePillState = textBoxPillLiveState,
+                        isDarkPaper = state.isDarkPaper,
+                        scaleProvider = { state.scale },
+                        panXProvider = { state.panX },
+                        panYProvider = { state.panY },
+                        onStickyColorChange = { newColor -> updateTextBoxStickyColor(selectedBox.id, newColor) },
+                        onBringForward = { stepTextBoxZIndex(selectedBox.id, true) },
+                        onBringBackward = { stepTextBoxZIndex(selectedBox.id, false) },
+                        onDelete = { deleteTextBoxById(selectedBox.id) },
+                        modifier = Modifier.zIndex(24f)
+                    )
                 }
+            }
+        }
 
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = AccentBlue,
-                    shadowElevation = 4.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .navigationBarsPadding()
-                        .padding(bottom = 84.dp)
-                ) {
-                    Text(
-                        text = "Ink Sync Active — Tap any synced handwriting to jump audio",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
+        NotePaneViewportOverlays(
+            state = state,
+            isDragHovering = isDragHovering,
+            isImportingDroppedImage = isImportingDroppedImage,
+            onRelinkPdf = {
+                relinkPdfLauncher.launch(
+                    arrayOf(
+                        "application/pdf",
+                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                        "application/msword",
+                        "application/vnd.ms-powerpoint",
+                        "text/plain",
+                        "text/markdown",
+                        "*/*"
+                    )
+                )
+            },
+            isPageSidebarOpen = isPageSidebarOpen,
+            onTogglePageSidebar = onTogglePageSidebar,
+            isRightToolBarOccupied = isRightToolBarOccupied,
+            viewportSize = viewportSize,
+            isRedPenMinimized = isRedPenMinimized,
+            onSetRedPenMinimized = { isRedPenMinimized = it },
+            lastRedPenBounds = lastRedPenBounds,
+            onRecheckRedPen = { targetBounds ->
+                triggerRedPenCheck(targetBounds, null, null, null, null)
+            },
+            onSendLassoToMimo = onSendLassoToMimo,
+            onDismissRedPen = {
+                redPenJob?.cancel()
+                state.clearRedPenSession()
+            },
+            onCancelRedPenCheck = {
+                redPenJob?.cancel()
+                state.isCheckingRedPen = false
+            },
+            showDeletePageDialog = showDeletePageDialog,
+            onSetShowDeletePageDialog = { showDeletePageDialog = it },
+            shouldRejectFloatingTouch = shouldRejectFloatingTouch
+        )
+
+        // ── 3. Floating Zoom Percentage Indicator + Zoom Lock Toggle ──
+        FloatingZoomControls(
+            state = state,
+            isZoomLocked = isZoomLocked,
+            onToggleZoomLock = { isZoomLocked = !isZoomLocked },
+            shouldRejectFloatingTouch = shouldRejectFloatingTouch
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.NotePaneCanvasLayers(
+    state: NotePaneState,
+    isActive: Boolean,
+    activeTool: NoteTool,
+    currentBrush: Brush,
+    selectedColor: Color,
+    selectedThickness: Float,
+    selectedShapeType: GeometricShapeType,
+    isReadOnlyMode: Boolean,
+    isFingerDrawing: Boolean,
+    viewportSize: IntSize,
+    rulerState: RulerState,
+    transformGeneration: Int,
+    lastTransformTimeProvider: () -> Long,
+    isAudioPlaybackHighlightActive: Boolean,
+    audioRecordingElapsedMsProvider: () -> Long,
+    audioPlaybackPositionMsProvider: () -> Int,
+    imagePillLiveState: ImagePillLiveState,
+    textBoxPillLiveState: TextBoxPillLiveState,
+    callbacks: CanvasLayerCallbacks
+) {
+    val context = LocalContext.current
+    val view = LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    // Background Layer: Either PDF Document Page or Paper Style (Strictly clipped)
+    if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) {
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            clipRect(0f, 0f, size.width, size.height) {
+                drawRect(if (state.isDarkPaper) Color(0xFF091426) else Color(0xFFE2E8F0)) // desk canvas background
+                val dstW = state.pdfPageWorldWidth * state.scale
+                val dstH = state.pdfPageWorldHeight * state.scale
+                val strideScreen = (state.pdfPageWorldHeight + CanvasConstants.PAGE_GAP) * state.scale
+                val pdfUriObj = state.note.pdfUri?.let { Uri.parse(it) }
+
+                for (p in (state.currentPageIndex - 1)..(state.currentPageIndex + 1)) {
+                    if (p !in 0 until state.totalPages) continue
+                    val rel = p - state.currentPageIndex
+                    val pTop = state.panY + rel * strideScreen
+                    if (pTop + dstH < -8f || pTop > size.height + 8f) continue
+
+                    drawRoundRect(
+                        color = Color(0x1F0F172A),
+                        topLeft = Offset(state.panX + 4f, pTop + 6f),
+                        size = Size(dstW, dstH),
+                        cornerRadius = CornerRadius(6f, 6f)
+                    )
+                    drawRoundRect(
                         color = Color.White,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        topLeft = Offset(state.panX, pTop),
+                        size = Size(dstW, dstH),
+                        cornerRadius = CornerRadius(4f, 4f)
                     )
-                }
-            }
-        }
 
-        if (state.canvasType == NoteCanvasType.PDF_DOCUMENT && state.pdfLoadFailed) {
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = Color.White,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(24.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.PictureAsPdf,
-                        contentDescription = null,
-                        tint = Color(0xFFDC2626),
-                        modifier = Modifier.size(32.dp)
-                    )
-                    Text(
-                        text = "File PDF tidak dapat diakses",
-                        fontWeight = FontWeight.Bold,
-                        color = LernspaceDark,
-                        fontSize = 15.sp
-                    )
-                    Text(
-                        text = "Izin akses file PDF lama sudah kedaluwarsa atau file dipindahkan. Pilih ulang file PDF agar tersimpan permanen.",
-                        color = LernspaceTextSecondary,
-                        fontSize = 12.sp
-                    )
-                    Button(
-                        onClick = {
-                            relinkPdfLauncher.launch(
-                                arrayOf(
-                                    "application/pdf",
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                    "application/msword",
-                                    "application/vnd.ms-powerpoint",
-                                    "text/plain",
-                                    "text/markdown",
-                                    "*/*"
-                                )
+                    val pageBmp: ImageBitmap? = if (p == state.currentPageIndex) {
+                        state.pdfPageBitmap
+                    } else if (pdfUriObj != null) {
+                        PdfNoteHelper.getCachedPage(pdfUriObj, p, 1400)?.bitmap?.asImageBitmap()
+                    } else {
+                        null
+                    }
+                    if (pageBmp != null) {
+                        drawImage(
+                            image = pageBmp,
+                            dstOffset = IntOffset(state.panX.roundToInt(), pTop.roundToInt()),
+                            dstSize = IntSize(dstW.roundToInt().coerceAtLeast(1), dstH.roundToInt().coerceAtLeast(1)),
+                            filterQuality = FilterQuality.Medium
+                        )
+                    }
+
+                    if (p == state.currentPageIndex) {
+                        val tile = state.pdfTile
+                        if (tile != null && tile.pageIndex == state.currentPageIndex) {
+                            val tLeft = state.panX + tile.worldLeft * state.scale
+                            val tTop = pTop + tile.worldTop * state.scale
+                            val tRight = state.panX + tile.worldRight * state.scale
+                            val tBottom = pTop + tile.worldBottom * state.scale
+                            drawImage(
+                                image = tile.bitmap,
+                                dstOffset = IntOffset(tLeft.roundToInt(), tTop.roundToInt()),
+                                dstSize = IntSize(
+                                    (tRight - tLeft).roundToInt().coerceAtLeast(1),
+                                    (tBottom - tTop).roundToInt().coerceAtLeast(1)
+                                ),
+                                filterQuality = FilterQuality.Medium
                             )
-                        },
-                        shape = RoundedCornerShape(8.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
-                    ) {
-                        Text("Pilih Ulang Dokumen", color = Color.White)
-                    }
-                }
-            }
-        }
-
-        // ── 2. Nebo-Style Collapsible Page Sidebar ──
-        if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
-            // Nebo-Style Page Sidebar Drawer
-            NeboPageSidebar(
-                isOpen = isPageSidebarOpen,
-                noteId = state.note.id,
-                currentPageIndex = state.currentPageIndex,
-                totalPages = state.totalPages,
-                pages = state.note.pages,
-                bookmarkVersion = state.bookmarkVersion,
-                currentStrokes = state.strokes,
-                canvasType = state.canvasType,
-                paperStyle = state.paperStyle,
-                isDarkPaper = state.isDarkPaper,
-                pdfUri = state.note.pdfUri,
-                noteTitle = state.note.title,
-                noteSubject = state.note.subject,
-                coverStyle = state.note.coverStyle,
-                coverColorArgb = state.note.coverColorArgb,
-                canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
-                canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
-                onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
-                onSelectPage = { targetIdx -> state.goToPage(targetIdx) },
-                onToggleBookmark = { targetIdx -> state.togglePageBookmark(targetIdx) },
-                onSetPageLabel = { targetIdx, newLabel -> state.setPageLabel(targetIdx, newLabel) },
-                onAddPage = { state.addNewPage() },
-                onDuplicatePage = { targetIdx -> state.duplicatePage(targetIdx) },
-                onDeletePage = { targetIdx ->
-                    state.goToPage(targetIdx)
-                    showDeletePageDialog = true
-                },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxHeight()
-                    .padding(top = 154.dp, bottom = 84.dp, start = 12.dp)
-                    .zIndex(20f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-            )
-        }
-
-        // ── 3. Floating Page Navigator Bar (Right Edge, animates left when Active Tool Bar docks/previews on Right) ──
-        if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
-            val navBarEndPadding by animateDpAsState(
-                targetValue = if (isRightToolBarOccupied) 68.dp else 12.dp,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = Spring.StiffnessMedium
-                ),
-                label = "pageNavBarEndPadding"
-            )
-            PageNavigatorBar(
-                currentPage = state.currentPageIndex + 1,
-                totalPages = state.totalPages,
-                hasCover = state.canvasType == NoteCanvasType.PAGED_NOTE && CoverStyle.fromString(state.note.coverStyle) != CoverStyle.NONE,
-                pages = state.note.pages,
-                bookmarkVersion = state.bookmarkVersion,
-                isCurrentPageBookmarked = state.isPageBookmarked(state.currentPageIndex),
-                onToggleBookmark = { state.togglePageBookmark() },
-                canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
-                canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
-                isSidebarOpen = isPageSidebarOpen,
-                onToggleSidebar = onTogglePageSidebar,
-                onPrevPage = { state.goToPage(state.currentPageIndex - 1) },
-                onNextPage = { state.goToPage(state.currentPageIndex + 1) },
-                onAddPage = { state.addNewPage() },
-                onDeletePage = { showDeletePageDialog = true },
-                onJumpToPage = { targetPage -> state.goToPage(targetPage - 1) },
-                onDuplicatePage = { pageIdx -> state.duplicatePage(pageIdx) },
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .statusBarsPadding()
-                    .padding(top = 86.dp, end = navBarEndPadding)
-                    .zIndex(15f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-            )
-        }
-
-        // ── 3b. Socratic Red Pen Line Badges & Floating Tutor Card ──
-        val visibleRedPenSession = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
-        if (visibleRedPenSession != null) {
-            RedPenLineBadgesOverlay(
-                session = visibleRedPenSession,
-                viewportSize = viewportSize,
-                scaleProvider = { state.scale },
-                panXProvider = { state.panX },
-                panYProvider = { state.panY },
-                onSelectLine = { lineNum ->
-                    state.redPenSession = visibleRedPenSession.copy(
-                        activeLineNumber = lineNum,
-                        isRevealingDeeperHint = false
-                    )
-                    isRedPenMinimized = false
-                },
-                modifier = Modifier
-                    .zIndex(13f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-            )
-        }
-
-        if (visibleRedPenSession != null || state.isCheckingRedPen || state.redPenError != null) {
-            RedPenTutorCard(
-                session = visibleRedPenSession,
-                isChecking = state.isCheckingRedPen,
-                errorMessage = state.redPenError,
-                isMinimized = isRedPenMinimized,
-                viewportSize = viewportSize,
-                anchorBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds,
-                scaleProvider = { state.scale },
-                panXProvider = { state.panX },
-                panYProvider = { state.panY },
-                onToggleMinimize = { isRedPenMinimized = !isRedPenMinimized },
-                onSelectLine = { lineNum ->
-                    visibleRedPenSession?.let { sess ->
-                        state.redPenSession = sess.copy(
-                            activeLineNumber = lineNum,
-                            isRevealingDeeperHint = false
-                        )
-                    }
-                },
-                onToggleDeeperHint = {
-                    visibleRedPenSession?.let { sess ->
-                        state.redPenSession = sess.copy(
-                            isRevealingDeeperHint = !sess.isRevealingDeeperHint
-                        )
-                    }
-                },
-                onRecheck = {
-                    val targetBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds
-                    if (targetBounds != null) {
-                        triggerRedPenCheck(targetBounds, null, null, null, null)
-                    }
-                },
-                onDiscussInMimo = {
-                    val sess = visibleRedPenSession ?: return@RedPenTutorCard
-                    val safeBitmaps = sess.snapshotBitmapForMimo
-                        ?.takeIf { !it.isRecycled }
-                        ?.let { bmp -> listOf(bmp.copy(Bitmap.Config.ARGB_8888, false)) }
-                        ?: emptyList()
-                    val findingsSummary = sess.annotations.joinToString("\n") { ann ->
-                        "- L${ann.line.lineNumber} (${ann.feedback.severity}): ${ann.feedback.shortLabel}"
-                    }
-                    val prompt = buildString {
-                        if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
-                            append("Bantu bahas langkah pengerjaan pada gambar berlabel L1..LN ini secara lengkap hingga hasil akhir yang benar.\n")
-                            if (findingsSummary.isNotBlank()) {
-                                append("\nRingkasan temuan Red Pen:\n").append(findingsSummary)
-                            }
-                        } else {
-                            append("Help walk through the solution steps in this labeled L1..LN image step-by-step to the final answer.\n")
-                            if (findingsSummary.isNotBlank()) {
-                                append("\nRed Pen findings summary:\n").append(findingsSummary)
-                            }
                         }
                     }
-                    onSendLassoToMimo(
-                        PendingMimoImagePrompt(
-                            displayLabel = if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
-                                "Bahas hasil cek langkah bersama Mimo"
-                            } else {
-                                "Discuss checked steps with Mimo"
-                            },
-                            prompt = prompt,
-                            bitmaps = safeBitmaps
-                        )
+                }
+            }
+        }
+    } else {
+        PaperBackground(
+            style = state.paperStyle,
+            scaleProvider = { state.scale },
+            panXProvider = { state.panX },
+            panYProvider = { state.panY },
+            isPaged = state.canvasType == NoteCanvasType.PAGED_NOTE,
+            currentPageIndex = state.currentPageIndex,
+            totalPages = state.totalPages,
+            pageGap = CanvasConstants.PAGE_GAP,
+            isDarkPaper = state.isDarkPaper,
+            paperColor = state.paperColor,
+            lineSpacing = state.paperLineSpacing,
+            modifier = Modifier.fillMaxSize().clipToBounds()
+        )
+
+        // Interactive Page 0 Cover Overlay (for PAGED_NOTE with CoverStyle != NONE)
+        val editorCoverStyle = remember(state.note.coverStyle) { CoverStyle.fromString(state.note.coverStyle) }
+        if (state.canvasType == NoteCanvasType.PAGED_NOTE && editorCoverStyle != CoverStyle.NONE) {
+            val editorCoverColor = remember(state.note.coverColorArgb) {
+                CoverPalette.resolveColor(state.note.coverColorArgb, AccentBlue)
+            }
+            val editorCustomCoverBitmap by produceState<ImageBitmap?>(
+                initialValue = null,
+                state.note.id,
+                state.note.coverStyle
+            ) {
+                value = if (editorCoverStyle == CoverStyle.CUSTOM_IMAGE) {
+                    withContext(Dispatchers.IO) {
+                        val file = NoteStorageManager.getCoverFile(context, state.note.id)
+                        if (file.exists()) {
+                            NoteThumbnailCache.getOrLoad(
+                                cacheKey = "editor_cover_${state.note.id}_${file.lastModified()}",
+                                file = file,
+                                maxDim = 1200
+                            )
+                        } else {
+                            null
+                        }
+                    }
+                } else {
+                    null
+                }
+            }
+
+            val strideWorld = CanvasConstants.PAGE_HEIGHT + CanvasConstants.PAGE_GAP
+            val page0TopPx = state.panY + (0 - state.currentPageIndex) * strideWorld * state.scale
+            val page0WidthPx = CanvasConstants.PAGE_WIDTH * state.scale
+            val page0HeightPx = CanvasConstants.PAGE_HEIGHT * state.scale
+            val page0BottomPx = page0TopPx + page0HeightPx
+
+            if (page0BottomPx > -100f && page0TopPx < 4000f) {
+                Box(
+                    modifier = Modifier.fillMaxSize().clipToBounds(),
+                    contentAlignment = Alignment.TopStart
+                ) {
+                    NotebookCoverCanvas(
+                        coverStyle = editorCoverStyle,
+                        accentColor = editorCoverColor,
+                        title = state.note.title,
+                        subjectName = state.note.subject,
+                        customImageBitmap = editorCustomCoverBitmap,
+                        showCoverTypography = false,
+                        isEditorCanvas = true,
+                        modifier = Modifier
+                            .layout { measurable, _ ->
+                                val w = CanvasConstants.PAGE_WIDTH.toInt()
+                                val h = CanvasConstants.PAGE_HEIGHT.toInt()
+                                val placeable = measurable.measure(
+                                    androidx.compose.ui.unit.Constraints.fixed(w, h)
+                                )
+                                layout(0, 0) {
+                                    placeable.place(0, 0)
+                                }
+                            }
+                            .graphicsLayer {
+                                translationX = state.panX
+                                translationY = page0TopPx
+                                scaleX = state.scale
+                                scaleY = state.scale
+                                transformOrigin = TransformOrigin(0f, 0f)
+                            }
+                            .clip(RoundedCornerShape(4.dp))
                     )
-                },
-                onDismiss = {
-                    redPenJob?.cancel()
-                    state.clearRedPenSession()
-                },
-                onCancelCheck = {
-                    redPenJob?.cancel()
-                    state.isCheckingRedPen = false
-                },
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .zIndex(17f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+                }
+            }
+        }
+    }
+
+    // Neighboring Pages Ink Preview Layer (renders prev/next pages' strokes seamlessly during vertical scroll)
+    if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD && state.totalPages > 1) {
+        val neighborMatrix = remember { android.graphics.Matrix() }
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            val pageH = if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) state.pdfPageWorldHeight else CanvasConstants.PAGE_HEIGHT
+            val strideScreen = (pageH + CanvasConstants.PAGE_GAP) * state.scale
+            val sheetH = pageH * state.scale
+            val nc = drawContext.canvas.nativeCanvas
+            for (p in (state.currentPageIndex - 1)..(state.currentPageIndex + 1)) {
+                if (p == state.currentPageIndex || p !in 0 until state.note.pages.size) continue
+                val rel = p - state.currentPageIndex
+                val pTop = state.panY + rel * strideScreen
+                if (pTop + sheetH < 0f || pTop > size.height) continue
+                val pageStrokes = state.note.pages[p].strokes
+                if (pageStrokes.isEmpty()) continue
+
+                neighborMatrix.reset()
+                neighborMatrix.postScale(state.scale, state.scale)
+                neighborMatrix.postTranslate(state.panX, pTop)
+                nc.save()
+                nc.clipRect(0f, 0f, size.width, size.height)
+                nc.translate(state.panX, pTop)
+                nc.scale(state.scale, state.scale)
+                for (i in pageStrokes.indices) {
+                    state.canvasStrokeRenderer.draw(
+                        canvas = nc,
+                        stroke = pageStrokes[i],
+                        strokeToScreenTransform = neighborMatrix
+                    )
+                }
+                nc.restore()
+            }
+        }
+    }
+
+    // Viewport Spatial Culling for Placed Images, Text Boxes & Interactive Modules
+    // Quantized outward to a 256-unit world grid to prevent pan/zoom recomposition storms without false culling.
+    val cullingBounds by remember(state) {
+        derivedStateOf {
+            val curScale = state.scale.coerceAtLeast(0.05f)
+            val vpW = if (viewportSize.width > 0) viewportSize.width.toFloat() else 2400f
+            val vpH = if (viewportSize.height > 0) viewportSize.height.toFloat() else 2400f
+            val cullingMargin = 550f / curScale
+            val rawLeft = -state.panX / curScale - cullingMargin
+            val rawTop = -state.panY / curScale - cullingMargin
+            val rawRight = (vpW - state.panX) / curScale + cullingMargin
+            val rawBottom = (vpH - state.panY) / curScale + cullingMargin
+            val step = 256f
+            floatArrayOf(
+                kotlin.math.floor(rawLeft / step) * step,
+                kotlin.math.floor(rawTop / step) * step,
+                kotlin.math.ceil(rawRight / step) * step,
+                kotlin.math.ceil(rawBottom / step) * step
             )
         }
+    }
 
-        // Bottom Search Navigator Pill placed OUTSIDE the pan/zoom Box so finger & stylus taps always work
-        if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
+    val lassoState = remember { LassoTransformState() }
+
+    val rebindAndRegenerateConnectors: (Map<Stroke, Stroke>, Float, Float) -> Unit = { strokeRemap, freeDx, freeDy ->
+        if (state.connectorBindings.isNotEmpty()) {
+            val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
+            for (idx in state.strokes.indices) {
+                strokeIndexMap[state.strokes[idx]] = idx
+            }
+            state.connectorBindings.removeAll { !strokeIndexMap.containsKey(it.connectorStroke) }
+            for (bi in state.connectorBindings.indices) {
+                var b = state.connectorBindings[bi]
+                val remappedConn = strokeRemap[b.connectorStroke]
+                val newStartAnchor = b.startAnchor?.let { sa ->
+                    val remappedTarget = sa.targetStroke?.let { strokeRemap[it] }
+                    if (remappedTarget != null) sa.copy(targetStroke = remappedTarget) else sa
+                }
+                val newEndAnchor = b.endAnchor?.let { ea ->
+                    val remappedTarget = ea.targetStroke?.let { strokeRemap[it] }
+                    if (remappedTarget != null) ea.copy(targetStroke = remappedTarget) else ea
+                }
+                val newFreeStart = if (remappedConn != null) b.startFreePoint + Offset(freeDx, freeDy) else b.startFreePoint
+                val newFreeEnd = if (remappedConn != null) b.endFreePoint + Offset(freeDx, freeDy) else b.endFreePoint
+                b = b.copy(
+                    connectorStroke = remappedConn ?: b.connectorStroke,
+                    startAnchor = newStartAnchor,
+                    endAnchor = newEndAnchor,
+                    startFreePoint = newFreeStart,
+                    endFreePoint = newFreeEnd
+                )
+
+                val idxInMain = strokeIndexMap[b.connectorStroke]
+                if (idxInMain != null && (b.startAnchor != null || b.endAnchor != null)) {
+                    val resolvedStart = b.startAnchor?.let {
+                        ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
+                    }
+                    val resolvedEnd = b.endAnchor?.let {
+                        ShapeRecognizer.resolveAnchorPoint(it, state.textBoxes, state.imageElements)
+                    }
+                    val pStart = resolvedStart?.position ?: b.startFreePoint
+                    val pEnd = resolvedEnd?.position ?: b.endFreePoint
+                    val newConn = ShapeRecognizer.generateConnectorStroke(
+                        start = pStart,
+                        end = pEnd,
+                        lineType = b.lineType,
+                        startEndpoint = b.startEndpoint,
+                        endEndpoint = b.endEndpoint,
+                        startNormal = resolvedStart?.normal,
+                        endNormal = resolvedEnd?.normal,
+                        brush = b.connectorStroke.brush
+                    )
+                    val oldConn = b.connectorStroke
+                    state.strokeLineStyles[oldConn]?.let { state.strokeLineStyles[newConn] = it }
+                    state.strokeAudioTimestamps[oldConn]?.let { state.strokeAudioTimestamps[newConn] = it }
+                    state.strokes[idxInMain] = newConn
+                    b = b.copy(
+                        connectorStroke = newConn,
+                        startAnchor = resolvedStart ?: b.startAnchor,
+                        endAnchor = resolvedEnd ?: b.endAnchor,
+                        startFreePoint = pStart,
+                        endFreePoint = pEnd
+                    )
+                }
+                state.connectorBindings[bi] = b
+            }
+        }
+    }
+
+    // Placed Images Layer (Rendered inside pane on top of paper surface, below inking layer)
+    state.imageElements.forEachIndexed { index, img ->
+        key(img.id) {
+            val rotPad = if (img.rotationDegrees != 0f) maxOf(img.width, img.height) * 0.25f else 0f
+            val isVisible = img.isSelected || (
+                img.x + img.width + rotPad >= cullingBounds[0] && img.x - rotPad <= cullingBounds[2] &&
+                img.y + img.height + rotPad >= cullingBounds[1] && img.y - rotPad <= cullingBounds[3]
+            )
+            if (isVisible) {
+                DraggableImage(
+                    image = img,
+                    isDarkTheme = state.isDarkPaper,
+                    scaleProvider = { state.scale },
+                    panXProvider = { state.panX },
+                    panYProvider = { state.panY },
+                    liveLassoTransformProvider = {
+                        val sel = state.lassoSelection
+                        if (sel != null && sel.selectedImages.any { it.id == img.id }) {
+                            com.lernspace.app.ui.workspace.components.LiveLassoTransform(
+                                lassoState.dragOffset,
+                                lassoState.scaleFactor,
+                                lassoState.rotationDeg,
+                                lassoState.scalePivot
+                            )
+                        } else null
+                    },
+                    onCommitMove = { newWorldX, newWorldY ->
+                        if (index < state.imageElements.size) {
+                            state.pushUndoSnapshot()
+                            state.imageElements[index] = state.imageElements[index].copy(x = newWorldX, y = newWorldY)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onCommitResize = { newWorldW, newWorldH ->
+                        if (index < state.imageElements.size) {
+                            state.pushUndoSnapshot()
+                            state.imageElements[index] = state.imageElements[index].copy(width = newWorldW, height = newWorldH)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onCommitRotate = { newRotationDeg ->
+                        if (index < state.imageElements.size) {
+                            state.pushUndoSnapshot()
+                            state.imageElements[index] = state.imageElements[index].copy(rotationDegrees = newRotationDeg)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onSelect = {
+                        state.deselectAll()
+                        if (index < state.imageElements.size) {
+                            state.imageElements[index] = state.imageElements[index].copy(isSelected = true)
+                        }
+                        AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                    },
+                    onToggleLock = { callbacks.toggleImageLock(img.id) },
+                    onCrop = {
+                        callbacks.setCroppingImage(img)
+                    },
+                    onBringForward = { callbacks.stepImageZIndex(img.id, true) },
+                    onBringBackward = { callbacks.stepImageZIndex(img.id, false) },
+                    onDelete = { callbacks.deleteImageById(img.id) },
+                    isSelectionEnabled = !img.isLocked || activeTool == NoteTool.IMAGE || activeTool == NoteTool.LASSO,
+                    showInlinePill = false,
+                    livePillState = imagePillLiveState,
+                    modifier = Modifier.zIndex(if (img.isLocked) 0f else img.zIndex)
+                )
+            }
+        }
+    }
+
+    callbacks.getCroppingImage()?.let { targetImg ->
+        FreehandImageCropDialog(
+            sourceBitmap = targetImg.bitmap,
+            onDismiss = { callbacks.setCroppingImage(null) },
+            onCropApplied = { cropResult ->
+                val idx = state.imageElements.indexOfFirst { it.id == targetImg.id }
+                if (idx != -1) {
+                    state.pushUndoSnapshot()
+                    val newX = targetImg.x + targetImg.width * cropResult.offsetXRatio
+                    val newY = targetImg.y + targetImg.height * cropResult.offsetYRatio
+                    val newW = (targetImg.width * cropResult.widthRatio).coerceAtLeast(48f)
+                    val newH = (targetImg.height * cropResult.heightRatio).coerceAtLeast(48f)
+                    state.imageElements[idx] = ImageElement(
+                        id = UUID.randomUUID().toString(),
+                        x = newX,
+                        y = newY,
+                        bitmap = cropResult.croppedBitmap,
+                        width = newW,
+                        height = newH,
+                        isSelected = true,
+                        isLocked = false,
+                        rotationDegrees = targetImg.rotationDegrees,
+                        zIndex = targetImg.zIndex
+                    )
+                    state.saveActivePageData(immediate = true)
+                }
+                callbacks.setCroppingImage(null)
+            }
+        )
+    }
+
+    // Interactive Modules Layer (Live widgets such as Graph + Auto-Sliders)
+    state.interactiveModules.forEachIndexed { index, mod ->
+        key(mod.id) {
+            val isVisible = mod.isSelected || (
+                mod.x + mod.width >= cullingBounds[0] && mod.x <= cullingBounds[2] &&
+                mod.y + mod.height >= cullingBounds[1] && mod.y <= cullingBounds[3]
+            )
+            if (isVisible) {
+                when (mod.moduleType) {
+                    InteractiveModuleType.EMBEDDED_LINK -> {
+                        com.lernspace.app.ui.workspace.components.EmbeddedLinkModule(
+                            module = mod,
+                            isDarkTheme = state.isDarkPaper,
+                            scaleProvider = { state.scale },
+                            panXProvider = { state.panX },
+                            panYProvider = { state.panY },
+                            onCommitMove = { newWorldX, newWorldY ->
+                                val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                if (idx != -1) {
+                                    state.pushUndoSnapshot()
+                                    state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                        x = newWorldX,
+                                        y = newWorldY
+                                    )
+                                    state.saveActivePageData(immediate = true)
+                                }
+                            },
+                            onCommitResize = { newWorldW, newWorldH ->
+                                val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                if (idx != -1) {
+                                    state.pushUndoSnapshot()
+                                    state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                        width = newWorldW,
+                                        height = newWorldH
+                                    )
+                                    state.saveActivePageData(immediate = true)
+                                }
+                            },
+                            onSelect = {
+                                state.deselectAll()
+                                val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                if (idx != -1) {
+                                    state.interactiveModules[idx] = state.interactiveModules[idx].copy(isSelected = true)
+                                }
+                            },
+                            onToggleLock = {
+                                val idx = state.interactiveModules.indexOfFirst { it.id == mod.id }
+                                if (idx != -1) {
+                                    state.pushUndoSnapshot()
+                                    val nowLocked = !state.interactiveModules[idx].isLocked
+                                    state.interactiveModules[idx] = state.interactiveModules[idx].copy(
+                                        isLocked = nowLocked,
+                                        isSelected = !nowLocked
+                                    )
+                                    state.saveActivePageData(immediate = true)
+                                }
+                            },
+                            onDelete = {
+                                state.pushUndoSnapshot()
+                                state.interactiveModules.remove(mod)
+                                state.saveActivePageData(immediate = true)
+                            },
+                            onOpenInBrowser = callbacks.onOpenInBrowser,
+                            modifier = Modifier.zIndex(if (mod.isSelected) 16.5f else 16.2f)
+                        )
+                    }
+                    InteractiveModuleType.GRAPH_SLIDER -> {
+                        InteractiveGraphModule(
+                    module = mod,
+                    isDarkTheme = state.isDarkPaper,
+                    scaleProvider = { state.scale },
+                    panXProvider = { state.panX },
+                    panYProvider = { state.panY },
+                    onCommitMove = { newWorldX, newWorldY ->
+                        if (index < state.interactiveModules.size) {
+                            state.pushUndoSnapshot()
+                            state.interactiveModules[index] = state.interactiveModules[index].copy(
+                                x = newWorldX,
+                                y = newWorldY
+                            )
+                            state.saveActivePageData(immediate = true)
+                        }
+                    },
+                    onCommitResize = { newWorldW, newWorldH ->
+                        if (index < state.interactiveModules.size) {
+                            state.pushUndoSnapshot()
+                            state.interactiveModules[index] = state.interactiveModules[index].copy(
+                                width = newWorldW,
+                                height = newWorldH
+                            )
+                            state.saveActivePageData(immediate = true)
+                        }
+                    },
+                    onUpdateModuleState = { eq, params ->
+                        if (index < state.interactiveModules.size) {
+                            state.interactiveModules[index] = state.interactiveModules[index].copy(
+                                equation = eq,
+                                parameters = params
+                            )
+                            state.saveActivePageData()
+                        }
+                    },
+                    onSelect = {
+                        state.deselectAll()
+                        if (index < state.interactiveModules.size) {
+                            state.interactiveModules[index] = state.interactiveModules[index].copy(isSelected = true)
+                        }
+                    },
+                    onToggleLock = {
+                        if (index < state.interactiveModules.size) {
+                            state.pushUndoSnapshot()
+                            val nowLocked = !state.interactiveModules[index].isLocked
+                            state.interactiveModules[index] = state.interactiveModules[index].copy(
+                                isLocked = nowLocked,
+                                isSelected = !nowLocked
+                            )
+                            state.saveActivePageData(immediate = true)
+                        }
+                    },
+                    onDelete = {
+                        state.pushUndoSnapshot()
+                        state.interactiveModules.remove(mod)
+                        state.saveActivePageData(immediate = true)
+                    },
+                    modifier = Modifier.zIndex(if (mod.isSelected) 12f else 5f)
+                )
+                    }
+                }
+            }
+        }
+    }
+
+    // Inking Layer (AndroidX Ink Native Vector Tessellation - Strictly clipped)
+    DrawingSurface(
+        strokes = state.strokes,
+        canvasStrokeRenderer = state.canvasStrokeRenderer,
+        currentBrush = currentBrush,
+        onGetNextBrush = { currentBrush },
+        onStrokesFinished = { newStrokes ->
+            handleFinishedCanvasStrokes(
+                newStrokes = newStrokes,
+                lastTransformTime = lastTransformTimeProvider(),
+                rulerState = rulerState,
+                activeTool = activeTool,
+                state = state,
+                density = density,
+                view = view,
+                audioRecordingElapsedMsProvider = audioRecordingElapsedMsProvider,
+                triggerAutoMathCheck = callbacks.triggerAutoMathCheck
+            )
+        },
+        isEraserMode = activeTool == NoteTool.ERASER && isActive,
+        isDarkPaper = state.isDarkPaper,
+        isDrawingEnabled = isActive && !isReadOnlyMode && state.lassoSelection == null && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
+        isFingerDrawingEnabled = isFingerDrawing,
+        transformGeneration = transformGeneration,
+        eraserRadiusPx = AppSettingsManager.eraserRadius,
+        scaleProvider = { state.scale },
+        panXProvider = { state.panX },
+        panYProvider = { state.panY },
+        onEraseStart = { state.beginUndoTransaction() },
+        onErase = { worldX, worldY -> state.eraseNear(worldX, worldY, AppSettingsManager.eraserRadius, AppSettingsManager.eraserMode) },
+        onEraseEnd = {
+            state.commitUndoTransactionIfChanged()
+            state.saveActivePageData()
+            if (AppSettingsManager.autoSelectPenAfterErase && activeTool == NoteTool.ERASER) {
+                callbacks.onAutoSelectPen()
+            }
+        },
+        hiddenStrokes = lassoState.hiddenStrokes,
+        movingStrokes = lassoState.movingStrokes,
+        movingOffsetProvider = { lassoState.dragOffset },
+        movingScaleProvider = { lassoState.scaleFactor },
+        movingPivotProvider = { lassoState.scalePivot },
+        movingRotationDegProvider = { lassoState.rotationDeg },
+        isAudioSyncActive = isAudioPlaybackHighlightActive,
+        audioPlaybackPosMsProvider = { audioPlaybackPositionMsProvider().toLong() },
+        strokeAudioTimestamps = state.strokeAudioTimestamps,
+        strokeLineStyles = state.strokeLineStyles,
+        modifier = Modifier.fillMaxSize().clipToBounds().zIndex(1f)
+    )
+
+    // Search Highlight Overlay (marks exact handwriting / text box locations)
+    if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
+        androidx.compose.foundation.Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .zIndex(3f)
+        ) {
+            state.searchHighlightBoxes.forEachIndexed { idx, seg ->
+                val left = state.panX + seg.minX * state.scale
+                val top = state.panY + seg.minY * state.scale
+                val width = ((seg.maxX - seg.minX) * state.scale).coerceAtLeast(24f)
+                val height = ((seg.maxY - seg.minY) * state.scale).coerceAtLeast(20f)
+                val isFocused = idx == state.searchHighlightActiveIndex
+                drawRoundRect(
+                    color = if (isFocused) Color(0xFFFACC15).copy(alpha = 0.44f) else Color(0xFFFDE047).copy(alpha = 0.28f),
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(width, height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                )
+                drawRoundRect(
+                    color = if (isFocused) Color(0xFFEA580C) else Color(0xFFEAB308),
+                    topLeft = Offset(left, top),
+                    size = androidx.compose.ui.geometry.Size(width, height),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(
+                        width = if (isFocused) 2.5.dp.toPx() else 1.5.dp.toPx()
+                    )
+                )
+            }
+        }
+    }
+
+    // Socratic Red Pen Markup Overlay (non-blocking highlights & wavy red-pen underlines)
+    val activeRedPenForPage = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
+    if (activeRedPenForPage != null) {
+        RedPenMarkupLayer(
+            session = activeRedPenForPage,
+            scaleProvider = { state.scale },
+            panXProvider = { state.panX },
+            panYProvider = { state.panY },
+            modifier = Modifier.zIndex(3.5f)
+        )
+    }
+
+    if (state.isLoadingFromDisk) {
+        Box(
+            modifier = Modifier.fillMaxSize().zIndex(20f),
+            contentAlignment = Alignment.Center
+        ) {
             Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = Color(0xFF0F172A).copy(alpha = 0.94f),
-                shadowElevation = 6.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 18.dp)
-                    .zIndex(22f)
+                shape = RoundedCornerShape(16.dp),
+                color = if (state.isDarkPaper) Color(0xE61E293B) else Color(0xF2FFFFFF),
+                shadowElevation = 6.dp
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        strokeWidth = 2.5.dp,
+                        color = AccentBlue
+                    )
+                    Text(
+                        text = "Memuat catatan...",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (state.isDarkPaper) Color.White else LernspaceDark
+                    )
+                }
+            }
+        }
+    }
+
+    // Locked Image Unlock Badges (Floating on top of Inking Layer so user can tap lock to unlock from ANY tool!)
+    state.imageElements.forEachIndexed { index, img ->
+        if (img.isLocked && !img.isSelected) {
+            key("locked-badge-${img.id}") {
+                LockedImageBadge(
+                    image = img,
+                    scaleProvider = { state.scale },
+                    panXProvider = { state.panX },
+                    panYProvider = { state.panY },
+                    isDarkTheme = state.isDarkPaper,
+                    onUnlock = {
+                        state.pushUndoSnapshot()
+                        state.deselectAll()
+                        state.imageElements[index] = state.imageElements[index].copy(
+                            isLocked = false,
+                            isSelected = true
+                        )
+                        AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                        state.saveActivePageData()
+                        android.widget.Toast.makeText(context, "Kunci posisi dibuka", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    modifier = Modifier.zIndex(17.5f)
+                )
+            }
+        }
+    }
+
+    // Shape Tool Drawing & Live Preview Layer (Strictly clipped)
+    if (activeTool == NoteTool.SHAPE && isActive) {
+        val isConnectorTool = selectedShapeType == GeometricShapeType.ARROW
+        val canvasAnchors by remember(state, isConnectorTool) {
+            derivedStateOf {
+                if (isConnectorTool) {
+                    ShapeRecognizer.extractCanvasAnchors(
+                        strokes = state.strokes,
+                        textBoxes = state.textBoxes,
+                        imageElements = state.imageElements
+                    )
+                } else emptyList()
+            }
+        }
+        var snappedStartAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
+        var snappedEndAnchor by remember { mutableStateOf<ShapeAnchorPoint?>(null) }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .pointerInput(state.note.id, selectedShapeType, currentBrush, isFingerDrawing, canvasAnchors) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
+                        if (!isAllowed) {
+                            return@awaitEachGesture
+                        }
+
+                        val snapRadius = 42f / state.scale.coerceAtLeast(0.25f)
+                        val rawStart = Offset((down.position.x - state.panX) / state.scale, (down.position.y - state.panY) / state.scale)
+                        val startHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawStart, canvasAnchors, snapRadius) else null
+                        snappedStartAnchor = startHit
+                        snappedEndAnchor = null
+                        val worldStart = startHit?.position ?: rawStart
+                        state.shapeDrawStart = worldStart
+                        state.shapeDrawCurrent = worldStart
+
+                        drag(down.id) { change ->
+                            val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
+                            if (isChangeAllowed) {
+                                change.consume()
+                                val rawCur = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
+                                val endHit = if (isConnectorTool) ShapeRecognizer.findNearestAnchor(rawCur, canvasAnchors, snapRadius) else null
+                                snappedEndAnchor = endHit
+                                state.shapeDrawCurrent = endHit?.position ?: rawCur
+                            }
+                        }
+
+                        val start = state.shapeDrawStart
+                        val end = state.shapeDrawCurrent
+                        if (start != null && end != null && (end - start).getDistance() > 15f) {
+                            val newStroke = if (isConnectorTool) {
+                                ShapeRecognizer.generateConnectorStroke(
+                                    start = start,
+                                    end = end,
+                                    lineType = AppSettingsManager.connectorLineType,
+                                    startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                                    endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                                    startNormal = snappedStartAnchor?.normal,
+                                    endNormal = snappedEndAnchor?.normal,
+                                    brush = currentBrush
+                                )
+                            } else {
+                                ShapeRecognizer.generateGeometricShape(
+                                    type = selectedShapeType,
+                                    start = start,
+                                    end = end,
+                                    brush = currentBrush
+                                )
+                            }
+                            val recTs = audioRecordingElapsedMsProvider()
+                            if (recTs >= 0L) {
+                                state.strokeAudioTimestamps[newStroke] = recTs
+                            }
+                            state.pushUndoSnapshot()
+                            if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
+                                state.strokeLineStyles[newStroke] = AppSettingsManager.penStrokeStyle
+                            }
+                            state.strokes.add(newStroke)
+                            if (isConnectorTool) {
+                                state.connectorBindings.add(
+                                    ConnectorBinding(
+                                        connectorStroke = newStroke,
+                                        lineType = AppSettingsManager.connectorLineType,
+                                        startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                                        endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                                        startAnchor = snappedStartAnchor,
+                                        endAnchor = snappedEndAnchor,
+                                        startFreePoint = start,
+                                        endFreePoint = end
+                                    )
+                                )
+                            }
+                            state.saveActivePageData()
+                        }
+                        state.shapeDrawStart = null
+                        state.shapeDrawCurrent = null
+                        snappedStartAnchor = null
+                        snappedEndAnchor = null
+                    }
+                }
+        )
+
+        // Live Preview Canvas (+ Box Anchor Points when Connector tool is active)
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            clipRect(0f, 0f, size.width, size.height) {
+                if (isConnectorTool && canvasAnchors.isNotEmpty()) {
+                    val dotR = 4.5.dp.toPx()
+                    val activeR = 7.5.dp.toPx()
+                    for (a in canvasAnchors) {
+                        val isMoving = a.targetStroke != null && lassoState.movingStrokes.any { it === a.targetStroke }
+                        val worldPos = if (isMoving) a.position + lassoState.dragOffset else a.position
+                        val ax = worldPos.x * state.scale + state.panX
+                        val ay = worldPos.y * state.scale + state.panY
+                        if (ax < -24f || ax > size.width + 24f || ay < -24f || ay > size.height + 24f) continue
+                        val isSnapped = a == snappedStartAnchor || a == snappedEndAnchor
+                        if (isSnapped) {
+                            drawCircle(color = AccentBlue.copy(alpha = 0.28f), radius = activeR * 1.45f, center = Offset(ax, ay))
+                            drawCircle(color = AccentBlue, radius = activeR * 0.7f, center = Offset(ax, ay))
+                        } else {
+                            drawCircle(color = Color.White, radius = dotR, center = Offset(ax, ay))
+                            drawCircle(color = AccentBlue.copy(alpha = 0.7f), radius = dotR, center = Offset(ax, ay), style = DrawStroke(width = 1.5.dp.toPx()))
+                        }
+                    }
+                }
+
+                val start = state.shapeDrawStart
+                val end = state.shapeDrawCurrent
+                if (start != null && end != null) {
+                    val sX = start.x * state.scale + state.panX
+                    val sY = start.y * state.scale + state.panY
+                    val eX = end.x * state.scale + state.panX
+                    val eY = end.y * state.scale + state.panY
+
+                    val minX = minOf(sX, eX)
+                    val maxX = maxOf(sX, eX)
+                    val minY = minOf(sY, eY)
+                    val maxY = maxOf(sY, eY)
+                    val w = maxOf(10f, maxX - minX)
+                    val h = maxOf(10f, maxY - minY)
+                    val strokeW = selectedThickness * state.scale
+                    val shapePreviewColor = if (state.isDarkPaper && (selectedColor == Color.Black || selectedColor == Color(0xFF0F172A) || selectedColor == Color(0xFF191C1E))) Color(0xFFF8FAFC) else selectedColor
+
+                    when (selectedShapeType) {
+                        GeometricShapeType.LINE -> {
+                            drawLine(color = shapePreviewColor, start = Offset(sX, sY), end = Offset(eX, eY), strokeWidth = strokeW)
+                        }
+                        GeometricShapeType.RECTANGLE -> {
+                            drawRect(color = shapePreviewColor, topLeft = Offset(minX, minY), size = Size(w, h), style = DrawStroke(width = strokeW))
+                        }
+                        GeometricShapeType.CIRCLE -> {
+                            drawOval(color = shapePreviewColor, topLeft = Offset(minX, minY), size = Size(w, h), style = DrawStroke(width = strokeW))
+                        }
+                        GeometricShapeType.TRIANGLE -> {
+                            val path = Path().apply {
+                                moveTo((minX + maxX) / 2f, minY)
+                                lineTo(maxX, maxY)
+                                lineTo(minX, maxY)
+                                close()
+                            }
+                            drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
+                        }
+                        GeometricShapeType.ARROW -> {
+                            val worldPts = ShapeRecognizer.buildConnectorPathPoints(
+                                start = start,
+                                end = end,
+                                lineType = AppSettingsManager.connectorLineType,
+                                startNormal = snappedStartAnchor?.normal,
+                                endNormal = snappedEndAnchor?.normal
+                            )
+                            if (worldPts.size >= 2) {
+                                val path = Path().apply {
+                                    val first = worldPts.first()
+                                    moveTo(first.x * state.scale + state.panX, first.y * state.scale + state.panY)
+                                    for (i in 1 until worldPts.size) {
+                                        val p = worldPts[i]
+                                        lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
+                                    }
+                                }
+                                drawPath(path = path, color = shapePreviewColor, style = DrawStroke(width = strokeW))
+
+                                val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
+                                val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
+                                val headAngle = Math.toRadians(32.0).toFloat()
+
+                                fun drawPreviewEndpoint(tipWorld: Offset, prevWorld: Offset, ep: ConnectorEndpoint) {
+                                    val tx = tipWorld.x * state.scale + state.panX
+                                    val ty = tipWorld.y * state.scale + state.panY
+                                    val px = prevWorld.x * state.scale + state.panX
+                                    val py = prevWorld.y * state.scale + state.panY
+                                    when (ep) {
+                                        ConnectorEndpoint.NONE -> Unit
+                                        ConnectorEndpoint.ARROW -> {
+                                            val angle = kotlin.math.atan2(ty - py, tx - px)
+                                            drawLine(
+                                                color = shapePreviewColor,
+                                                start = Offset(tx, ty),
+                                                end = Offset(tx - headLen * kotlin.math.cos(angle - headAngle), ty - headLen * kotlin.math.sin(angle - headAngle)),
+                                                strokeWidth = strokeW
+                                            )
+                                            drawLine(
+                                                color = shapePreviewColor,
+                                                start = Offset(tx, ty),
+                                                end = Offset(tx - headLen * kotlin.math.cos(angle + headAngle), ty - headLen * kotlin.math.sin(angle + headAngle)),
+                                                strokeWidth = strokeW
+                                            )
+                                        }
+                                        ConnectorEndpoint.DOT -> {
+                                            drawCircle(
+                                                color = shapePreviewColor,
+                                                radius = maxOf(5f * state.scale, strokeW * 1.2f),
+                                                center = Offset(tx, ty)
+                                            )
+                                        }
+                                    }
+                                }
+                                drawPreviewEndpoint(worldPts.first(), worldPts[1], AppSettingsManager.connectorStartEndpoint)
+                                drawPreviewEndpoint(worldPts.last(), worldPts[worldPts.size - 2], AppSettingsManager.connectorEndEndpoint)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Placed Draggable Text Boxes Layer (Rendered inside pane with viewport culling)
+    state.textBoxes.forEachIndexed { index, boxElement ->
+        key(boxElement.id) {
+            val rotPad = if (boxElement.rotationDegrees != 0f) maxOf(boxElement.width, boxElement.height) * 0.25f else 0f
+            val isVisible = boxElement.isSelected || (
+                boxElement.x + boxElement.width + rotPad >= cullingBounds[0] && boxElement.x - rotPad <= cullingBounds[2] &&
+                boxElement.y + boxElement.height + rotPad >= cullingBounds[1] && boxElement.y - rotPad <= cullingBounds[3]
+            )
+            if (isVisible) {
+                DraggableTextBox(
+                    box = boxElement,
+                    scaleProvider = { state.scale },
+                    panXProvider = { state.panX },
+                    panYProvider = { state.panY },
+                    liveLassoTransformProvider = {
+                        val sel = state.lassoSelection
+                        if (sel != null && sel.selectedTextBoxes.any { it.id == boxElement.id }) {
+                            com.lernspace.app.ui.workspace.components.LiveLassoTransform(
+                                lassoState.dragOffset,
+                                lassoState.scaleFactor,
+                                lassoState.rotationDeg,
+                                lassoState.scalePivot
+                            )
+                        } else null
+                    },
+                    isDarkPaper = state.isDarkPaper,
+                    onCommitMove = { newWorldX, newWorldY ->
+                        val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                        if (idx != -1) {
+                            state.pushUndoSnapshot()
+                            state.textBoxes[idx] = state.textBoxes[idx].copy(x = newWorldX, y = newWorldY)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onCommitResize = { newWorldW, newWorldH ->
+                        val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                        if (idx != -1) {
+                            state.pushUndoSnapshot()
+                            state.textBoxes[idx] = state.textBoxes[idx].copy(width = newWorldW, height = newWorldH)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onCommitRotate = { newRotationDeg ->
+                        val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                        if (idx != -1) {
+                            state.pushUndoSnapshot()
+                            state.textBoxes[idx] = state.textBoxes[idx].copy(rotationDegrees = newRotationDeg)
+                            state.saveActivePageData()
+                        }
+                    },
+                    onTextChange = { newText ->
+                        val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                        if (idx != -1) {
+                            state.textBoxes[idx] = state.textBoxes[idx].copy(text = newText)
+                        }
+                    },
+                    onStickyColorChange = { newColorArgb -> callbacks.updateTextBoxStickyColor(boxElement.id, newColorArgb) },
+                    onBringForward = { callbacks.stepTextBoxZIndex(boxElement.id, true) },
+                    onBringBackward = { callbacks.stepTextBoxZIndex(boxElement.id, false) },
+                    onSelect = {
+                        state.deselectAll()
+                        val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
+                        if (idx != -1) {
+                            state.textBoxes[idx] = state.textBoxes[idx].copy(isSelected = true)
+                        }
+                        AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                    },
+                    onDelete = { callbacks.deleteTextBoxById(boxElement.id) },
+                    showInlinePill = false,
+                    livePillState = textBoxPillLiveState,
+                    modifier = Modifier.zIndex(boxElement.zIndex)
+                )
+            }
+        }
+    }
+
+    // Lasso Tool Selection & Manipulation Layer (Strictly clipped - Top-most layer)
+    if ((activeTool == NoteTool.LASSO || state.lassoSelection != null) && isActive) {
+        NotePaneLassoLayer(
+            state = state,
+            activeTool = activeTool,
+            viewportSize = viewportSize,
+            isFingerDrawing = isFingerDrawing,
+            lassoState = lassoState,
+            rebindAndRegenerateConnectors = rebindAndRegenerateConnectors,
+            trySelectDiagramElement = callbacks.trySelectDiagramElement,
+            triggerLassoAi = callbacks.triggerLassoAi,
+            triggerRedPenCheck = callbacks.triggerRedPenCheck,
+            onShowSaveElementDialog = callbacks.onShowSaveElementDialog,
+            onResetLassoAiCustomPrompt = callbacks.onResetLassoAiCustomPrompt,
+            onOpenGraph = callbacks.onOpenGraph,
+            onOpen3DLab = callbacks.onOpen3DLab
+        )
+    }
+
+    val activeSelShape = callbacks.getSelectedShapeStroke()?.takeIf { st -> state.strokes.any { it === st } }
+    val activeSelShapeBounds = activeSelShape?.let { ShapeRecognizer.getStrokeBounds(it) }
+    if (isActive && activeSelShape != null && activeSelShapeBounds != null) {
+        val allAnchors by remember(state, activeSelShape) {
+            derivedStateOf {
+                ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+            }
+        }
+        com.lernspace.app.ui.workspace.components.DiagramShapeSelectionOverlay(
+            shapeStroke = activeSelShape,
+            shapeBounds = activeSelShapeBounds,
+            scale = state.scale,
+            panX = state.panX,
+            panY = state.panY,
+            allCanvasAnchors = allAnchors,
+            connectorBindings = state.connectorBindings,
+            onMoveShapeLive = { dragOff ->
+                val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                hidden.add(activeSelShape)
+                state.connectorBindings.forEach { b ->
+                    if (b.startAnchor?.targetStroke === activeSelShape || b.endAnchor?.targetStroke === activeSelShape) {
+                        hidden.add(b.connectorStroke)
+                    }
+                }
+                lassoState.hiddenStrokes = hidden
+                lassoState.movingStrokes = listOf(activeSelShape)
+                lassoState.dragOffset = dragOff
+            },
+            onCommitMoveShape = { finalOff ->
+                if (finalOff != Offset.Zero) {
+                    state.pushUndoSnapshot()
+                    val translated = ShapeRecognizer.translateStroke(activeSelShape, finalOff.x, finalOff.y)
+                    val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                    if (idx != -1) {
+                        state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[translated] = it }
+                        state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[translated] = it }
+                        state.strokes[idx] = translated
+                        val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, translated) }
+                        rebindAndRegenerateConnectors(remap, 0f, 0f)
+                        callbacks.setSelectedShapeStroke(translated)
+                        state.saveActivePageData()
+                    }
+                }
+                lassoState.hiddenStrokes = emptySet()
+                lassoState.movingStrokes = emptyList()
+                lassoState.dragOffset = Offset.Zero
+            },
+            onCommitResizeShape = { factor, pivot ->
+                if (kotlin.math.abs(factor - 1f) > 0.01f) {
+                    state.pushUndoSnapshot()
+                    val scaled = ShapeRecognizer.scaleStroke(activeSelShape, factor, pivot, scaleBrushSize = false)
+                    val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                    if (idx != -1) {
+                        state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[scaled] = it }
+                        state.strokeAudioTimestamps[activeSelShape]?.let { state.strokeAudioTimestamps[scaled] = it }
+                        state.strokes[idx] = scaled
+                        val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, scaled) }
+                        rebindAndRegenerateConnectors(remap, 0f, 0f)
+                        callbacks.setSelectedShapeStroke(scaled)
+                        state.saveActivePageData()
+                    }
+                }
+            },
+            onStartConnectorDrag = {},
+            onCreateConnectorFromAnchor = { startAnchor, endPoint, endAnchor ->
+                val newConn = ShapeRecognizer.generateConnectorStroke(
+                    start = startAnchor.position,
+                    end = endPoint,
+                    lineType = AppSettingsManager.connectorLineType,
+                    startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                    endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                    startNormal = startAnchor.normal,
+                    endNormal = endAnchor?.normal,
+                    brush = activeSelShape.brush
+                )
+                state.pushUndoSnapshot()
+                if (AppSettingsManager.penStrokeStyle != PenStrokeStyle.SOLID) {
+                    state.strokeLineStyles[newConn] = AppSettingsManager.penStrokeStyle
+                }
+                state.strokes.add(newConn)
+                state.connectorBindings.add(
+                    ConnectorBinding(
+                        connectorStroke = newConn,
+                        lineType = AppSettingsManager.connectorLineType,
+                        startEndpoint = AppSettingsManager.connectorStartEndpoint,
+                        endEndpoint = AppSettingsManager.connectorEndEndpoint,
+                        startAnchor = startAnchor,
+                        endAnchor = endAnchor,
+                        startFreePoint = startAnchor.position,
+                        endFreePoint = endPoint
+                    )
+                )
+                state.saveActivePageData()
+            },
+            onAddTextInsideShape = { bounds ->
+                state.pushUndoSnapshot()
+                state.deselectAll()
+                callbacks.setSelectedShapeStroke(null)
+                val tbW = (bounds.width * 0.85f).coerceAtLeast(160f)
+                val tbH = (bounds.height * 0.6f).coerceAtLeast(80f)
+                val newTb = TextBoxElement(
+                    x = bounds.center.x - tbW * 0.5f,
+                    y = bounds.center.y - tbH * 0.5f,
+                    width = tbW,
+                    height = tbH,
+                    text = "",
+                    isSelected = true
+                )
+                state.textBoxes.add(newTb)
+                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                state.saveActivePageData()
+            },
+            onDuplicateShape = {
+                state.pushUndoSnapshot()
+                val dup = ShapeRecognizer.translateStroke(activeSelShape, 40f, 40f)
+                state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[dup] = it }
+                state.strokes.add(dup)
+                callbacks.setSelectedShapeStroke(dup)
+                state.saveActivePageData()
+            },
+            onChangeShapeThickness = { newThickness ->
+                val oldBrush = activeSelShape.brush
+                val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
+                    family = oldBrush.family,
+                    colorIntArgb = oldBrush.colorIntArgb,
+                    size = newThickness,
+                    epsilon = oldBrush.epsilon
+                )
+                val pts = ShapeRecognizer.extractPoints(activeSelShape)
+                if (pts.isNotEmpty()) {
+                    state.pushUndoSnapshot()
+                    val updated = ShapeRecognizer.createStrokeFromPoints(pts, newBrush)
+                    val idx = state.strokes.indexOfFirst { it === activeSelShape }
+                    if (idx != -1) {
+                        state.strokeLineStyles[activeSelShape]?.let { state.strokeLineStyles[updated] = it }
+                        state.strokes[idx] = updated
+                        val remap = java.util.IdentityHashMap<Stroke, Stroke>().apply { put(activeSelShape, updated) }
+                        rebindAndRegenerateConnectors(remap, 0f, 0f)
+                        callbacks.setSelectedShapeStroke(updated)
+                        state.saveActivePageData()
+                    }
+                }
+            },
+            onDeleteShape = {
+                state.pushUndoSnapshot()
+                state.strokes.removeAll { it === activeSelShape }
+                for (bi in state.connectorBindings.indices) {
+                    val b = state.connectorBindings[bi]
+                    val detachStart = b.startAnchor?.targetStroke === activeSelShape
+                    val detachEnd = b.endAnchor?.targetStroke === activeSelShape
+                    if (detachStart || detachEnd) {
+                        state.connectorBindings[bi] = b.copy(
+                            startAnchor = if (detachStart) null else b.startAnchor,
+                            startFreePoint = if (detachStart) b.startAnchor!!.position else b.startFreePoint,
+                            endAnchor = if (detachEnd) null else b.endAnchor,
+                            endFreePoint = if (detachEnd) b.endAnchor!!.position else b.endFreePoint
+                        )
+                    }
+                }
+                callbacks.setSelectedShapeStroke(null)
+                state.saveActivePageData()
+            },
+            modifier = Modifier.zIndex(16.8f)
+        )
+    }
+
+    val activeSelConn = callbacks.getSelectedConnectorBinding()?.takeIf { b -> state.strokes.any { it === b.connectorStroke } }
+    if (isActive && activeSelConn != null) {
+        val connAnchors by remember(state, activeSelConn) {
+            derivedStateOf {
+                ShapeRecognizer.extractCanvasAnchors(state.strokes, state.textBoxes, state.imageElements)
+            }
+        }
+        com.lernspace.app.ui.workspace.components.DiagramConnectorSelectionOverlay(
+            binding = activeSelConn,
+            scale = state.scale,
+            panX = state.panX,
+            panY = state.panY,
+            allCanvasAnchors = connAnchors,
+            onEndpointDragStateChanged = { isDragging ->
+                lassoState.hiddenStrokes = if (isDragging) {
+                    java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>()).apply {
+                        add(activeSelConn.connectorStroke)
+                    }
+                } else {
+                    emptySet()
+                }
+            },
+            onCommitMoveEndpoint = { isStart, newFreePt, newAnchor ->
+                val newStartAnchor = if (isStart) newAnchor else activeSelConn.startAnchor
+                val newEndAnchor = if (!isStart) newAnchor else activeSelConn.endAnchor
+                val newStartFree = if (isStart) newFreePt else activeSelConn.startFreePoint
+                val newEndFree = if (!isStart) newFreePt else activeSelConn.endFreePoint
+                val pStart = newStartAnchor?.position ?: newStartFree
+                val pEnd = newEndAnchor?.position ?: newEndFree
+                val newConn = ShapeRecognizer.generateConnectorStroke(
+                    start = pStart,
+                    end = pEnd,
+                    lineType = activeSelConn.lineType,
+                    startEndpoint = activeSelConn.startEndpoint,
+                    endEndpoint = activeSelConn.endEndpoint,
+                    startNormal = newStartAnchor?.normal,
+                    endNormal = newEndAnchor?.normal,
+                    brush = activeSelConn.connectorStroke.brush
+                )
+                state.pushUndoSnapshot()
+                val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
+                if (idx != -1) {
+                    state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
+                    state.strokeAudioTimestamps[activeSelConn.connectorStroke]?.let { state.strokeAudioTimestamps[newConn] = it }
+                    state.strokes[idx] = newConn
+                }
+                val updatedBinding = activeSelConn.copy(
+                    connectorStroke = newConn,
+                    startAnchor = newStartAnchor,
+                    endAnchor = newEndAnchor,
+                    startFreePoint = pStart,
+                    endFreePoint = pEnd
+                )
+                val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
+                if (bIdx != -1) {
+                    state.connectorBindings[bIdx] = updatedBinding
+                }
+                callbacks.setSelectedConnectorBinding(updatedBinding)
+                state.saveActivePageData()
+            },
+            onUpdateConnector = { newLt, newStartEp, newEndEp, newThickness ->
+                val oldBrush = activeSelConn.connectorStroke.brush
+                val newBrush = androidx.ink.brush.Brush.createWithColorIntArgb(
+                    family = oldBrush.family,
+                    colorIntArgb = oldBrush.colorIntArgb,
+                    size = newThickness,
+                    epsilon = oldBrush.epsilon
+                )
+                val pStart = activeSelConn.startAnchor?.position ?: activeSelConn.startFreePoint
+                val pEnd = activeSelConn.endAnchor?.position ?: activeSelConn.endFreePoint
+                val newConn = ShapeRecognizer.generateConnectorStroke(
+                    start = pStart,
+                    end = pEnd,
+                    lineType = newLt,
+                    startEndpoint = newStartEp,
+                    endEndpoint = newEndEp,
+                    startNormal = activeSelConn.startAnchor?.normal,
+                    endNormal = activeSelConn.endAnchor?.normal,
+                    brush = newBrush
+                )
+                state.pushUndoSnapshot()
+                val idx = state.strokes.indexOfFirst { it === activeSelConn.connectorStroke }
+                if (idx != -1) {
+                    state.strokeLineStyles[activeSelConn.connectorStroke]?.let { state.strokeLineStyles[newConn] = it }
+                    state.strokes[idx] = newConn
+                }
+                val updatedBinding = activeSelConn.copy(
+                    connectorStroke = newConn,
+                    lineType = newLt,
+                    startEndpoint = newStartEp,
+                    endEndpoint = newEndEp
+                )
+                val bIdx = state.connectorBindings.indexOfFirst { it === activeSelConn }
+                if (bIdx != -1) {
+                    state.connectorBindings[bIdx] = updatedBinding
+                }
+                callbacks.setSelectedConnectorBinding(updatedBinding)
+                state.saveActivePageData()
+            },
+            onDeleteConnector = {
+                state.pushUndoSnapshot()
+                state.strokes.removeAll { it === activeSelConn.connectorStroke }
+                state.connectorBindings.removeAll { it === activeSelConn }
+                callbacks.setSelectedConnectorBinding(null)
+                state.saveActivePageData()
+            },
+            modifier = Modifier.zIndex(16.8f)
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.NotePaneLassoLayer(
+    state: NotePaneState,
+    activeTool: NoteTool,
+    viewportSize: IntSize,
+    isFingerDrawing: Boolean,
+    lassoState: LassoTransformState,
+    rebindAndRegenerateConnectors: (Map<Stroke, Stroke>, Float, Float) -> Unit,
+    trySelectDiagramElement: (Offset) -> Boolean,
+    triggerLassoAi: (LassoSelectionState, String, LassoAiMode) -> Unit,
+    triggerRedPenCheck: (Rect, List<Stroke>?, List<TextBoxElement>?, List<ImageElement>?, LassoSelectionState?) -> Unit,
+    onShowSaveElementDialog: () -> Unit,
+    onResetLassoAiCustomPrompt: () -> Unit,
+    onOpenGraph: (String) -> Unit,
+    onOpen3DLab: (String?) -> Unit
+) {
+    val coroutineScope = rememberCoroutineScope()
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var lassoCommitJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+
+    val beginLassoMove: (LassoSelectionState) -> Unit = { sel ->
+        if (lassoCommitJob?.isActive == true) {
+            // Lanjutkan drag dari posisi visual yang sedang di-render MovingStrokesCache
+            lassoCommitJob?.cancel()
+            lassoCommitJob = null
+        } else {
+            state.beginUndoTransaction()
+            val hidden = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+            val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+            sel.selectedStrokes.forEach { selStrokeSet.add(it) }
+            val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+            val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
+
+            val stretchConnectors = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+            if (state.connectorBindings.isNotEmpty()) {
+                val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                state.strokes.forEach { activeStrokeSet.add(it) }
+                state.connectorBindings.removeAll { it.connectorStroke !in activeStrokeSet }
+                for (b in state.connectorBindings) {
+                    val startAttached = b.startAnchor?.let { a ->
+                        (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                            (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                            (a.targetImageId != null && a.targetImageId in selImgIds)
+                    } == true
+                    val endAttached = b.endAnchor?.let { a ->
+                        (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                            (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                            (a.targetImageId != null && a.targetImageId in selImgIds)
+                    } == true
+                    // If only one end is attached to the moving selection, stretch it live instead of moving rigidly
+                    if (startAttached xor endAttached) {
+                        stretchConnectors.add(b.connectorStroke)
+                        hidden.add(b.connectorStroke)
+                    }
+                }
+            }
+            if (sel.selectedStrokes.isNotEmpty()) {
+                hidden.addAll(sel.selectedStrokes)
+                lassoState.movingStrokes = sel.selectedStrokes.filter { it !in stretchConnectors }
+            }
+            lassoState.hiddenStrokes = hidden
+            lassoState.dragOffset = Offset.Zero
+        }
+    }
+    val applyLassoOffsetToItems: (LassoSelectionState, Float, Float) -> Unit = { sel, dx, dy ->
+        for (i in sel.selectedTextBoxes.indices) {
+            val b = sel.selectedTextBoxes[i]
+            val updated = b.copy(x = b.x + dx, y = b.y + dy)
+            sel.selectedTextBoxes[i] = updated
+            val idx = state.textBoxes.indexOfFirst { it.id == b.id }
+            if (idx != -1) state.textBoxes[idx] = updated
+        }
+        for (i in sel.selectedImages.indices) {
+            val im = sel.selectedImages[i]
+            val updated = im.copy(x = im.x + dx, y = im.y + dy)
+            sel.selectedImages[i] = updated
+            val idx = state.imageElements.indexOfFirst { it.id == im.id }
+            if (idx != -1) state.imageElements[idx] = updated
+        }
+    }
+    val commitLassoMove: (LassoSelectionState?) -> Unit = { sel ->
+        val totalDx = lassoState.dragOffset.x
+        val totalDy = lassoState.dragOffset.y
+        if (sel == null || (totalDx == 0f && totalDy == 0f)) {
+            lassoState.hiddenStrokes = emptySet()
+            lassoState.movingStrokes = emptyList()
+            lassoState.dragOffset = Offset.Zero
+            state.commitUndoTransactionIfChanged()
+            state.saveActivePageData()
+        } else if (sel.selectedStrokes.isEmpty()) {
+            Snapshot.withMutableSnapshot {
+                applyLassoOffsetToItems(sel, totalDx, totalDy)
+                rebindAndRegenerateConnectors(emptyMap(), 0f, 0f)
+                val latestSel = state.lassoSelection ?: sel
+                state.lassoSelection = latestSel.copy(
+                    bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
+                )
+                lassoState.hiddenStrokes = emptySet()
+                lassoState.movingStrokes = emptyList()
+                lassoState.dragOffset = Offset.Zero
+            }
+            state.commitUndoTransactionIfChanged()
+            state.saveActivePageData()
+        } else {
+            // Pertahankan lassoState.movingStrokes & lassoState.dragOffset di layar selama tessellation
+            // berjalan di background agar UI tidak freeze saat stylus diangkat.
+            val oldStrokes = sel.selectedStrokes.toList()
+            lassoCommitJob?.cancel()
+            lassoCommitJob = coroutineScope.launch {
+                val translatedStrokes = withContext(Dispatchers.Default) {
+                    ArrayList<Stroke>(oldStrokes.size).apply {
+                        for (i in oldStrokes.indices) {
+                            add(ShapeRecognizer.translateStroke(oldStrokes[i], totalDx, totalDy))
+                        }
+                    }
+                }
+                Snapshot.withMutableSnapshot {
+                    val indexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
+                    for (idx in state.strokes.indices) {
+                        indexMap[state.strokes[idx]] = idx
+                    }
+                    val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
+                    for (i in oldStrokes.indices) {
+                        val oldStroke = oldStrokes[i]
+                        val newStroke = translatedStrokes[i]
+                        strokeRemap[oldStroke] = newStroke
+                        state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
+                        state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
+                        val idxInMain = indexMap[oldStroke]
+                        if (idxInMain != null) {
+                            state.strokes[idxInMain] = newStroke
+                        }
+                        if (i < sel.selectedStrokes.size && sel.selectedStrokes[i] === oldStroke) {
+                            sel.selectedStrokes[i] = newStroke
+                        }
+                    }
+                    val latestSel = state.lassoSelection
+                    applyLassoOffsetToItems(latestSel ?: sel, totalDx, totalDy)
+                    rebindAndRegenerateConnectors(strokeRemap, totalDx, totalDy)
+                    if (latestSel != null) {
+                        state.lassoSelection = latestSel.copy(
+                            bounds = latestSel.bounds.translate(Offset(totalDx, totalDy))
+                        )
+                    }
+                    lassoState.hiddenStrokes = emptySet()
+                    lassoState.movingStrokes = emptyList()
+                    lassoState.dragOffset = Offset.Zero
+                }
+                lassoCommitJob = null
+                state.commitUndoTransactionIfChanged()
+                state.saveActivePageData()
+            }
+        }
+    }
+
+    LaunchedEffect(AppSettingsManager.lassoMode) {
+        lassoState.rectStart = null
+        lassoState.rectCurrent = null
+        state.currentLassoLoop.clear()
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .zIndex(16f)
+            .pointerInput(state.note.id, activeTool, AppSettingsManager.lassoMode, state.lassoSelection == null, isFingerDrawing) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (down.isConsumed) {
+                        return@awaitEachGesture
+                    }
+                    val screenPoint = down.position
+                    val worldPoint = Offset((screenPoint.x - state.panX) / state.scale, (screenPoint.y - state.panY) / state.scale)
+
+                    val curSel = state.lassoSelection
+                    if (curSel != null && !curSel.isEmpty) {
+                        val activeOff = lassoState.dragOffset
+                        val screenBounds = Rect(
+                            (curSel.bounds.left + activeOff.x) * state.scale + state.panX,
+                            (curSel.bounds.top + activeOff.y) * state.scale + state.panY,
+                            (curSel.bounds.right + activeOff.x) * state.scale + state.panX,
+                            (curSel.bounds.bottom + activeOff.y) * state.scale + state.panY
+                        )
+                        val handleHitRadius = 24f * density.density
+                        val corners = listOf(
+                            Offset(screenBounds.left, screenBounds.top),
+                            Offset(screenBounds.right, screenBounds.top),
+                            Offset(screenBounds.left, screenBounds.bottom),
+                            Offset(screenBounds.right, screenBounds.bottom),
+                            Offset(screenBounds.right + 30f * density.density, (screenBounds.top + screenBounds.bottom) * 0.5f)
+                        )
+                        val hitTransformHandle = corners.any { pt ->
+                            kotlin.math.hypot(
+                                (screenPoint.x - pt.x).toDouble(),
+                                (screenPoint.y - pt.y).toDouble()
+                            ).toFloat() <= handleHitRadius
+                        }
+                        if (hitTransformHandle) {
+                            return@awaitEachGesture
+                        }
+                        val hitBounds = screenBounds.inflate(24f)
+                        val isDragPointer = down.type == PointerType.Stylus || down.type == PointerType.Eraser || down.type == PointerType.Touch
+                        if (isDragPointer && hitBounds.contains(screenPoint)) {
+                            down.consume()
+                            beginLassoMove(curSel)
+
+                            try {
+                                drag(down.id) { change ->
+                                    val delta = change.positionChange()
+                                    change.consume()
+                                    val dx = delta.x / state.scale
+                                    val dy = delta.y / state.scale
+
+                                    if (dx != 0f || dy != 0f) {
+                                        lassoState.dragOffset += Offset(dx, dy)
+                                    }
+                                }
+                            } finally {
+                                commitLassoMove(state.lassoSelection ?: curSel)
+                            }
+                            return@awaitEachGesture
+                        }
+                    }
+
+                    val isAllowed = down.type == PointerType.Stylus || down.type == PointerType.Eraser || (isFingerDrawing && down.type == PointerType.Touch)
+                    if (!isAllowed) {
+                        return@awaitEachGesture
+                    }
+
+                    if (curSel != null && !curSel.isEmpty) {
+                        state.lassoSelection = null
+                    }
+
+                    if (activeTool == NoteTool.LASSO) {
+                        val isRectMode = AppSettingsManager.lassoMode == LassoMode.RECTANGULAR
+                        var loopCopyForMatch: List<Offset>? = null
+                        var polyBoundsForMatch: Rect? = null
+
+                        if (isRectMode) {
+                            var rStart: Offset? = worldPoint
+                            var rEnd: Offset? = worldPoint
+                            lassoState.rectStart = worldPoint
+                            lassoState.rectCurrent = worldPoint
+
+                            try {
+                                drag(down.id) { change ->
+                                    val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
+                                    if (isChangeAllowed) {
+                                        change.consume()
+                                        val curWorld = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
+                                        rEnd = curWorld
+                                        lassoState.rectCurrent = curWorld
+                                    }
+                                }
+                            } finally {
+                                lassoState.rectStart = null
+                                lassoState.rectCurrent = null
+                            }
+
+                            val startPt = rStart
+                            val endPt = rEnd
+                            if (startPt != null && endPt != null) {
+                                val rLeft = minOf(startPt.x, endPt.x)
+                                val rTop = minOf(startPt.y, endPt.y)
+                                val rRight = maxOf(startPt.x, endPt.x)
+                                val rBottom = maxOf(startPt.y, endPt.y)
+                                val minWorldSide = 20f / state.scale.coerceAtLeast(0.2f)
+                                if (rRight - rLeft >= minWorldSide && rBottom - rTop >= minWorldSide) {
+                                    val rect = Rect(rLeft, rTop, rRight, rBottom)
+                                    polyBoundsForMatch = rect
+                                    loopCopyForMatch = listOf(
+                                        Offset(rLeft, rTop),
+                                        Offset(rRight, rTop),
+                                        Offset(rRight, rBottom),
+                                        Offset(rLeft, rBottom)
+                                    )
+                                }
+                            }
+                        } else {
+                            state.currentLassoLoop.clear()
+                            state.currentLassoLoop.add(worldPoint)
+
+                            try {
+                                drag(down.id) { change ->
+                                    val isChangeAllowed = change.type == PointerType.Stylus || change.type == PointerType.Eraser || (isFingerDrawing && change.type == PointerType.Touch)
+                                    if (isChangeAllowed) {
+                                        change.consume()
+                                        val curWorld = Offset((change.position.x - state.panX) / state.scale, (change.position.y - state.panY) / state.scale)
+                                        val lastPt = state.currentLassoLoop.lastOrNull()
+                                        val minStep = 5f / state.scale.coerceAtLeast(0.1f)
+                                        if (lastPt == null || (curWorld - lastPt).getDistanceSquared() >= minStep * minStep) {
+                                            state.currentLassoLoop.add(curWorld)
+                                        }
+                                    }
+                                }
+                                if (state.currentLassoLoop.size >= 4) {
+                                    val simplified = LassoHelper.simplifyPolygon(
+                                        state.currentLassoLoop,
+                                        minDistance = 10f / state.scale.coerceAtLeast(0.1f)
+                                    )
+                                    loopCopyForMatch = simplified
+                                    polyBoundsForMatch = LassoHelper.computePolygonBounds(simplified, padding = 8f)
+                                }
+                            } finally {
+                                state.currentLassoLoop.clear()
+                            }
+                        }
+
+                        if (loopCopyForMatch != null) {
+                            val loopCopy = loopCopyForMatch
+                            val polyBounds = polyBoundsForMatch
+
+                            if (state.canvasType == NoteCanvasType.PDF_DOCUMENT && polyBounds != null && polyBounds.width >= 24f && polyBounds.height >= 24f) {
+                                // Di mode PDF: dukung deteksi konten teks/gambar/soal PDF secara langsung
+                                val matchedStrokes = state.strokes.filter {
+                                    LassoHelper.isStrokeSelected(it, loopCopy, polyBounds) || LassoHelper.isStrokeInBounds(it, polyBounds)
+                                }.toMutableList()
+                                val matchedBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, loopCopy) }.toMutableList()
+                                val matchedImages = state.imageElements.filter { LassoHelper.isImageSelected(it, loopCopy) }.toMutableList()
+
+                                state.lassoSelection = LassoSelectionState(
+                                    selectedStrokes = matchedStrokes,
+                                    selectedTextBoxes = matchedBoxes,
+                                    selectedImages = matchedImages,
+                                    bounds = polyBounds,
+                                    isRegionCapture = true,
+                                    lassoPolygon = loopCopy
+                                )
+                            } else {
+                                val matchedStrokes = state.strokes.filter { LassoHelper.isStrokeSelected(it, loopCopy, polyBounds) }.toMutableList()
+                                val matchedBoxes = state.textBoxes.filter { LassoHelper.isTextBoxSelected(it, loopCopy) }.toMutableList()
+                                val wholeImages = state.imageElements.filter { LassoHelper.isWholeImageSelected(it, loopCopy) }.toMutableList()
+                                val overlappingImages = state.imageElements.filter { img ->
+                                    if (img.isLocked) return@filter false
+                                    val imgRect = Rect(img.x, img.y, img.x + img.width, img.y + img.height)
+                                    (polyBounds != null && imgRect.overlaps(polyBounds)) || LassoHelper.isImageSelected(img, loopCopy)
+                                }.toMutableList()
+
+                                val effectiveImages = if (wholeImages.isNotEmpty()) wholeImages else overlappingImages
+
+                                if (wholeImages.isNotEmpty() || matchedBoxes.isNotEmpty() || matchedStrokes.isNotEmpty()) {
+                                    val bounds = LassoHelper.computeCombinedBounds(matchedStrokes, matchedBoxes, wholeImages)
+                                    val finalBounds = if (wholeImages.isEmpty() && polyBounds != null) polyBounds else bounds
+                                    if (finalBounds != null) {
+                                        state.lassoSelection = LassoSelectionState(
+                                            selectedStrokes = matchedStrokes,
+                                            selectedTextBoxes = matchedBoxes,
+                                            selectedImages = effectiveImages,
+                                            bounds = finalBounds,
+                                            isRegionCapture = wholeImages.isEmpty() && effectiveImages.isNotEmpty(),
+                                            lassoPolygon = loopCopy
+                                        )
+                                    }
+                                } else if (polyBounds != null && polyBounds.width >= 24f && polyBounds.height >= 24f) {
+                                    val regionStrokes = state.strokes.filter {
+                                        LassoHelper.isStrokeInBounds(it, polyBounds) || LassoHelper.isStrokeSelected(it, loopCopy, polyBounds)
+                                    }.toMutableList()
+                                    val regionBoxes = state.textBoxes.filter {
+                                        LassoHelper.isTextBoxSelected(it, loopCopy)
+                                    }.toMutableList()
+
+                                    if (regionStrokes.isNotEmpty() || regionBoxes.isNotEmpty() || overlappingImages.isNotEmpty()) {
+                                        state.lassoSelection = LassoSelectionState(
+                                            selectedStrokes = regionStrokes,
+                                            selectedTextBoxes = regionBoxes,
+                                            selectedImages = overlappingImages,
+                                            bounds = polyBounds,
+                                            isRegionCapture = true,
+                                            lassoPolygon = loopCopy
+                                        )
+                                    } else {
+                                        state.lassoSelection = null
+                                    }
+                                } else {
+                                    state.lassoSelection = null
+                                    trySelectDiagramElement(worldPoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    )
+
+    // Render in-progress Rectangular marquee and Freehand Lasso loop independently
+    val rStart = lassoState.rectStart
+    val rEnd = lassoState.rectCurrent
+    if (rStart != null && rEnd != null &&
+        kotlin.math.abs(rEnd.x - rStart.x) * state.scale >= 6f &&
+        kotlin.math.abs(rEnd.y - rStart.y) * state.scale >= 6f
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            clipRect(0f, 0f, size.width, size.height) {
+                val sLeft = minOf(rStart.x, rEnd.x) * state.scale + state.panX
+                val sTop = minOf(rStart.y, rEnd.y) * state.scale + state.panY
+                val sRight = maxOf(rStart.x, rEnd.x) * state.scale + state.panX
+                val sBottom = maxOf(rStart.y, rEnd.y) * state.scale + state.panY
+                val rectSize = Size(sRight - sLeft, sBottom - sTop)
+                drawRect(color = AccentBlue.copy(alpha = 0.12f), topLeft = Offset(sLeft, sTop), size = rectSize, style = Fill)
+                drawRect(
+                    color = AccentBlue,
+                    topLeft = Offset(sLeft, sTop),
+                    size = rectSize,
+                    style = DrawStroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    )
+                )
+            }
+        }
+    }
+    if (state.currentLassoLoop.size >= 2) {
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            clipRect(0f, 0f, size.width, size.height) {
+                val path = Path().apply {
+                    val p0 = state.currentLassoLoop[0]
+                    moveTo(p0.x * state.scale + state.panX, p0.y * state.scale + state.panY)
+                    for (i in 1 until state.currentLassoLoop.size) {
+                        val p = state.currentLassoLoop[i]
+                        lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
+                    }
+                }
+                drawPath(path = path, color = AccentBlue.copy(alpha = 0.12f), style = Fill)
+                drawPath(
+                    path = path,
+                    color = AccentBlue,
+                    style = DrawStroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    )
+                )
+            }
+        }
+    }
+
+    // Render Lasso Selection Marquee & Action Menu
+    val curSel = state.lassoSelection
+    if (curSel != null && !curSel.isEmpty) {
+        var isTransformingLasso by remember { mutableStateOf(false) }
+        Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            val sel = state.lassoSelection ?: return@Canvas
+            if (sel.isEmpty) return@Canvas
+            val dragOff = lassoState.dragOffset
+            val sc = lassoState.scaleFactor
+            val rotDeg = lassoState.rotationDeg
+            val piv = if (sc != 1f || rotDeg != 0f) lassoState.scalePivot else sel.bounds.center
+            val wLeft = if (sc != 1f) piv.x + (sel.bounds.left - piv.x) * sc else sel.bounds.left + dragOff.x
+            val wTop = if (sc != 1f) piv.y + (sel.bounds.top - piv.y) * sc else sel.bounds.top + dragOff.y
+            val wRight = if (sc != 1f) piv.x + (sel.bounds.right - piv.x) * sc else sel.bounds.right + dragOff.x
+            val wBottom = if (sc != 1f) piv.y + (sel.bounds.bottom - piv.y) * sc else sel.bounds.bottom + dragOff.y
+            val sLeft = wLeft * state.scale + state.panX
+            val sTop = wTop * state.scale + state.panY
+            val sRight = wRight * state.scale + state.panX
+            val sBottom = wBottom * state.scale + state.panY
+            val sWidth = maxOf(40f, sRight - sLeft)
+            val sHeight = maxOf(40f, sBottom - sTop)
+
+            clipRect(0f, 0f, size.width, size.height) {
+                if (dragOff != Offset.Zero && state.connectorBindings.isNotEmpty()) {
+                    val activeStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                    state.strokes.forEach { activeStrokeSet.add(it) }
+                    val selStrokeSet = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Stroke, Boolean>())
+                    sel.selectedStrokes.forEach { selStrokeSet.add(it) }
+                    val selTbIds = sel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                    val selImgIds = sel.selectedImages.mapTo(HashSet()) { it.id }
+
+                    fun isAnchorSelected(a: ShapeAnchorPoint?): Boolean {
+                        if (a == null) return false
+                        return (a.targetStroke != null && a.targetStroke in selStrokeSet) ||
+                            (a.targetTextBoxId != null && a.targetTextBoxId in selTbIds) ||
+                            (a.targetImageId != null && a.targetImageId in selImgIds)
+                    }
+
+                    for (b in state.connectorBindings) {
+                        if (b.connectorStroke !in activeStrokeSet) continue
+                        val startMoved = isAnchorSelected(b.startAnchor)
+                        val endMoved = isAnchorSelected(b.endAnchor)
+                        if (!(startMoved xor endMoved)) continue
+
+                        val baseStart = b.startAnchor?.position ?: b.startFreePoint
+                        val baseEnd = b.endAnchor?.position ?: b.endFreePoint
+                        val liveStart = if (startMoved) baseStart + dragOff else baseStart
+                        val liveEnd = if (endMoved) baseEnd + dragOff else baseEnd
+                        val worldPts = ShapeRecognizer.buildConnectorPathPoints(
+                            start = liveStart,
+                            end = liveEnd,
+                            lineType = b.lineType,
+                            startNormal = b.startAnchor?.normal,
+                            endNormal = b.endAnchor?.normal
+                        )
+                        if (worldPts.size >= 2) {
+                            val connColor = Color(b.connectorStroke.brush.colorIntArgb)
+                            val connW = b.connectorStroke.brush.size * state.scale
+                            val path = Path().apply {
+                                moveTo(worldPts.first().x * state.scale + state.panX, worldPts.first().y * state.scale + state.panY)
+                                for (pi in 1 until worldPts.size) {
+                                    val p = worldPts[pi]
+                                    lineTo(p.x * state.scale + state.panX, p.y * state.scale + state.panY)
+                                }
+                            }
+                            drawPath(path = path, color = connColor, style = DrawStroke(width = connW))
+
+                            val sX = liveStart.x * state.scale + state.panX
+                            val sY = liveStart.y * state.scale + state.panY
+                            val eX = liveEnd.x * state.scale + state.panX
+                            val eY = liveEnd.y * state.scale + state.panY
+                            val screenDist = kotlin.math.hypot((eX - sX).toDouble(), (eY - sY).toDouble()).toFloat()
+                            val headLen = minOf(32f * state.scale, maxOf(14f * state.scale, screenDist * 0.25f))
+                            val headAngle = Math.toRadians(32.0).toFloat()
+
+                            fun drawLiveEp(tipW: Offset, prevW: Offset, ep: ConnectorEndpoint) {
+                                val tx = tipW.x * state.scale + state.panX
+                                val ty = tipW.y * state.scale + state.panY
+                                val px = prevW.x * state.scale + state.panX
+                                val py = prevW.y * state.scale + state.panY
+                                when (ep) {
+                                    ConnectorEndpoint.NONE -> Unit
+                                    ConnectorEndpoint.ARROW -> {
+                                        val ang = kotlin.math.atan2(ty - py, tx - px)
+                                        drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang - headAngle), ty - headLen * kotlin.math.sin(ang - headAngle)), connW)
+                                        drawLine(connColor, Offset(tx, ty), Offset(tx - headLen * kotlin.math.cos(ang + headAngle), ty - headLen * kotlin.math.sin(ang + headAngle)), connW)
+                                    }
+                                    ConnectorEndpoint.DOT -> {
+                                        drawCircle(connColor, radius = maxOf(5f * state.scale, connW * 1.2f), center = Offset(tx, ty))
+                                    }
+                                }
+                            }
+                            drawLiveEp(worldPts.first(), worldPts[1], b.startEndpoint)
+                            drawLiveEp(worldPts.last(), worldPts[worldPts.size - 2], b.endEndpoint)
+                        }
+                    }
+                }
+
+                val rotPivotScreen = Offset(
+                    piv.x * state.scale + state.panX,
+                    piv.y * state.scale + state.panY
+                )
+                val selectionBlue = Color(0xFF4F7DF3)
+                if (rotDeg != 0f) {
+                    rotate(degrees = rotDeg, pivot = rotPivotScreen) {
+                        drawRect(
+                            color = selectionBlue,
+                            topLeft = Offset(sLeft, sTop),
+                            size = Size(sWidth, sHeight),
+                            style = DrawStroke(
+                                width = 1.5.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                            )
+                        )
+                    }
+                } else {
+                    drawRect(
+                        color = selectionBlue,
+                        topLeft = Offset(sLeft, sTop),
+                        size = Size(sWidth, sHeight),
+                        style = DrawStroke(
+                            width = 1.5.dp.toPx(),
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                        )
+                    )
+                }
+            }
+        }
+
+        // Goodnotes-style 4 Blue Corner Dots + Right-Side Rotation Lever for Lasso & Template Elements/Stamps
+        if (curSel.selectedStrokes.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty() || curSel.selectedImages.isNotEmpty()) {
+            var transformStartDistPx by remember { mutableFloatStateOf(1f) }
+            var transformStartAngleRad by remember { mutableFloatStateOf(0f) }
+
+            val commitLassoTransform: () -> Unit = {
+                isTransformingLasso = false
+                val sel = state.lassoSelection
+                val factor = lassoState.scaleFactor
+                val deg = lassoState.rotationDeg
+                val pivot = lassoState.scalePivot
+                val hasScale = kotlin.math.abs(factor - 1f) > 0.01f
+                val hasRotate = kotlin.math.abs(deg) > 0.5f
+
+                if (sel != null && (hasScale || hasRotate)) {
+                    val rad = if (hasRotate) Math.toRadians(deg.toDouble()).toFloat() else 0f
+                    for (i in sel.selectedTextBoxes.indices) {
+                        val box = sel.selectedTextBoxes[i]
+                        val c = Offset(box.x + box.width * 0.5f, box.y + box.height * 0.5f)
+                        val scaledC = Offset(
+                            pivot.x + (c.x - pivot.x) * factor,
+                            pivot.y + (c.y - pivot.y) * factor
+                        )
+                        val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
+                        val newW = (box.width * factor).coerceAtLeast(60f)
+                        val newH = (box.height * factor).coerceAtLeast(40f)
+                        val updated = box.copy(
+                            x = finalC.x - newW * 0.5f,
+                            y = finalC.y - newH * 0.5f,
+                            width = newW,
+                            height = newH,
+                            rotationDegrees = if (hasRotate) box.rotationDegrees + deg else box.rotationDegrees
+                        )
+                        sel.selectedTextBoxes[i] = updated
+                        val idx = state.textBoxes.indexOfFirst { it.id == box.id }
+                        if (idx != -1) state.textBoxes[idx] = updated
+                    }
+                    for (i in sel.selectedImages.indices) {
+                        val img = sel.selectedImages[i]
+                        val c = Offset(img.x + img.width * 0.5f, img.y + img.height * 0.5f)
+                        val scaledC = Offset(
+                            pivot.x + (c.x - pivot.x) * factor,
+                            pivot.y + (c.y - pivot.y) * factor
+                        )
+                        val finalC = if (hasRotate) ShapeRecognizer.rotatePoint(scaledC, rad, pivot) else scaledC
+                        val newW = (img.width * factor).coerceAtLeast(40f)
+                        val newH = (img.height * factor).coerceAtLeast(40f)
+                        val updated = img.copy(
+                            x = finalC.x - newW * 0.5f,
+                            y = finalC.y - newH * 0.5f,
+                            width = newW,
+                            height = newH,
+                            rotationDegrees = if (hasRotate) img.rotationDegrees + deg else img.rotationDegrees
+                        )
+                        sel.selectedImages[i] = updated
+                        val idx = state.imageElements.indexOfFirst { it.id == img.id }
+                        if (idx != -1) state.imageElements[idx] = updated
+                    }
+                    if (sel.selectedStrokes.isNotEmpty()) {
+                        val oldStrokes = sel.selectedStrokes.toList()
+                        lassoCommitJob?.cancel()
+                        lassoCommitJob = coroutineScope.launch {
+                            val transformedStrokes = withContext(Dispatchers.Default) {
+                                ArrayList<Stroke>(oldStrokes.size).apply {
+                                    for (i in oldStrokes.indices) {
+                                        var s = oldStrokes[i]
+                                        if (hasScale) {
+                                            s = ShapeRecognizer.scaleStroke(s, factor, pivot)
+                                        }
+                                        if (hasRotate) {
+                                            s = ShapeRecognizer.rotateStroke(s, rad, pivot)
+                                        }
+                                        add(s)
+                                    }
+                                }
+                            }
+                            Snapshot.withMutableSnapshot {
+                                val indexMap = java.util.IdentityHashMap<Stroke, Int>(state.strokes.size)
+                                for (idx in state.strokes.indices) {
+                                    indexMap[state.strokes[idx]] = idx
+                                }
+                                val strokeRemap = java.util.IdentityHashMap<Stroke, Stroke>(oldStrokes.size)
+                                for (i in oldStrokes.indices) {
+                                    val oldStroke = oldStrokes[i]
+                                    val newStroke = transformedStrokes[i]
+                                    strokeRemap[oldStroke] = newStroke
+                                    state.strokeLineStyles[oldStroke]?.let { state.strokeLineStyles[newStroke] = it }
+                                    state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[newStroke] = it }
+                                    val idxInMain = indexMap[oldStroke]
+                                    if (idxInMain != null) {
+                                        state.strokes[idxInMain] = newStroke
+                                    }
+                                    if (i < sel.selectedStrokes.size && sel.selectedStrokes[i] === oldStroke) {
+                                        sel.selectedStrokes[i] = newStroke
+                                    }
+                                }
+                                rebindAndRegenerateConnectors(strokeRemap, 0f, 0f)
+                                val latestSel = state.lassoSelection
+                                if (latestSel != null) {
+                                    val newBounds = LassoHelper.computeCombinedBounds(
+                                        latestSel.selectedStrokes,
+                                        latestSel.selectedTextBoxes,
+                                        latestSel.selectedImages
+                                    ) ?: latestSel.bounds
+                                    state.lassoSelection = latestSel.copy(bounds = newBounds)
+                                }
+                                lassoState.hiddenStrokes = emptySet()
+                                lassoState.movingStrokes = emptyList()
+                                lassoState.dragOffset = Offset.Zero
+                                lassoState.scaleFactor = 1f
+                                lassoState.rotationDeg = 0f
+                            }
+                            lassoCommitJob = null
+                            state.commitUndoTransactionIfChanged()
+                            state.saveActivePageData()
+                        }
+                    } else {
+                        val newBounds = LassoHelper.computeCombinedBounds(
+                            sel.selectedStrokes,
+                            sel.selectedTextBoxes,
+                            sel.selectedImages
+                        ) ?: sel.bounds
+                        state.lassoSelection = sel.copy(bounds = newBounds)
+                        lassoState.hiddenStrokes = emptySet()
+                        lassoState.movingStrokes = emptyList()
+                        lassoState.dragOffset = Offset.Zero
+                        lassoState.scaleFactor = 1f
+                        lassoState.rotationDeg = 0f
+                        state.commitUndoTransactionIfChanged()
+                        state.saveActivePageData()
+                    }
+                } else {
+                    lassoState.hiddenStrokes = emptySet()
+                    lassoState.movingStrokes = emptyList()
+                    lassoState.dragOffset = Offset.Zero
+                    lassoState.scaleFactor = 1f
+                    lassoState.rotationDeg = 0f
+                }
+            }
+
+            val cancelLassoTransform: () -> Unit = {
+                isTransformingLasso = false
+                lassoState.hiddenStrokes = emptySet()
+                lassoState.movingStrokes = emptyList()
+                lassoState.dragOffset = Offset.Zero
+                lassoState.scaleFactor = 1f
+                lassoState.rotationDeg = 0f
+            }
+
+            // Helper to compute live rotated & scaled screen position for any point in sel.bounds
+            fun lassoWorldToScreen(wx: Float, wy: Float): Offset {
+                val sel = state.lassoSelection ?: return Offset(-1000f, -1000f)
+                val dragOff = lassoState.dragOffset
+                val sc = lassoState.scaleFactor
+                val rotDeg = lassoState.rotationDeg
+                val piv = if (sc != 1f || rotDeg != 0f) lassoState.scalePivot else sel.bounds.center
+                val sx = if (sc != 1f) piv.x + (wx - piv.x) * sc else wx + dragOff.x
+                val sy = if (sc != 1f) piv.y + (wy - piv.y) * sc else wy + dragOff.y
+                val pt = if (rotDeg != 0f) {
+                    ShapeRecognizer.rotatePoint(
+                        Offset(sx, sy),
+                        Math.toRadians(rotDeg.toDouble()).toFloat(),
+                        piv
+                    )
+                } else {
+                    Offset(sx, sy)
+                }
+                return Offset(pt.x * state.scale + state.panX, pt.y * state.scale + state.panY)
+            }
+
+            // 4 Blue Circular Corner Resize Handles
+            val cornerSpecs = listOf(
+                0 to { s: Rect -> Offset(s.left, s.top) },
+                1 to { s: Rect -> Offset(s.right, s.top) },
+                2 to { s: Rect -> Offset(s.left, s.bottom) },
+                3 to { s: Rect -> Offset(s.right, s.bottom) }
+            )
+            cornerSpecs.forEach { (cornerId, cornerWorldFn) ->
+                Box(
+                    modifier = Modifier
+                        .zIndex(18f)
+                        .offset {
+                            val sel = state.lassoSelection
+                            if (sel != null && !sel.isEmpty) {
+                                val wPt = cornerWorldFn(sel.bounds)
+                                val sPt = lassoWorldToScreen(wPt.x, wPt.y)
+                                IntOffset(
+                                    x = (sPt.x - 18.dp.toPx()).roundToInt(),
+                                    y = (sPt.y - 18.dp.toPx()).roundToInt()
+                                )
+                            } else {
+                                IntOffset(-1000, -1000)
+                            }
+                        }
+                        .size(36.dp)
+                        .pointerInput(state.note.id, cornerId) {
+                            var curScreenPos = Offset.Zero
+                            detectDragGestures(
+                                onDragStart = { startOffset ->
+                                    val sel = state.lassoSelection ?: return@detectDragGestures
+                                    beginLassoMove(sel)
+                                    val pivot = sel.bounds.center
+                                    lassoState.scalePivot = pivot
+                                    lassoState.rotationPivot = pivot
+                                    lassoState.scaleFactor = 1f
+                                    lassoState.rotationDeg = 0f
+                                    isTransformingLasso = true
+
+                                    val wPt = cornerWorldFn(sel.bounds)
+                                    val boxOriginX = wPt.x * state.scale + state.panX - 18.dp.toPx()
+                                    val boxOriginY = wPt.y * state.scale + state.panY - 18.dp.toPx()
+                                    curScreenPos = Offset(boxOriginX + startOffset.x, boxOriginY + startOffset.y)
+                                    val screenPivotX = pivot.x * state.scale + state.panX
+                                    val screenPivotY = pivot.y * state.scale + state.panY
+                                    transformStartDistPx = kotlin.math.hypot(
+                                        (curScreenPos.x - screenPivotX).toDouble(),
+                                        (curScreenPos.y - screenPivotY).toDouble()
+                                    ).toFloat().coerceAtLeast(24f)
+                                },
+                                onDragEnd = commitLassoTransform,
+                                onDragCancel = cancelLassoTransform,
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    curScreenPos += dragAmount
+                                    val screenPivotX = lassoState.scalePivot.x * state.scale + state.panX
+                                    val screenPivotY = lassoState.scalePivot.y * state.scale + state.panY
+                                    val curDist = kotlin.math.hypot(
+                                        (curScreenPos.x - screenPivotX).toDouble(),
+                                        (curScreenPos.y - screenPivotY).toDouble()
+                                    ).toFloat()
+                                    lassoState.scaleFactor = (curDist / transformStartDistPx).coerceIn(0.35f, 3.5f)
+                                }
+                            )
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .shadow(1.5.dp, CircleShape)
+                            .clip(CircleShape)
+                            .background(Color(0xFF4F7DF3))
+                            .border(1.2.dp, Color.White, CircleShape)
+                    )
+                }
+            }
+
+            // Right-Side Extending Blue Rotation Lever
+            Box(
+                modifier = Modifier
+                    .zIndex(18f)
+                    .offset {
+                        val sel = state.lassoSelection
+                        if (sel != null && !sel.isEmpty) {
+                            val sRightCenter = lassoWorldToScreen(
+                                sel.bounds.right,
+                                (sel.bounds.top + sel.bounds.bottom) * 0.5f
+                            )
+                            IntOffset(
+                                x = sRightCenter.x.roundToInt(),
+                                y = (sRightCenter.y - 22.dp.toPx()).roundToInt()
+                            )
+                        } else {
+                            IntOffset(-1000, -1000)
+                        }
+                    }
+                    .size(width = 52.dp, height = 44.dp)
+                    .graphicsLayer {
+                        rotationZ = lassoState.rotationDeg
+                        transformOrigin = TransformOrigin(0f, 0.5f)
+                    }
+                    .pointerInput(state.note.id, "lasso_rotate") {
+                        var curScreenPos = Offset.Zero
+                        detectDragGestures(
+                            onDragStart = { startOffset ->
+                                val sel = state.lassoSelection ?: return@detectDragGestures
+                                beginLassoMove(sel)
+                                val pivot = sel.bounds.center
+                                lassoState.scalePivot = pivot
+                                lassoState.rotationPivot = pivot
+                                lassoState.scaleFactor = 1f
+                                lassoState.rotationDeg = 0f
+                                isTransformingLasso = true
+
+                                val sRightCenter = lassoWorldToScreen(
+                                    sel.bounds.right,
+                                    (sel.bounds.top + sel.bounds.bottom) * 0.5f
+                                )
+                                curScreenPos = Offset(
+                                    sRightCenter.x + startOffset.x,
+                                    sRightCenter.y - 22.dp.toPx() + startOffset.y
+                                )
+                                val screenPivotX = pivot.x * state.scale + state.panX
+                                val screenPivotY = pivot.y * state.scale + state.panY
+                                transformStartAngleRad = kotlin.math.atan2(
+                                    (curScreenPos.y - screenPivotY).toDouble(),
+                                    (curScreenPos.x - screenPivotX).toDouble()
+                                ).toFloat()
+                            },
+                            onDragEnd = commitLassoTransform,
+                            onDragCancel = cancelLassoTransform,
+                            onDrag = { change, dragAmount ->
+                                change.consume()
+                                val rotRad = Math.toRadians(lassoState.rotationDeg.toDouble())
+                                val cosR = kotlin.math.cos(rotRad).toFloat()
+                                val sinR = kotlin.math.sin(rotRad).toFloat()
+                                val screenDeltaX = dragAmount.x * cosR - dragAmount.y * sinR
+                                val screenDeltaY = dragAmount.x * sinR + dragAmount.y * cosR
+                                curScreenPos += Offset(screenDeltaX, screenDeltaY)
+
+                                val screenPivotX = lassoState.scalePivot.x * state.scale + state.panX
+                                val screenPivotY = lassoState.scalePivot.y * state.scale + state.panY
+                                val curAngle = kotlin.math.atan2(
+                                    (curScreenPos.y - screenPivotY).toDouble(),
+                                    (curScreenPos.x - screenPivotX).toDouble()
+                                ).toFloat()
+                                var diffDeg = Math.toDegrees((curAngle - transformStartAngleRad).toDouble()).toFloat()
+                                while (diffDeg > 180f) diffDeg -= 360f
+                                while (diffDeg < -180f) diffDeg += 360f
+                                lassoState.rotationDeg = if (kotlin.math.abs(diffDeg) < 2.5f) 0f else diffDeg
+                            }
+                        )
+                    }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(26.dp)
+                        .height(1.8.dp)
+                        .background(Color(0xFF4F7DF3))
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = 24.dp)
+                        .size(12.dp)
+                        .shadow(2.dp, CircleShape)
+                        .clip(CircleShape)
+                        .background(if (isTransformingLasso) Color(0xFF2563EB) else Color(0xFF4F7DF3))
+                        .border(1.5.dp, Color.White, CircleShape)
+                )
+                if (isTransformingLasso) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF0F172A).copy(alpha = 0.88f),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .offset(y = (-12).dp)
+                            .wrapContentSize(unbounded = true)
+                    ) {
+                        Text(
+                            text = "${lassoState.rotationDeg.roundToInt()}°",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            // Scale percentage badge when resizing from a corner
+            if (isTransformingLasso && kotlin.math.abs(lassoState.scaleFactor - 1f) > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .zIndex(19f)
+                        .offset {
+                            val sel = state.lassoSelection
+                            if (sel != null && !sel.isEmpty) {
+                                val sPt = lassoWorldToScreen(sel.bounds.right, sel.bounds.bottom)
+                                IntOffset((sPt.x + 12.dp.toPx()).roundToInt(), (sPt.y - 12.dp.toPx()).roundToInt())
+                            } else {
+                                IntOffset(-1000, -1000)
+                            }
+                        }
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = Color(0xFF4F7DF3),
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = "${(lassoState.scaleFactor * 100).roundToInt()}%",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Floating Action Menu (Follows selection bounds dynamically, hidden while rotating/resizing)
+        if (!isTransformingLasso) {
+        Box(
+            modifier = Modifier
+                .zIndex(18f)
+                .offset {
+                    val sel = state.lassoSelection
+                    if (sel != null && !sel.isEmpty) {
+                        val dragOff = lassoState.dragOffset
+                        val sLeft = (sel.bounds.left + dragOff.x) * state.scale + state.panX
+                        val sTop = (sel.bounds.top + dragOff.y) * state.scale + state.panY
+                        val sRight = (sel.bounds.right + dragOff.x) * state.scale + state.panX
+                        val sBottom = (sel.bounds.bottom + dragOff.y) * state.scale + state.panY
+                        val sWidth = maxOf(40f, sRight - sLeft)
+
+                        val topSafePx = 136.dp.toPx()
+                        val bottomSafePx = if (viewportSize.height > 0) {
+                            (viewportSize.height - 88.dp.toPx()).coerceAtLeast(topSafePx)
+                        } else {
+                            topSafePx
+                        }
+                        val aboveY = sTop - 56.dp.toPx()
+                        val belowY = sBottom + 14.dp.toPx()
+                        val resolvedY = when {
+                            aboveY >= topSafePx -> aboveY
+                            belowY <= bottomSafePx -> belowY
+                            else -> aboveY.coerceIn(topSafePx, bottomSafePx)
+                        }
+                        val minX = 16.dp.toPx()
+                        val maxX = if (viewportSize.width > 0) {
+                            (viewportSize.width - 360.dp.toPx()).coerceAtLeast(minX)
+                        } else {
+                            10_000f
+                        }
+                        IntOffset(
+                            x = (sLeft + sWidth / 2f - 190.dp.toPx()).coerceIn(minX, maxX).roundToInt(),
+                            y = resolvedY.roundToInt()
+                        )
+                    } else {
+                        IntOffset.Zero
+                    }
+                }
+        ) {
+            val hasAiContent = curSel.selectedStrokes.isNotEmpty() ||
+                    curSel.selectedTextBoxes.isNotEmpty() ||
+                    curSel.selectedImages.isNotEmpty() ||
+                    curSel.isRegionCapture ||
+                    state.canvasType == NoteCanvasType.PDF_DOCUMENT
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = LernspaceSurfaceCard,
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                modifier = Modifier.widthIn(max = 420.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Search,
-                        contentDescription = null,
-                        tint = Color(0xFFFACC15),
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "\"${state.searchHighlightQuery}\" • ${state.searchHighlightActiveIndex + 1}/${state.searchHighlightBoxes.size}",
-                        color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (state.searchHighlightBoxes.size > 1) {
-                        IconButton(
-                            onClick = {
-                                val total = state.searchHighlightBoxes.size
-                                state.focusSearchHighlight((state.searchHighlightActiveIndex - 1 + total) % total)
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Sebelumnya", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                        IconButton(
-                            onClick = {
-                                val total = state.searchHighlightBoxes.size
-                                state.focusSearchHighlight((state.searchHighlightActiveIndex + 1) % total)
-                            },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Berikutnya", tint = Color.White, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    IconButton(
-                        onClick = { state.clearSearchHighlights() },
-                        modifier = Modifier.size(32.dp)
+                    // Geser (pinned left, tidak ikut horizontalScroll agar drag mulus)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp),
+                        modifier = Modifier
+                            .pointerInput(state.note.id, state.lassoSelection == null) {
+                                detectDragGestures(
+                                    onDragStart = {
+                                        state.lassoSelection?.let { beginLassoMove(it) }
+                                    },
+                                    onDragEnd = {
+                                        commitLassoMove(state.lassoSelection)
+                                    },
+                                    onDragCancel = {
+                                        commitLassoMove(state.lassoSelection)
+                                    }
+                                ) { change, dragAmount ->
+                                    change.consume()
+                                    val sel = state.lassoSelection ?: return@detectDragGestures
+                                    val dx = dragAmount.x / state.scale
+                                    val dy = dragAmount.y / state.scale
+                                    if (dx != 0f || dy != 0f) {
+                                        lassoState.dragOffset += Offset(dx, dy)
+                                        for (box in sel.selectedTextBoxes) {
+                                            box.x += dx
+                                            box.y += dy
+                                        }
+                                        for (img in sel.selectedImages) {
+                                            img.x += dx
+                                            img.y += dy
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 4.dp, vertical = 2.dp)
                     ) {
-                        Icon(Icons.Filled.Close, contentDescription = "Tutup sorotan", tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
+                        Icon(Icons.Filled.OpenWith, contentDescription = "Geser", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
+                        Text("Geser", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceTextPrimary)
                     }
-                }
-            }
-        }
 
-        // ── 4. Zoom Box disabled (removed per user request) ──
-        var isZoomBoxEnabled by remember(state.note.id) { mutableStateOf(false) }
-        var zoomBoxWorldX by remember(state.note.id) { mutableFloatStateOf(90f) }
-        var zoomBoxWorldY by remember(state.note.id) { mutableFloatStateOf(160f) }
-        val zoomBoxWorldW = 420f
-        val zoomBoxWorldH = 140f
+                    VerticalDivider(modifier = Modifier.height(16.dp), color = LernspaceBorder)
 
-        if (isActive && isZoomBoxEnabled) {
-            // Target frame indicator on the main canvas (draggable)
-            val targetScreenLeft = zoomBoxWorldX * state.scale + state.panX
-            val targetScreenTop = zoomBoxWorldY * state.scale + state.panY
-            val targetScreenW = (zoomBoxWorldW * state.scale).coerceAtLeast(36f)
-            val targetScreenH = (zoomBoxWorldH * state.scale).coerceAtLeast(24f)
-
-            Box(
-                modifier = Modifier
-                    .offset {
-                        IntOffset(targetScreenLeft.roundToInt(), targetScreenTop.roundToInt())
-                    }
-                    .size(
-                        width = with(density) { targetScreenW.toDp() },
-                        height = with(density) { targetScreenH.toDp() }
-                    )
-                    .border(2.dp, AccentBlue, RoundedCornerShape(6.dp))
-                    .background(AccentBlue.copy(alpha = 0.08f), RoundedCornerShape(6.dp))
-                    .zIndex(14f)
-                    .pointerInput(state.note.id, state.scale) {
-                        detectDragGestures { change, dragAmount ->
-                            change.consume()
-                            zoomBoxWorldX = (zoomBoxWorldX + dragAmount.x / state.scale).coerceIn(0f, CanvasConstants.PAGE_WIDTH - 120f)
-                            zoomBoxWorldY = (zoomBoxWorldY + dragAmount.y / state.scale).coerceIn(0f, CanvasConstants.PAGE_HEIGHT - 80f)
-                        }
-                    }
-            )
-
-            // Magnified Writing Window at bottom center
-            var zoomWindowSize by remember { mutableStateOf(IntSize.Zero) }
-            val zoomBoxScale = remember(zoomWindowSize) {
-                if (zoomWindowSize.width > 0) zoomWindowSize.width.toFloat() / zoomBoxWorldW else 2.4f
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = LernspaceSurfaceCard,
-                shadowElevation = 12.dp,
-                border = BorderStroke(1.5.dp, AccentBlue.copy(alpha = 0.6f)),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 24.dp, vertical = 14.dp)
-                    .fillMaxWidth(0.76f)
-                    .height(220.dp)
-                    .zIndex(22f)
-                    .rejectPalmAfterStylus(shouldRejectFloatingTouch)
-            ) {
-                Column(modifier = Modifier.fillMaxSize()) {
-                    // Zoom Box Header Controls
+                    // Bagian tengah scrollable 1 baris
                     Row(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .background(Color(0xFFF8FAFC))
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                            .weight(1f, fill = false)
+                            .horizontalScroll(rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(Icons.Filled.ZoomIn, null, tint = AccentBlue, modifier = Modifier.size(16.dp))
-                            Text(
-                                text = "Kotak Zoom Tulis (Geser kotak biru di kanvas untuk pindah posisi)",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LernspaceDark
-                            )
-                        }
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            FilledTonalIconButton(
-                                onClick = {
-                                    zoomBoxWorldX = (zoomBoxWorldX - zoomBoxWorldW * 0.7f).coerceAtLeast(40f)
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geser Kiri", modifier = Modifier.size(15.dp))
-                            }
-                            FilledTonalIconButton(
-                                onClick = {
-                                    val nextX = zoomBoxWorldX + zoomBoxWorldW * 0.7f
-                                    if (nextX + zoomBoxWorldW > CanvasConstants.PAGE_WIDTH - 40f) {
-                                        zoomBoxWorldX = 90f
-                                        zoomBoxWorldY = (zoomBoxWorldY + zoomBoxWorldH * 0.85f).coerceAtMost(CanvasConstants.PAGE_HEIGHT - zoomBoxWorldH)
-                                    } else {
-                                        zoomBoxWorldX = nextX
+                        if (hasAiContent) {
+                            // 📈 Tombol Langsung Buka Grafik jika Terdeteksi Fungsi / Lingkaran dari Kotak Teks
+                            val mathFormula = state.lassoSelection?.selectedTextBoxes?.firstOrNull()?.text?.trim() ?: ""
+                            val isGraphable2D = mathFormula.isNotBlank() && MathPlotHelper.isPlottableFunction(mathFormula)
+                            val isGraphable3D = mathFormula.isNotBlank() && isPlottable3DEquation(mathFormula)
+                            if (isGraphable2D) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = LernspaceDark,
+                                    modifier = Modifier.clickable {
+                                        onOpenGraph(cleanLatexFormula(mathFormula))
+                                        state.lassoSelection = null
                                     }
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowForward, "Geser Kanan", modifier = Modifier.size(15.dp))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ShowChart, contentDescription = "Grafik 2D", tint = Color.White, modifier = Modifier.size(13.dp))
+                                        Text("Grafik 2D", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                                    }
+                                }
                             }
-                            FilledTonalIconButton(
-                                onClick = {
-                                    zoomBoxWorldX = 90f
-                                    zoomBoxWorldY = (zoomBoxWorldY + zoomBoxWorldH * 0.85f).coerceAtMost(CanvasConstants.PAGE_HEIGHT - zoomBoxWorldH)
-                                },
-                                modifier = Modifier.size(28.dp)
-                            ) {
-                                Icon(Icons.Filled.SubdirectoryArrowLeft, "Baris Baru", modifier = Modifier.size(15.dp))
+                            if (isGraphable3D) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = LernspaceSurfaceLow,
+                                    border = BorderStroke(1.dp, LernspaceBorder),
+                                    modifier = Modifier.clickable {
+                                        onOpen3DLab(cleanLatexFormula(mathFormula))
+                                        state.lassoSelection = null
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Icon(Icons.Filled.ViewInAr, contentDescription = "GeoNix 3D", tint = LernspaceDark, modifier = Modifier.size(13.dp))
+                                        Text("GeoNix 3D", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                                    }
+                                }
                             }
-                            IconButton(
-                                onClick = { isZoomBoxEnabled = false },
-                                modifier = Modifier.size(28.dp)
+
+                            // AI Tutor (Tombol Utama)
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = LernspaceDark,
+                                modifier = Modifier.clickable {
+                                    onResetLassoAiCustomPrompt()
+                                    triggerLassoAi(curSel, "", LassoAiMode.AI_TUTOR)
+                                }
                             ) {
-                                Icon(Icons.Filled.Close, "Tutup Zoom Box", tint = Color(0xFF64748B), modifier = Modifier.size(16.dp))
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Filled.AutoAwesome, contentDescription = "AI Tutor", tint = LernspaceSurfaceCard, modifier = Modifier.size(13.dp))
+                                    Text("AI Tutor", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceSurfaceCard)
+                                }
+                            }
+
+                            // Ubah ke Rumus, Cek Langkah (Socratic Red Pen), Soal Serupa
+                            LassoAiMode.entries.filter { it != LassoAiMode.AI_TUTOR }.forEach { mode ->
+                                val isCheckMode = mode == LassoAiMode.CHECK
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (isCheckMode) Color(0xFFFEF2F2) else LernspaceSurfaceLow,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isCheckMode) Color(0xFFFCA5A5) else LernspaceBorder
+                                    ),
+                                    modifier = Modifier.clickable {
+                                        if (isCheckMode) {
+                                            triggerRedPenCheck(
+                                                curSel.bounds,
+                                                curSel.selectedStrokes.toList(),
+                                                curSel.selectedTextBoxes.toList(),
+                                                curSel.selectedImages.toList(),
+                                                curSel
+                                            )
+                                        } else {
+                                            onResetLassoAiCustomPrompt()
+                                            triggerLassoAi(curSel, "", mode)
+                                        }
+                                    }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        if (mode == LassoAiMode.FORMULA) {
+                                            Icon(Icons.Filled.Functions, contentDescription = null, tint = LernspaceDark, modifier = Modifier.size(12.dp))
+                                        } else if (isCheckMode) {
+                                            Icon(Icons.Filled.EditNote, contentDescription = null, tint = Color(0xFFDC2626), modifier = Modifier.size(13.dp))
+                                        }
+                                        Text(
+                                            text = if (isCheckMode) l10n("Check Steps", "Cek Langkah") else mode.label,
+                                            fontSize = 11.sp,
+                                            fontWeight = if (isCheckMode) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (isCheckMode) Color(0xFFB91C1C) else LernspaceTextPrimary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        if (curSel.selectedStrokes.isNotEmpty()) {
+                            // Ganti Warna Stroke Lasso
+                            val lassoColors = listOf(
+                                Color(0xFF0F172A), // Dark Charcoal
+                                AccentBlue,        // Biru
+                                AccentRed,         // Merah
+                                Color(0xFF059669), // Hijau
+                                Color(0xFFD97706)  // Amber / Oranye
+                            )
+                            lassoColors.forEach { col ->
+                                Box(
+                                    modifier = Modifier
+                                        .size(20.dp)
+                                        .clip(CircleShape)
+                                        .background(col)
+                                        .border(1.dp, Color.White.copy(alpha = 0.8f), CircleShape)
+                                        .clickable {
+                                            state.pushUndoSnapshot()
+                                            for (i in curSel.selectedStrokes.indices) {
+                                                val oldStroke = curSel.selectedStrokes[i]
+                                                val recolored = ShapeRecognizer.recolorStroke(oldStroke, col)
+                                                state.strokeAudioTimestamps[oldStroke]?.let { state.strokeAudioTimestamps[recolored] = it }
+                                                val idxInMain = state.strokes.indexOf(oldStroke)
+                                                if (idxInMain != -1) {
+                                                    state.strokes[idxInMain] = recolored
+                                                }
+                                                curSel.selectedStrokes[i] = recolored
+                                            }
+                                            state.saveActivePageData()
+                                        }
+                                )
+                            }
+
+                            VerticalDivider(modifier = Modifier.height(16.dp), color = LernspaceBorder)
+                        }
+
+                        // Simpan ke Elements Library
+                        if (curSel.selectedStrokes.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty() || curSel.selectedImages.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = LernspaceSurfaceLow,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier.clickable { onShowSaveElementDialog() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(Icons.Filled.Layers, contentDescription = "Simpan Element", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
+                                    Text("Simpan Element", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
+                                }
+                            }
+                        }
+
+                        // Duplikat
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.clickable {
+                                val sel = state.lassoSelection ?: return@clickable
+                                val offsetDelta = 35f
+                                state.pushUndoSnapshot()
+
+                                // 1. Duplikasi strokes jika ada
+                                if (sel.selectedStrokes.isNotEmpty()) {
+                                    val newDuplicates = sel.selectedStrokes.map { ShapeRecognizer.translateStroke(it, offsetDelta, offsetDelta) }
+                                    state.strokes.addAll(newDuplicates)
+                                    sel.selectedStrokes.clear()
+                                    sel.selectedStrokes.addAll(newDuplicates)
+                                }
+
+                                // 2. Duplikasi images utuh jika ada (hanya saat seleksi seluruh gambar, bukan region crop)
+                                if (sel.selectedImages.isNotEmpty() && !sel.isRegionCapture) {
+                                    val newImgDups = sel.selectedImages.map { img ->
+                                        img.copy(
+                                            id = UUID.randomUUID().toString(),
+                                            x = img.x + offsetDelta,
+                                            y = img.y + offsetDelta,
+                                            isSelected = false
+                                        )
+                                    }
+                                    state.imageElements.addAll(newImgDups)
+                                }
+
+                                // 3. Jika region capture pada PDF atau Gambar (crop potongan ke catatan baru)
+                                if (sel.isRegionCapture) {
+                                    if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) {
+                                        state.pdfPageBitmap?.let { pdfImageBitmap ->
+                                            runCatching {
+                                                val pdfBmp = pdfImageBitmap.asAndroidBitmap()
+                                                if (!pdfBmp.isRecycled) {
+                                                    val scaleX = pdfBmp.width.toFloat() / state.pdfPageWorldWidth.coerceAtLeast(1f)
+                                                    val scaleY = pdfBmp.height.toFloat() / state.pdfPageWorldHeight.coerceAtLeast(1f)
+                                                    val leftPx = (sel.bounds.left * scaleX).roundToInt().coerceIn(0, pdfBmp.width - 1)
+                                                    val topPx = (sel.bounds.top * scaleY).roundToInt().coerceIn(0, pdfBmp.height - 1)
+                                                    val rightPx = (sel.bounds.right * scaleX).roundToInt().coerceIn(leftPx + 1, pdfBmp.width)
+                                                    val bottomPx = (sel.bounds.bottom * scaleY).roundToInt().coerceIn(topPx + 1, pdfBmp.height)
+                                                    val cropW = rightPx - leftPx
+                                                    val cropH = bottomPx - topPx
+                                                    if (cropW > 4 && cropH > 4) {
+                                                        val cropped = android.graphics.Bitmap.createBitmap(pdfBmp, leftPx, topPx, cropW, cropH)
+                                                        val newElem = ImageElement(
+                                                            id = UUID.randomUUID().toString(),
+                                                            bitmap = cropped.asImageBitmap(),
+                                                            x = sel.bounds.left + offsetDelta,
+                                                            y = sel.bounds.top + offsetDelta,
+                                                            width = sel.bounds.width,
+                                                            height = sel.bounds.height
+                                                        )
+                                                        state.imageElements.add(newElem)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    } else if (sel.selectedImages.isNotEmpty()) {
+                                        val img = sel.selectedImages.firstOrNull()
+                                        if (img != null) {
+                                            runCatching {
+                                                val src = img.bitmap.asAndroidBitmap()
+                                                if (!src.isRecycled) {
+                                                    val scaleX = src.width.toFloat() / img.width.coerceAtLeast(1f)
+                                                    val scaleY = src.height.toFloat() / img.height.coerceAtLeast(1f)
+                                                    val intersectLeft = maxOf(sel.bounds.left, img.x)
+                                                    val intersectTop = maxOf(sel.bounds.top, img.y)
+                                                    val cropX = ((intersectLeft - img.x) * scaleX).roundToInt().coerceIn(0, src.width - 1)
+                                                    val cropY = ((intersectTop - img.y) * scaleY).roundToInt().coerceIn(0, src.height - 1)
+                                                    val cropW = (sel.bounds.width * scaleX).roundToInt().coerceIn(1, src.width - cropX)
+                                                    val cropH = (sel.bounds.height * scaleY).roundToInt().coerceIn(1, src.height - cropY)
+                                                    if (cropW > 4 && cropH > 4) {
+                                                        val cropped = android.graphics.Bitmap.createBitmap(src, cropX, cropY, cropW, cropH)
+                                                        val newElem = ImageElement(
+                                                            id = UUID.randomUUID().toString(),
+                                                            bitmap = cropped.asImageBitmap(),
+                                                            x = sel.bounds.left + offsetDelta,
+                                                            y = sel.bounds.top + offsetDelta,
+                                                            width = sel.bounds.width,
+                                                            height = sel.bounds.height
+                                                        )
+                                                        state.imageElements.add(newElem)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val newBounds = sel.bounds.translate(Offset(offsetDelta, offsetDelta))
+                                state.lassoSelection = sel.copy(bounds = newBounds)
+                                state.saveActivePageData()
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = "Duplikat", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
+                                Text("Duplikat", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
+                            }
+                        }
+
+                        if (curSel.selectedImages.isNotEmpty() || curSel.selectedTextBoxes.isNotEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = LernspaceSurfaceLow,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier.clickable {
+                                    val selImgIds = curSel.selectedImages.mapTo(HashSet()) { it.id }
+                                    val selTbIds = curSel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                                    val unselectedZs = state.imageElements.filter { it.id !in selImgIds }.map { it.zIndex } +
+                                        state.textBoxes.filter { it.id !in selTbIds }.map { it.zIndex }
+                                    val maxSelZ = (curSel.selectedImages.map { it.zIndex } + curSel.selectedTextBoxes.map { it.zIndex }).maxOrNull() ?: 2f
+                                    val nextZ = computeSteppedZIndex(maxSelZ, forward = true, otherZLevels = unselectedZs, hasSameZAfter = unselectedZs.any { kotlin.math.abs(it - maxSelZ) <= 0.001f }, hasSameZBefore = false)
+                                    if (nextZ != maxSelZ) {
+                                        state.pushUndoSnapshot()
+                                        curSel.selectedImages.forEach { selImg ->
+                                            val i = state.imageElements.indexOfFirst { it.id == selImg.id }
+                                            if (i != -1) {
+                                                state.imageElements[i] = state.imageElements[i].copy(zIndex = nextZ)
+                                                selImg.zIndex = nextZ
+                                            }
+                                        }
+                                        curSel.selectedTextBoxes.forEach { selTb ->
+                                            val i = state.textBoxes.indexOfFirst { it.id == selTb.id }
+                                            if (i != -1) {
+                                                state.textBoxes[i] = state.textBoxes[i].copy(zIndex = nextZ)
+                                                selTb.zIndex = nextZ
+                                            }
+                                        }
+                                        state.saveActivePageData()
+                                    }
+                                }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(BringForwardIcon, contentDescription = "Bring Forward", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = LernspaceSurfaceLow,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier.clickable {
+                                    val selImgIds = curSel.selectedImages.mapTo(HashSet()) { it.id }
+                                    val selTbIds = curSel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                                    val unselectedZs = state.imageElements.filter { it.id !in selImgIds }.map { it.zIndex } +
+                                        state.textBoxes.filter { it.id !in selTbIds }.map { it.zIndex }
+                                    val minSelZ = (curSel.selectedImages.map { it.zIndex } + curSel.selectedTextBoxes.map { it.zIndex }).minOrNull() ?: 2f
+                                    val prevZ = computeSteppedZIndex(minSelZ, forward = false, otherZLevels = unselectedZs, hasSameZAfter = false, hasSameZBefore = unselectedZs.any { kotlin.math.abs(it - minSelZ) <= 0.001f } || kotlin.math.abs(1f - minSelZ) <= 0.001f)
+                                    if (prevZ != minSelZ) {
+                                        state.pushUndoSnapshot()
+                                        curSel.selectedImages.forEach { selImg ->
+                                            val i = state.imageElements.indexOfFirst { it.id == selImg.id }
+                                            if (i != -1) {
+                                                state.imageElements[i] = state.imageElements[i].copy(zIndex = prevZ)
+                                                selImg.zIndex = prevZ
+                                            }
+                                        }
+                                        curSel.selectedTextBoxes.forEach { selTb ->
+                                            val i = state.textBoxes.indexOfFirst { it.id == selTb.id }
+                                            if (i != -1) {
+                                                state.textBoxes[i] = state.textBoxes[i].copy(zIndex = prevZ)
+                                                selTb.zIndex = prevZ
+                                            }
+                                        }
+                                        state.saveActivePageData()
+                                    }
+                                }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(BringBackwardIcon, contentDescription = "Bring Backward", tint = LernspaceTextPrimary, modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+
+                        // Hapus
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.clickable {
+                                state.pushUndoSnapshot()
+                                state.strokes.removeAll(curSel.selectedStrokes)
+                                state.textBoxes.removeAll(curSel.selectedTextBoxes)
+                                state.imageElements.removeAll(curSel.selectedImages)
+                                state.lassoSelection = null
+                                state.saveActivePageData()
+                            }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Hapus", tint = LernspaceTextPrimary, modifier = Modifier.size(13.dp))
+                                Text("Hapus", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextPrimary)
                             }
                         }
                     }
 
-                    HorizontalDivider(color = LernspaceBorder, thickness = 1.dp)
-
-                    // Magnified Paper + DrawingSurface
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clipToBounds()
-                            .onSizeChanged { zoomWindowSize = it }
+                    // Selesai (pinned right)
+                    Surface(
+                        shape = CircleShape,
+                        color = LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, LernspaceBorder),
+                        modifier = Modifier.size(26.dp).clickable { state.lassoSelection = null }
                     ) {
-                        PaperBackground(
-                            style = state.paperStyle,
-                            scaleProvider = { zoomBoxScale },
-                            panXProvider = { -zoomBoxWorldX * zoomBoxScale },
-                            panYProvider = { -zoomBoxWorldY * zoomBoxScale },
-                            isPaged = state.canvasType == NoteCanvasType.PAGED_NOTE,
-                            isDarkPaper = state.isDarkPaper,
-                            paperColor = state.paperColor,
-                            lineSpacing = state.paperLineSpacing,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        DrawingSurface(
-                            strokes = state.strokes,
-                            canvasStrokeRenderer = state.canvasStrokeRenderer,
-                            currentBrush = currentBrush,
-                            onGetNextBrush = { currentBrush },
-                            onStrokesFinished = { newStrokes ->
-                                val processed = newStrokes.map { stroke ->
-                                    if (activeTool == NoteTool.HIGHLIGHTER) {
-                                        ShapeRecognizer.straightenHighlighterIfNearLine(stroke)
-                                    } else {
-                                        stroke
-                                    }
-                                }
-                                if (processed.isNotEmpty()) {
-                                    val recTs = audioRecordingElapsedMsProvider()
-                                    if (recTs >= 0L) {
-                                        processed.forEach { s -> state.strokeAudioTimestamps[s] = recTs }
-                                    }
-                                    state.pushUndoSnapshot()
-                                    state.strokes.addAll(processed)
-                                    state.saveActivePageData()
-                                    triggerAutoMathCheck(processed)
-                                }
-                            },
-                            isEraserMode = activeTool == NoteTool.ERASER && isActive,
-                            isDarkPaper = state.isDarkPaper,
-                            isDrawingEnabled = !isReadOnlyMode && !isAudioSyncTapMode && (activeTool == NoteTool.PEN || activeTool == NoteTool.HIGHLIGHTER || activeTool == NoteTool.ERASER),
-                            isFingerDrawingEnabled = AppSettingsManager.touchInputMode == TouchInputMode.FINGER_AND_STYLUS,
-                            eraserRadiusPx = AppSettingsManager.eraserRadius,
-                            scaleProvider = { zoomBoxScale },
-                            panXProvider = { -zoomBoxWorldX * zoomBoxScale },
-                            panYProvider = { -zoomBoxWorldY * zoomBoxScale },
-                            onEraseStart = { state.beginUndoTransaction() },
-                            onErase = { wx, wy -> state.eraseNear(wx, wy, AppSettingsManager.eraserRadius, AppSettingsManager.eraserMode) },
-                            onEraseEnd = {
-                                state.commitUndoTransactionIfChanged()
-                                state.saveActivePageData()
-                                if (AppSettingsManager.autoSelectPenAfterErase && activeTool == NoteTool.ERASER) {
-                                    onAutoSelectPen()
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(Icons.Filled.Close, contentDescription = "Selesai", tint = LernspaceTextSecondary, modifier = Modifier.size(14.dp))
+                        }
                     }
                 }
             }
         }
-
-        // Dialog: Confirm Delete Current Page
-        if (showDeletePageDialog) {
-            AlertDialog(
-                onDismissRequest = { showDeletePageDialog = false },
-                title = {
-                    Text(
-                        text = "Hapus Halaman ${state.currentPageIndex + 1}?",
-                        fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
-                    )
-                },
-                text = {
-                    Text(
-                        text = "Seluruh coretan dan konten pada halaman ${state.currentPageIndex + 1} akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color(0xFF64748B)
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            state.deleteCurrentPage()
-                            showDeletePageDialog = false
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
-                        shape = RoundedCornerShape(8.dp)
-                    ) {
-                        Text("Hapus Halaman", color = Color.White)
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showDeletePageDialog = false }) {
-                        Text("Batal")
-                    }
-                },
-                shape = RoundedCornerShape(16.dp),
-                containerColor = Color.White
-            )
         }
+    }
+}
 
-        // ── 3. Floating Zoom Percentage Indicator + Zoom Box Toggle (Side-by-Side, No Overlap) ──
-        val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
-        Row(
+@Composable
+private fun BoxScope.SelectedTextBoxFormatBar(state: NotePaneState) {
+    val selectedTbIndex = state.textBoxes.indexOfFirst { it.isSelected }
+    if (selectedTbIndex in state.textBoxes.indices) {
+        val activeTb = state.textBoxes[selectedTbIndex]
+        val colorPresets: List<Pair<String, Int?>> = listOf(
+            "Auto" to null,
+            "Biru" to Color(0xFF2563EB).toArgb(),
+            "Merah" to Color(0xFFDC2626).toArgb(),
+            "Hijau" to Color(0xFF059669).toArgb(),
+            "Ungu" to Color(0xFF7C3AED).toArgb(),
+            "Oranye" to Color(0xFFD97706).toArgb()
+        )
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = Color.White.copy(alpha = 0.97f),
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
             modifier = Modifier
-                .align(if (isLeftHanded) Alignment.BottomEnd else Alignment.BottomStart)
-                .navigationBarsPadding()
-                .padding(
-                    start = if (isLeftHanded) 0.dp else 14.dp,
-                    end = if (isLeftHanded) 14.dp else 0.dp,
-                    bottom = 14.dp
-                )
-                .zIndex(15f)
-                .rejectPalmAfterStylus(shouldRejectFloatingTouch),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                .align(Alignment.BottomCenter)
+                .padding(horizontal = 16.dp, vertical = 82.dp)
+                .zIndex(14f)
         ) {
-            ZoomIndicator(
-                scaleProvider = { state.scale },
-                onReset = {
-                    if (!isZoomLocked) {
-                        state.scale = 1f
-                        state.panX = 0f
-                        state.panY = 0f
+            Row(
+                modifier = Modifier
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Font size stepper: A- / size / A+
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        val nextSize = (activeTb.fontSize - 4f).coerceIn(14f, 110f)
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(fontSize = nextSize)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    Text("A-", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LernspaceDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                }
+                Text(
+                    text = "${activeTb.fontSize.roundToInt()}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentBlue,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        val nextSize = (activeTb.fontSize + 4f).coerceIn(14f, 110f)
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(fontSize = nextSize)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    Text("A+", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = LernspaceDark, modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp))
+                }
+
+                VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
+
+                // Bold toggle
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (activeTb.isBold) Color(0xFFDBEAFE) else Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(isBold = !activeTb.isBold)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    Text(
+                        "B",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (activeTb.isBold) AccentBlue else LernspaceDark,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                    )
+                }
+
+                // Italic toggle
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (activeTb.isItalic) Color(0xFFDBEAFE) else Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(isItalic = !activeTb.isItalic)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    Text(
+                        "I",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontStyle = FontStyle.Italic,
+                        color = if (activeTb.isItalic) AccentBlue else LernspaceDark,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+
+                // Alignment cycle button
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        val nextAlign = when (activeTb.textAlign) {
+                            TextBoxAlign.LEFT -> TextBoxAlign.CENTER
+                            TextBoxAlign.CENTER -> TextBoxAlign.RIGHT
+                            TextBoxAlign.RIGHT -> TextBoxAlign.LEFT
+                        }
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(textAlign = nextAlign)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    val alignIcon = when (activeTb.textAlign) {
+                        TextBoxAlign.LEFT -> Icons.AutoMirrored.Filled.FormatAlignLeft
+                        TextBoxAlign.CENTER -> Icons.Filled.FormatAlignCenter
+                        TextBoxAlign.RIGHT -> Icons.AutoMirrored.Filled.FormatAlignRight
+                    }
+                    Icon(
+                        imageVector = alignIcon,
+                        contentDescription = "Rata Teks",
+                        tint = LernspaceDark,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp).size(15.dp)
+                    )
+                }
+
+                // Card background toggle
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (activeTb.hasBackground) Color(0xFFDCFCE7) else Color(0xFFF1F5F9),
+                    modifier = Modifier.clickable {
+                        state.pushUndoSnapshot()
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(hasBackground = !activeTb.hasBackground)
+                        state.saveActivePageData()
+                    }
+                ) {
+                    Text(
+                        "Kartu",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (activeTb.hasBackground) Color(0xFF15803D) else LernspaceDark,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+
+                VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
+
+                // Color Swatches
+                colorPresets.forEach { (_, argb) ->
+                    val isPicked = activeTb.colorArgb == argb
+                    val swatchColor = argb?.let { Color(it) } ?: if (state.isDarkPaper) Color(0xFFF8FAFC) else Color(0xFF0F172A)
+                    Box(
+                        modifier = Modifier
+                            .size(20.dp)
+                            .clip(CircleShape)
+                            .background(swatchColor)
+                            .then(
+                                if (isPicked) Modifier.padding(2.dp) else Modifier
+                            )
+                            .clickable {
+                                state.pushUndoSnapshot()
+                                state.textBoxes[selectedTbIndex] = activeTb.copy(colorArgb = argb)
+                                state.saveActivePageData()
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPicked) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (swatchColor == Color(0xFFF8FAFC)) LernspaceDark else Color.White)
+                            )
+                        }
                     }
                 }
-            )
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = if (isZoomLocked) AccentBlue else LernspaceSurfaceCard.copy(alpha = 0.94f),
-                shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, if (isZoomLocked) AccentBlue else LernspaceBorder),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable { isZoomLocked = !isZoomLocked }
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+
+                VerticalDivider(modifier = Modifier.height(18.dp), color = Color(0xFFE2E8F0))
+
+                // Done button to preview Markdown + LaTeX immediately
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = AccentBlue,
+                    modifier = Modifier.clickable {
+                        state.textBoxes[selectedTbIndex] = activeTb.copy(isSelected = false)
+                        state.saveActivePageData()
+                    }
                 ) {
                     Icon(
-                        imageVector = if (isZoomLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
-                        contentDescription = if (isZoomLocked) "Buka Kunci Zoom" else "Kunci Zoom",
-                        tint = if (isZoomLocked) Color.White else LernspaceDark,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = if (isZoomLocked) "Zoom Terkunci" else "Kunci Zoom",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (isZoomLocked) Color.White else LernspaceDark,
-                        maxLines = 1,
-                        softWrap = false
+                        imageVector = Icons.Filled.Check,
+                        contentDescription = "Selesai",
+                        tint = Color.White,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp).size(15.dp)
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LassoAiResultDialog(
+    state: NotePaneState,
+    isAskingLassoAi: Boolean,
+    lassoAiResponse: String?,
+    lassoAiError: String?,
+    lassoAiCustomPrompt: String,
+    lassoAiMode: LassoAiMode,
+    onCustomPromptChange: (String) -> Unit,
+    onCancelAi: () -> Unit,
+    onDismiss: () -> Unit,
+    triggerLassoAi: (LassoSelectionState, String, LassoAiMode) -> Unit,
+    onOpenGraph: (String) -> Unit,
+    onOpen3DLab: (String?) -> Unit
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    AlertDialog(
+        onDismissRequest = {
+            if (!isAskingLassoAi) onDismiss()
+        },
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = LernspaceDark)
+                Text(lassoAiMode.label, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = LernspaceDark)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val curSel = state.lassoSelection
+                if (curSel != null && GeminiApiClient.isConfigured()) {
+                    // Quick Action Chips inside dialog (monokrom sesuai tema)
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        LassoAiMode.entries.forEach { mode ->
+                            val isSelectedMode = mode == lassoAiMode
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isSelectedMode) LernspaceDark else LernspaceSurfaceLow,
+                                border = BorderStroke(1.dp, if (isSelectedMode) LernspaceDark else LernspaceBorder),
+                                modifier = Modifier.clickable(enabled = !isAskingLassoAi) {
+                                    triggerLassoAi(curSel, lassoAiCustomPrompt, mode)
+                                }
+                            ) {
+                                Text(
+                                    text = mode.label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (isSelectedMode) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSelectedMode) LernspaceSurfaceCard else LernspaceTextPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = lassoAiCustomPrompt,
+                            onValueChange = onCustomPromptChange,
+                            placeholder = { Text("Tanya spesifik (opsional)...", fontSize = 12.sp) },
+                            singleLine = true,
+                            textStyle = TextStyle(fontSize = 13.sp, color = LernspaceTextPrimary),
+                            modifier = Modifier.weight(1f)
+                        )
+                        FilledIconButton(
+                            onClick = {
+                                if (!isAskingLassoAi) {
+                                    triggerLassoAi(curSel, lassoAiCustomPrompt, lassoAiMode)
+                                }
+                            },
+                            enabled = !isAskingLassoAi,
+                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = LernspaceDark)
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Kirim", tint = LernspaceSurfaceCard, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+
+                when {
+                    isAskingLassoAi && lassoAiResponse.isNullOrBlank() -> {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.5.dp, color = LernspaceDark)
+                            Text("Learnspace AI sedang membaca area yang dilingkari...", fontSize = 13.sp, color = LernspaceTextSecondary)
+                        }
+                    }
+                    lassoAiError != null && lassoAiResponse.isNullOrBlank() -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder)
+                        ) {
+                            Text(
+                                text = lassoAiError ?: "",
+                                fontSize = 13.sp,
+                                color = LernspaceTextPrimary,
+                                modifier = Modifier.padding(12.dp)
+                            )
+                        }
+                    }
+                    !lassoAiResponse.isNullOrBlank() -> {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(12.dp)
+                            ) {
+                                val formulaContent = lassoAiResponse ?: ""
+                                val displayContent = remember(formulaContent, lassoAiMode) {
+                                    if (lassoAiMode == LassoAiMode.FORMULA && formulaContent.isNotBlank()) {
+                                        formatLatexForCanvas(formulaContent)
+                                    } else {
+                                        formulaContent
+                                    }
+                                }
+                                MarkdownLatexContent(
+                                    markdown = displayContent,
+                                    baseFontSize = if (lassoAiMode == LassoAiMode.FORMULA) 18.sp else 13.5.sp,
+                                    textColor = LernspaceTextPrimary,
+                                    accentColor = LernspaceDark,
+                                    isDarkSurface = LocalIsDarkTheme.current,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+
+                                val currentFormulaReply = lassoAiResponse ?: ""
+                                val detectedCircle = remember(currentFormulaReply) { MathPlotHelper.parseCircle(currentFormulaReply) }
+                                if (lassoAiMode == LassoAiMode.FORMULA && isPlottable3DEquation(currentFormulaReply)) {
+                                    Spacer(Modifier.height(8.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (LocalIsDarkTheme.current) Color(0xFF1F2937) else Color(0xFFF8FAFC),
+                                        border = BorderStroke(1.dp, LernspaceBorder),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                if (detectedCircle != null) Icons.Filled.CenterFocusStrong else Icons.Filled.ShowChart,
+                                                contentDescription = null,
+                                                tint = LernspaceDark,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = if (detectedCircle != null) "Persamaan Lingkaran Terdeteksi" else "Persamaan Matematika Terdeteksi",
+                                                    fontSize = 12.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = LernspaceDark
+                                                )
+                                                Text(
+                                                    text = if (detectedCircle != null) {
+                                                        "Pusat P(${MathPlotHelper.formatNumber(detectedCircle.centerX)}, ${MathPlotHelper.formatNumber(detectedCircle.centerY)}), r = ${MathPlotHelper.formatNumber(detectedCircle.radius)}. Plot ke Grafik 2D, GeoNix 3D, atau selesaikan."
+                                                    } else {
+                                                        "Langsung plot ke Grafik 2D, GeoNix 3D, atau selesaikan langkah demi langkah."
+                                                    },
+                                                    fontSize = 11.5.sp,
+                                                    color = LernspaceTextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            val reply = lassoAiResponse
+            val sel = state.lassoSelection
+            if (!reply.isNullOrBlank() && sel != null && !isAskingLassoAi) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (lassoAiMode == LassoAiMode.FORMULA) {
+                        // 1. Salin LaTeX
+                        OutlinedButton(
+                            onClick = {
+                                val clean = cleanLatexFormula(reply)
+                                clipboard.setText(AnnotatedString(clean))
+                                Toast.makeText(context, "Rumus LaTeX disalin", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Salin LaTeX", fontSize = 12.sp, color = LernspaceTextPrimary)
+                        }
+
+                        // 1b. Selesaikan langkah demi langkah
+                        OutlinedButton(
+                            onClick = {
+                                triggerLassoAi(
+                                    sel,
+                                    "Selesaikan persamaan atau soal ini langkah demi langkah secara jelas dan terstruktur.",
+                                    LassoAiMode.AI_TUTOR
+                                )
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Selesaikan", fontSize = 12.sp, color = LernspaceTextPrimary)
+                        }
+
+                        if (MathPlotHelper.isPlottableFunction(reply)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onOpenGraph(cleanLatexFormula(reply))
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, LernspaceDark),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.ShowChart, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                                Spacer(Modifier.width(4.dp))
+                                Text("Grafik 2D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        if (isPlottable3DEquation(reply)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onOpen3DLab(cleanLatexFormula(reply))
+                                    onDismiss()
+                                },
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(1.dp, LernspaceDark),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.ViewInAr, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                                Spacer(Modifier.width(4.dp))
+                                Text("GeoNix 3D", fontSize = 12.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // 2. Gantikan Tulisan (In-Place Replace)
+                        Button(
+                            onClick = {
+                                val formatted = formatLatexForCanvas(reply)
+                                state.deselectAll()
+                                state.pushUndoSnapshot()
+                                state.strokes.removeAll(sel.selectedStrokes)
+                                val boxW = maxOf(sel.bounds.width + 48f, 220f)
+                                val boxH = maxOf(sel.bounds.height + 28f, 80f)
+                                state.textBoxes.add(
+                                    TextBoxElement(
+                                        x = sel.bounds.left.coerceAtLeast(16f),
+                                        y = sel.bounds.top.coerceAtLeast(16f),
+                                        width = boxW,
+                                        height = boxH,
+                                        text = formatted,
+                                        isSelected = true,
+                                        fontSize = 32f,
+                                        hasBackground = false
+                                    )
+                                )
+                                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                                state.saveActivePageData()
+                                onDismiss()
+                                state.lassoSelection = null
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LernspaceDark,
+                                contentColor = LernspaceSurfaceCard
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.AutoFixHigh, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceSurfaceCard)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Gantikan Tulisan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        // Salin Teks Penjelasan
+                        OutlinedButton(
+                            onClick = {
+                                clipboard.setText(AnnotatedString(reply))
+                                Toast.makeText(context, "Teks disalin", Toast.LENGTH_SHORT).show()
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceTextPrimary)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Salin", fontSize = 12.sp, color = LernspaceTextPrimary)
+                        }
+
+                        // Sisipkan ke Kanvas
+                        Button(
+                            onClick = {
+                                val boxW = 760f
+                                val approxLines = reply.lines().sumOf { ((it.length / 44) + 1) }.coerceIn(4, 14)
+                                val boxH = (approxLines * 42f + 56f).coerceIn(220f, 480f)
+                                val insertX = sel.bounds.left.coerceAtLeast(32f)
+                                val insertY = (sel.bounds.bottom + 24f).coerceAtLeast(32f)
+                                state.deselectAll()
+                                state.pushUndoSnapshot()
+                                val textToInsert = if (lassoAiMode == LassoAiMode.FORMULA) {
+                                    formatLatexForCanvas(reply)
+                                } else {
+                                    reply
+                                }
+                                state.textBoxes.add(
+                                    TextBoxElement(
+                                        x = insertX,
+                                        y = insertY,
+                                        width = boxW,
+                                        height = boxH,
+                                        text = textToInsert,
+                                        isSelected = true,
+                                        fontSize = 30f,
+                                        hasBackground = true
+                                    )
+                                )
+                                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                                state.saveActivePageData()
+                                onDismiss()
+                                state.lassoSelection = null
+                            },
+                            shape = RoundedCornerShape(8.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LernspaceDark,
+                                contentColor = LernspaceSurfaceCard
+                            ),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text("Sisipkan ke Kanvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            if (isAskingLassoAi) {
+                TextButton(
+                    onClick = {
+                        onCancelAi()
+                    }
+                ) {
+                    Text("Batal", color = AccentRed, fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val reply = lassoAiResponse
+                    val sel = state.lassoSelection
+                    if (!reply.isNullOrBlank() && sel != null && lassoAiMode == LassoAiMode.FORMULA) {
+                        if (MathPlotHelper.isPlottableFunction(reply)) {
+                            TextButton(
+                                onClick = {
+                                    onOpenGraph(cleanLatexFormula(reply))
+                                    onDismiss()
+                                }
+                            ) {
+                                Text("📈 Grafik Floating", fontSize = 12.sp, color = if (state.isDarkPaper) Color(0xFF38BDF8) else Color(0xFF0284C7), fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        TextButton(
+                            onClick = {
+                                val formatted = formatLatexForCanvas(reply)
+                                val insertX = sel.bounds.left.coerceAtLeast(32f)
+                                val insertY = (sel.bounds.bottom + 20f).coerceAtLeast(32f)
+                                val boxW = maxOf(sel.bounds.width + 48f, 220f)
+                                val boxH = maxOf(sel.bounds.height + 28f, 80f)
+                                state.deselectAll()
+                                state.pushUndoSnapshot()
+                                state.textBoxes.add(
+                                    TextBoxElement(
+                                        x = insertX,
+                                        y = insertY,
+                                        width = boxW,
+                                        height = boxH,
+                                        text = formatted,
+                                        isSelected = true,
+                                        fontSize = 30f,
+                                        hasBackground = true
+                                    )
+                                )
+                                AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                                state.saveActivePageData()
+                                onDismiss()
+                                state.lassoSelection = null
+                            }
+                        ) {
+                            Text("Sisipkan di Bawah", fontSize = 12.sp, color = LernspaceTextSecondary)
+                        }
+                    }
+                    TextButton(
+                        onClick = { onDismiss() }
+                    ) {
+                        Text("Tutup", color = LernspaceTextSecondary)
+                    }
+                }
+            }
+        },
+        shape = RoundedCornerShape(16.dp),
+        containerColor = LernspaceSurfaceCard
+    )
+}
+
+@Composable
+private fun BoxScope.NotePaneViewportOverlays(
+    state: NotePaneState,
+    isDragHovering: Boolean,
+    isImportingDroppedImage: Boolean,
+    onRelinkPdf: () -> Unit,
+    isPageSidebarOpen: Boolean,
+    onTogglePageSidebar: () -> Unit,
+    isRightToolBarOccupied: Boolean,
+    viewportSize: IntSize,
+    isRedPenMinimized: Boolean,
+    onSetRedPenMinimized: (Boolean) -> Unit,
+    lastRedPenBounds: Rect?,
+    onRecheckRedPen: (Rect) -> Unit,
+    onSendLassoToMimo: (PendingMimoImagePrompt) -> Unit,
+    onDismissRedPen: () -> Unit,
+    onCancelRedPenCheck: () -> Unit,
+    showDeletePageDialog: Boolean,
+    onSetShowDeletePageDialog: (Boolean) -> Unit,
+    shouldRejectFloatingTouch: () -> Boolean
+) {
+    if (isDragHovering || isImportingDroppedImage) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .zIndex(35f)
+                .then(
+                    if (isDragHovering) {
+                        Modifier
+                            .background(AccentBlue.copy(alpha = 0.08f))
+                            .border(3.dp, AccentBlue.copy(alpha = 0.75f), RoundedCornerShape(10.dp))
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(999.dp),
+                color = AccentBlue,
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 74.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                ) {
+                    if (isImportingDroppedImage) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Filled.Image,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Text(
+                        text = if (isImportingDroppedImage) "Menyisipkan gambar..." else "Lepas gambar ke kanvas",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+
+    if (state.canvasType == NoteCanvasType.PDF_DOCUMENT && state.pdfLoadFailed) {
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = Color.White,
+            shadowElevation = 6.dp,
+            border = BorderStroke(1.dp, Color(0xFFFCA5A5)),
+            modifier = Modifier
+                .align(Alignment.Center)
+                .padding(24.dp)
+        ) {
+            Column(
+                modifier = Modifier.padding(20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.PictureAsPdf,
+                    contentDescription = null,
+                    tint = Color(0xFFDC2626),
+                    modifier = Modifier.size(32.dp)
+                )
+                Text(
+                    text = "File PDF tidak dapat diakses",
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark,
+                    fontSize = 15.sp
+                )
+                Text(
+                    text = "Izin akses file PDF lama sudah kedaluwarsa atau file dipindahkan. Pilih ulang file PDF agar tersimpan permanen.",
+                    color = LernspaceTextSecondary,
+                    fontSize = 12.sp
+                )
+                Button(
+                    onClick = onRelinkPdf,
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626))
+                ) {
+                    Text("Pilih Ulang Dokumen", color = Color.White)
+                }
+            }
+        }
+    }
+
+    // ── 2. Nebo-Style Collapsible Page Sidebar ──
+    if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
+        NeboPageSidebar(
+            isOpen = isPageSidebarOpen,
+            noteId = state.note.id,
+            currentPageIndex = state.currentPageIndex,
+            totalPages = state.totalPages,
+            pages = state.note.pages,
+            bookmarkVersion = state.bookmarkVersion,
+            currentStrokes = state.strokes,
+            canvasType = state.canvasType,
+            paperStyle = state.paperStyle,
+            isDarkPaper = state.isDarkPaper,
+            pdfUri = state.note.pdfUri,
+            noteTitle = state.note.title,
+            noteSubject = state.note.subject,
+            coverStyle = state.note.coverStyle,
+            coverColorArgb = state.note.coverColorArgb,
+            canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
+            canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
+            onClose = { if (isPageSidebarOpen) onTogglePageSidebar() },
+            onSelectPage = { targetIdx -> state.goToPage(targetIdx) },
+            onToggleBookmark = { targetIdx -> state.togglePageBookmark(targetIdx) },
+            onSetPageLabel = { targetIdx, newLabel -> state.setPageLabel(targetIdx, newLabel) },
+            onAddPage = { state.addNewPage() },
+            onDuplicatePage = { targetIdx -> state.duplicatePage(targetIdx) },
+            onDeletePage = { targetIdx ->
+                state.goToPage(targetIdx)
+                onSetShowDeletePageDialog(true)
+            },
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .fillMaxHeight()
+                .padding(top = 154.dp, bottom = 84.dp, start = 12.dp)
+                .zIndex(20f)
+                .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+        )
+    }
+
+    // ── 3. Floating Page Navigator Bar (Right Edge, animates left when Active Tool Bar docks/previews on Right) ──
+    if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
+        val navBarEndPadding by animateDpAsState(
+            targetValue = if (isRightToolBarOccupied) 68.dp else 12.dp,
+            animationSpec = spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMedium
+            ),
+            label = "pageNavBarEndPadding"
+        )
+        PageNavigatorBar(
+            currentPage = state.currentPageIndex + 1,
+            totalPages = state.totalPages,
+            hasCover = state.canvasType == NoteCanvasType.PAGED_NOTE && CoverStyle.fromString(state.note.coverStyle) != CoverStyle.NONE,
+            pages = state.note.pages,
+            bookmarkVersion = state.bookmarkVersion,
+            isCurrentPageBookmarked = state.isPageBookmarked(state.currentPageIndex),
+            onToggleBookmark = { state.togglePageBookmark() },
+            canAddPage = state.canvasType == NoteCanvasType.PAGED_NOTE,
+            canDeletePage = state.canvasType == NoteCanvasType.PAGED_NOTE && state.totalPages > 1,
+            isSidebarOpen = isPageSidebarOpen,
+            onToggleSidebar = onTogglePageSidebar,
+            onPrevPage = { state.goToPage(state.currentPageIndex - 1) },
+            onNextPage = { state.goToPage(state.currentPageIndex + 1) },
+            onAddPage = { state.addNewPage() },
+            onDeletePage = { onSetShowDeletePageDialog(true) },
+            onJumpToPage = { targetPage -> state.goToPage(targetPage - 1) },
+            onDuplicatePage = { pageIdx -> state.duplicatePage(pageIdx) },
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .statusBarsPadding()
+                .padding(top = 86.dp, end = navBarEndPadding)
+                .zIndex(15f)
+                .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+        )
+    }
+
+    // ── 3b. Socratic Red Pen Line Badges & Floating Tutor Card ──
+    val visibleRedPenSession = state.redPenSession?.takeIf { it.pageIndex == state.currentPageIndex }
+    if (visibleRedPenSession != null) {
+        RedPenLineBadgesOverlay(
+            session = visibleRedPenSession,
+            viewportSize = viewportSize,
+            scaleProvider = { state.scale },
+            panXProvider = { state.panX },
+            panYProvider = { state.panY },
+            onSelectLine = { lineNum ->
+                state.redPenSession = visibleRedPenSession.copy(
+                    activeLineNumber = lineNum,
+                    isRevealingDeeperHint = false
+                )
+                onSetRedPenMinimized(false)
+            },
+            modifier = Modifier
+                .zIndex(13f)
+                .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+        )
+    }
+
+    if (visibleRedPenSession != null || state.isCheckingRedPen || state.redPenError != null) {
+        RedPenTutorCard(
+            session = visibleRedPenSession,
+            isChecking = state.isCheckingRedPen,
+            errorMessage = state.redPenError,
+            isMinimized = isRedPenMinimized,
+            viewportSize = viewportSize,
+            anchorBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds,
+            scaleProvider = { state.scale },
+            panXProvider = { state.panX },
+            panYProvider = { state.panY },
+            onToggleMinimize = { onSetRedPenMinimized(!isRedPenMinimized) },
+            onSelectLine = { lineNum ->
+                visibleRedPenSession?.let { sess ->
+                    state.redPenSession = sess.copy(
+                        activeLineNumber = lineNum,
+                        isRevealingDeeperHint = false
+                    )
+                }
+            },
+            onToggleDeeperHint = {
+                visibleRedPenSession?.let { sess ->
+                    state.redPenSession = sess.copy(
+                        isRevealingDeeperHint = !sess.isRevealingDeeperHint
+                    )
+                }
+            },
+            onRecheck = {
+                val targetBounds = visibleRedPenSession?.selectionBounds ?: lastRedPenBounds
+                if (targetBounds != null) {
+                    onRecheckRedPen(targetBounds)
+                }
+            },
+            onDiscussInMimo = {
+                val sess = visibleRedPenSession ?: return@RedPenTutorCard
+                val safeBitmaps = sess.snapshotBitmapForMimo
+                    ?.takeIf { !it.isRecycled }
+                    ?.let { bmp -> listOf(bmp.copy(Bitmap.Config.ARGB_8888, false)) }
+                    ?: emptyList()
+                val findingsSummary = sess.annotations.joinToString("\n") { ann ->
+                    "- L${ann.line.lineNumber} (${ann.feedback.severity}): ${ann.feedback.shortLabel}"
+                }
+                val prompt = buildString {
+                    if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
+                        append("Bantu bahas langkah pengerjaan pada gambar berlabel L1..LN ini secara lengkap hingga hasil akhir yang benar.\n")
+                        if (findingsSummary.isNotBlank()) {
+                            append("\nRingkasan temuan Red Pen:\n").append(findingsSummary)
+                        }
+                    } else {
+                        append("Help walk through the solution steps in this labeled L1..LN image step-by-step to the final answer.\n")
+                        if (findingsSummary.isNotBlank()) {
+                            append("\nRed Pen findings summary:\n").append(findingsSummary)
+                        }
+                    }
+                }
+                onSendLassoToMimo(
+                    PendingMimoImagePrompt(
+                        displayLabel = if (AppSettingsManager.appLanguage == AppLanguage.INDONESIAN) {
+                            "Bahas hasil cek langkah bersama Mimo"
+                        } else {
+                            "Discuss checked steps with Mimo"
+                        },
+                        prompt = prompt,
+                        bitmaps = safeBitmaps
+                    )
+                )
+            },
+            onDismiss = onDismissRedPen,
+            onCancelCheck = onCancelRedPenCheck,
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .zIndex(17f)
+                .rejectPalmAfterStylus(shouldRejectFloatingTouch)
+        )
+    }
+
+    // Bottom Search Navigator Pill placed OUTSIDE the pan/zoom Box so finger & stylus taps always work
+    if (state.searchHighlightPageIndex == state.currentPageIndex && state.searchHighlightBoxes.isNotEmpty()) {
+        Surface(
+            shape = RoundedCornerShape(999.dp),
+            color = Color(0xFF0F172A).copy(alpha = 0.94f),
+            shadowElevation = 6.dp,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp)
+                .zIndex(22f)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = Color(0xFFFACC15),
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "\"${state.searchHighlightQuery}\" • ${state.searchHighlightActiveIndex + 1}/${state.searchHighlightBoxes.size}",
+                    color = Color.White,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (state.searchHighlightBoxes.size > 1) {
+                    IconButton(
+                        onClick = {
+                            val total = state.searchHighlightBoxes.size
+                            state.focusSearchHighlight((state.searchHighlightActiveIndex - 1 + total) % total)
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "Sebelumnya", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            val total = state.searchHighlightBoxes.size
+                            state.focusSearchHighlight((state.searchHighlightActiveIndex + 1) % total)
+                        },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Berikutnya", tint = Color.White, modifier = Modifier.size(20.dp))
+                    }
+                }
+                IconButton(
+                    onClick = { state.clearSearchHighlights() },
+                    modifier = Modifier.size(32.dp)
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = "Tutup sorotan", tint = Color(0xFFCBD5E1), modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+
+    // Dialog: Confirm Delete Current Page
+    if (showDeletePageDialog) {
+        AlertDialog(
+            onDismissRequest = { onSetShowDeletePageDialog(false) },
+            title = {
+                Text(
+                    text = "Hapus Halaman ${state.currentPageIndex + 1}?",
+                    fontWeight = FontWeight.Bold,
+                    color = LernspaceDark
+                )
+            },
+            text = {
+                Text(
+                    text = "Seluruh coretan dan konten pada halaman ${state.currentPageIndex + 1} akan dihapus secara permanen. Tindakan ini tidak dapat dibatalkan.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = Color(0xFF64748B)
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        state.deleteCurrentPage()
+                        onSetShowDeletePageDialog(false)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFDC2626)),
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text("Hapus Halaman", color = Color.White)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { onSetShowDeletePageDialog(false) }) {
+                    Text("Batal")
+                }
+            },
+            shape = RoundedCornerShape(16.dp),
+            containerColor = Color.White
+        )
+    }
+}
+
+@Composable
+private fun BoxScope.FloatingZoomControls(
+    state: NotePaneState,
+    isZoomLocked: Boolean,
+    onToggleZoomLock: () -> Unit,
+    shouldRejectFloatingTouch: () -> Boolean
+) {
+    val isLeftHanded = AppSettingsManager.handedness == Handedness.LEFT_HANDED
+    Row(
+        modifier = Modifier
+            .align(if (isLeftHanded) Alignment.BottomEnd else Alignment.BottomStart)
+            .navigationBarsPadding()
+            .padding(
+                start = if (isLeftHanded) 0.dp else 14.dp,
+                end = if (isLeftHanded) 14.dp else 0.dp,
+                bottom = 14.dp
+            )
+            .zIndex(15f)
+            .rejectPalmAfterStylus(shouldRejectFloatingTouch),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ZoomIndicator(
+            scaleProvider = { state.scale },
+            onReset = {
+                if (!isZoomLocked) {
+                    state.scale = 1f
+                    state.panX = 0f
+                    state.panY = 0f
+                }
+            }
+        )
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = if (isZoomLocked) AccentBlue else LernspaceSurfaceCard.copy(alpha = 0.94f),
+            shadowElevation = 4.dp,
+            border = BorderStroke(1.dp, if (isZoomLocked) AccentBlue else LernspaceBorder),
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggleZoomLock)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(
+                    imageVector = if (isZoomLocked) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                    contentDescription = if (isZoomLocked) "Buka Kunci Zoom" else "Kunci Zoom",
+                    tint = if (isZoomLocked) Color.White else LernspaceDark,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = if (isZoomLocked) "Zoom Terkunci" else "Kunci Zoom",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isZoomLocked) Color.White else LernspaceDark,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

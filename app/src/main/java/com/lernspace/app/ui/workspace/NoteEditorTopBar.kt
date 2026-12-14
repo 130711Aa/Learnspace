@@ -122,7 +122,6 @@ import com.lernspace.app.core.ai.SearchableTextSegment
 import com.lernspace.app.core.document.DocumentToPdfConverter
 import com.lernspace.app.core.math.MathPlotHelper
 import com.lernspace.app.core.audio.NoteAudioController
-import com.lernspace.app.ui.workspace.components.AudioLectureBar
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.NoteStorageManager
 import com.lernspace.app.data.local.NoteThumbnailCache
@@ -345,7 +344,9 @@ internal fun UnifiedNoteTopBar(
     isExporting: Boolean,
     isDarkPaper: Boolean = false,
     onToggleDarkPaper: () -> Unit = {},
+    isGraphOpen: Boolean = false,
     onOpenGraph: () -> Unit = {},
+    isElementsOpen: Boolean = false,
     onOpenElementsLibrary: () -> Unit = {},
     isRulerVisible: Boolean = false,
     onToggleRuler: () -> Unit = {},
@@ -359,9 +360,12 @@ internal fun UnifiedNoteTopBar(
     onToggleHandbook: () -> Unit = {},
     onTriggerCheatSheet: () -> Unit = {},
     isDocMode: Boolean = false,
+    isAudioRecording: Boolean = false,
+    audioRecordingElapsedMs: Long = 0L,
     hasAudioRecording: Boolean = false,
     isAudioBarOpen: Boolean = false,
     onToggleAudioBar: () -> Unit = {},
+    inlineAudioPlayerContent: (@Composable () -> Unit)? = null,
     isPageSidebarOpen: Boolean = false,
     onTogglePageSidebar: () -> Unit = {},
     isReadOnlyMode: Boolean = false,
@@ -430,13 +434,19 @@ internal fun UnifiedNoteTopBar(
             penColor = penColor,
             highlighterColor = highlighterColor,
             onPickImage = onPickImage,
+            isGraphOpen = isGraphOpen,
             onOpenGraph = onOpenGraph,
+            isElementsOpen = isElementsOpen,
             onOpenElementsLibrary = onOpenElementsLibrary,
             isRulerVisible = isRulerVisible,
             onToggleRuler = onToggleRuler,
             onTriggerCheatSheet = onTriggerCheatSheet,
+            isAudioRecording = isAudioRecording,
+            audioRecordingElapsedMs = audioRecordingElapsedMs,
+            hasAudioRecording = hasAudioRecording,
             isAudioBarOpen = isAudioBarOpen,
             onToggleAudioBar = onToggleAudioBar,
+            inlineAudioPlayerContent = inlineAudioPlayerContent,
             onToggleZoomBox = onToggleZoomBox,
             isDarkPaper = isDarkPaper,
             onToggleDarkPaper = onToggleDarkPaper,

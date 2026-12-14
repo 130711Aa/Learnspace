@@ -1,11 +1,14 @@
 package com.lernspace.app.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.MotionEvent
+import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -25,7 +28,11 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.isSecondaryPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.graphics.withSave
+import androidx.ink.authoring.InProgressStrokeId
+import androidx.ink.authoring.InProgressStrokesFinishedListener
+import androidx.ink.authoring.InProgressStrokesView
 import androidx.ink.authoring.compose.InProgressStrokes
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushBehavior
@@ -41,13 +48,21 @@ import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
+import androidx.input.motionprediction.MotionEventPredictor
 import com.lernspace.app.ui.workspace.model.PenBrushType
 import com.lernspace.app.ui.workspace.model.PenStrokeStyle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.withContext
+import java.util.IdentityHashMap
 import java.util.WeakHashMap
+import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.floor
+
+val LocalIsInMultiWindowMode = staticCompositionLocalOf { false }
 
 @OptIn(ExperimentalInkCustomBrushApi::class)
 val FountainPenBrushFamily: BrushFamily by lazy {
@@ -98,14 +113,26 @@ fun createDynamicPenBrushFamily(
     brushType: PenBrushType,
     tipSharpness: Float,
     pressureSensitivity: Float,
-    tipFlatness: Float
+    tipFlatness: Float,
+    stabilization: Float = 0.15f
 ): BrushFamily {
     val sharp = tipSharpness.coerceIn(0f, 1f)
     val press = pressureSensitivity.coerceIn(0f, 1f)
     val flat = tipFlatness.coerceIn(0f, 1f)
+    val stab = stabilization.coerceIn(0f, 1f)
+    val windowMs = (1L + (49f * stab).toLong()).coerceIn(1L, 50L)
+    val behaviorRespMs = (5L + (20f * stab).toLong()).coerceIn(5L, 25L)
+    val inputModel = BrushFamily.SlidingWindowModel(
+        windowDurationMillis = windowMs,
+        upsamplingFrequencyHz = 180
+    )
 
     return when (brushType) {
-        PenBrushType.MARKER -> StockBrushes.marker()
+        PenBrushType.MARKER -> try {
+            StockBrushes.marker().copy(inputModel = inputModel)
+        } catch (_: Throwable) {
+            StockBrushes.marker()
+        }
         PenBrushType.PRESSURE_PEN -> {
             val behaviors = buildList {
                 if (sharp > 0.02f) {
@@ -131,7 +158,7 @@ fun createDynamicPenBrushFamily(
                             targetModifierRangeStart = (1f - 0.55f * press).coerceIn(0.30f, 0.98f),
                             targetModifierRangeEnd = (1f + 1.40f * press).coerceAtLeast(1.02f),
                             OutOfRange.CLAMP,
-                            responseTimeMillis = 15L,
+                            responseTimeMillis = behaviorRespMs,
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         )
                     )
@@ -146,33 +173,38 @@ fun createDynamicPenBrushFamily(
                             targetModifierRangeStart = 1.0f,
                             targetModifierRangeEnd = (1.0f + 0.65f * flat).coerceAtLeast(1.02f),
                             OutOfRange.CLAMP,
-                            responseTimeMillis = 20L,
+                            responseTimeMillis = behaviorRespMs,
                         )
                     )
                 }
             }
             BrushFamily(
                 tip = BrushTip(behaviors = behaviors),
-                inputModel = BrushFamily.SlidingWindowModel(),
+                inputModel = inputModel,
             )
         }
     }
 }
 
-private val styledPathTmpInput = StrokeInput()
-private val styledPathReusable = android.graphics.Path()
-private val styledPaintReusable = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-    style = Paint.Style.STROKE
-    strokeCap = Paint.Cap.ROUND
-    strokeJoin = Paint.Join.ROUND
+private class StyledStrokeScratch {
+    val tmpInput = StrokeInput()
+    val path = android.graphics.Path()
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
 }
+
+private val mainStyledScratch = StyledStrokeScratch()
 
 private fun drawStyledOrInkStroke(
     canvas: android.graphics.Canvas,
     stroke: Stroke,
     style: PenStrokeStyle?,
     renderer: CanvasStrokeRenderer,
-    matrix: Matrix
+    matrix: Matrix,
+    scratch: StyledStrokeScratch = mainStyledScratch
 ) {
     if (style == null || style == PenStrokeStyle.SOLID || stroke.inputs.size < 2) {
         renderer.draw(canvas = canvas, stroke = stroke, strokeToScreenTransform = matrix)
@@ -180,22 +212,146 @@ private fun drawStyledOrInkStroke(
     }
     val inputs = stroke.inputs
     val count = inputs.size
-    styledPathReusable.reset()
-    inputs.populate(0, styledPathTmpInput)
-    styledPathReusable.moveTo(styledPathTmpInput.x, styledPathTmpInput.y)
+    scratch.path.reset()
+    inputs.populate(0, scratch.tmpInput)
+    scratch.path.moveTo(scratch.tmpInput.x, scratch.tmpInput.y)
     for (i in 1 until count) {
-        inputs.populate(i, styledPathTmpInput)
-        styledPathReusable.lineTo(styledPathTmpInput.x, styledPathTmpInput.y)
+        inputs.populate(i, scratch.tmpInput)
+        scratch.path.lineTo(scratch.tmpInput.x, scratch.tmpInput.y)
     }
     val w = stroke.brush.size.coerceAtLeast(1f)
-    styledPaintReusable.color = stroke.brush.colorIntArgb
-    styledPaintReusable.strokeWidth = w
-    styledPaintReusable.pathEffect = when (style) {
+    scratch.paint.color = stroke.brush.colorIntArgb
+    scratch.paint.strokeWidth = w
+    scratch.paint.pathEffect = when (style) {
         PenStrokeStyle.DASHED -> android.graphics.DashPathEffect(floatArrayOf(w * 3.0f, w * 2.2f), 0f)
         PenStrokeStyle.DOTTED -> android.graphics.DashPathEffect(floatArrayOf(0.1f, w * 2.2f), 0f)
         PenStrokeStyle.SOLID -> null
     }
-    canvas.drawPath(styledPathReusable, styledPaintReusable)
+    canvas.drawPath(scratch.path, scratch.paint)
+}
+
+private val audioFlowTmpInput = StrokeInput()
+private val audioFlowTmpInput2 = StrokeInput()
+private val audioFlowTipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    style = Paint.Style.FILL
+}
+
+private fun strokeVisualDurationMs(stroke: Stroke, scratchInput: StrokeInput): Long {
+    val count = stroke.inputs.size
+    if (count < 2) return 220L
+    stroke.inputs.populate(0, scratchInput)
+    val t0 = scratchInput.elapsedTimeMillis
+    stroke.inputs.populate(count - 1, scratchInput)
+    val tEnd = scratchInput.elapsedTimeMillis
+    return (tEnd - t0).coerceIn(180L, 1800L)
+}
+
+private fun drawFlowingStrokePrefix(
+    canvas: android.graphics.Canvas,
+    stroke: Stroke,
+    progress: Float,
+    isDarkPaper: Boolean,
+    style: PenStrokeStyle?,
+    scratch: StyledStrokeScratch,
+    tipPaint: Paint
+) {
+    val inputs = stroke.inputs
+    val count = inputs.size
+    if (count == 0 || progress <= 0f) return
+
+    val w = stroke.brush.size.coerceAtLeast(1f)
+    val rawColor = stroke.brush.colorIntArgb
+    val resolvedColor = if (!isHighlighterStroke(stroke) && isDarkPaper && isDarkInkColor(rawColor)) {
+        0xFFF8FAFC.toInt()
+    } else {
+        rawColor
+    }
+
+    if (count == 1) {
+        inputs.populate(0, scratch.tmpInput)
+        tipPaint.color = resolvedColor
+        canvas.drawCircle(scratch.tmpInput.x, scratch.tmpInput.y, w * 0.5f, tipPaint)
+        return
+    }
+
+    inputs.populate(0, scratch.tmpInput)
+    val t0 = scratch.tmpInput.elapsedTimeMillis
+    inputs.populate(count - 1, audioFlowTmpInput2)
+    val tEnd = audioFlowTmpInput2.elapsedTimeMillis
+    val rawDur = tEnd - t0
+
+    scratch.path.reset()
+    var prevX = scratch.tmpInput.x
+    var prevY = scratch.tmpInput.y
+    var prevT = t0
+    var tipX = prevX
+    var tipY = prevY
+    scratch.path.moveTo(prevX, prevY)
+
+    if (rawDur > 20L) {
+        val targetElapsed = t0 + (rawDur * progress).toLong()
+        for (i in 1 until count) {
+            inputs.populate(i, scratch.tmpInput)
+            val x = scratch.tmpInput.x
+            val y = scratch.tmpInput.y
+            val t = scratch.tmpInput.elapsedTimeMillis
+            if (t <= targetElapsed) {
+                scratch.path.quadTo(prevX, prevY, (prevX + x) * 0.5f, (prevY + y) * 0.5f)
+                prevX = x
+                prevY = y
+                prevT = t
+                tipX = x
+                tipY = y
+            } else {
+                val frac = if (t > prevT) ((targetElapsed - prevT).toFloat() / (t - prevT).toFloat()).coerceIn(0f, 1f) else 1f
+                tipX = prevX + (x - prevX) * frac
+                tipY = prevY + (y - prevY) * frac
+                scratch.path.lineTo(tipX, tipY)
+                break
+            }
+        }
+    } else {
+        var totalLen = 0f
+        var lx = prevX
+        var ly = prevY
+        for (i in 1 until count) {
+            inputs.populate(i, scratch.tmpInput)
+            totalLen += kotlin.math.hypot(scratch.tmpInput.x - lx, scratch.tmpInput.y - ly)
+            lx = scratch.tmpInput.x
+            ly = scratch.tmpInput.y
+        }
+        val targetLen = totalLen * progress
+        var accumLen = 0f
+        for (i in 1 until count) {
+            inputs.populate(i, scratch.tmpInput)
+            val x = scratch.tmpInput.x
+            val y = scratch.tmpInput.y
+            val segLen = kotlin.math.hypot(x - prevX, y - prevY)
+            if (accumLen + segLen <= targetLen) {
+                scratch.path.quadTo(prevX, prevY, (prevX + x) * 0.5f, (prevY + y) * 0.5f)
+                accumLen += segLen
+                prevX = x
+                prevY = y
+                tipX = x
+                tipY = y
+            } else {
+                val frac = if (segLen > 1e-4f) ((targetLen - accumLen) / segLen).coerceIn(0f, 1f) else 1f
+                tipX = prevX + (x - prevX) * frac
+                tipY = prevY + (y - prevY) * frac
+                scratch.path.lineTo(tipX, tipY)
+                break
+            }
+        }
+    }
+
+    scratch.paint.color = resolvedColor
+    scratch.paint.strokeWidth = w
+    scratch.paint.pathEffect = when (style) {
+        PenStrokeStyle.DASHED -> android.graphics.DashPathEffect(floatArrayOf(w * 3.0f, w * 2.2f), 0f)
+        PenStrokeStyle.DOTTED -> android.graphics.DashPathEffect(floatArrayOf(0.1f, w * 2.2f), 0f)
+        PenStrokeStyle.SOLID, null -> null
+    }
+    canvas.drawPath(scratch.path, scratch.paint)
 }
 
 fun createDefaultPenBrush(): Brush {
@@ -227,6 +383,8 @@ private fun isHighlighterStroke(stroke: Stroke): Boolean {
 }
 
 private const val CHUNK_WORLD_SIZE = 512f
+private const val MAX_LIVE_TAIL_STROKES = 48
+private const val LIVE_TAIL_BAKE_BATCH = 32
 
 object SharedStrokeBoundsCache {
     private val lock = Any()
@@ -288,7 +446,9 @@ private fun recordStrokesToCanvas(
     isDarkPaper: Boolean,
     darkStrokePaint: Paint,
     renderer: CanvasStrokeRenderer,
-    localMatrix: Matrix
+    localMatrix: Matrix,
+    strokeLineStyles: Map<Stroke, PenStrokeStyle> = emptyMap(),
+    scratch: StyledStrokeScratch = mainStyledScratch
 ) {
     if (!isDarkPaper) {
         // Pass 1: Under-ink highlighter rendering (luminous color washes behind text)
@@ -303,11 +463,15 @@ private fun recordStrokesToCanvas(
         }
         // Pass 2: Regular pen and shape strokes rendered crisp on top
         for (i in 0 until strokes.size) {
-            if (!isHighlighterStroke(strokes[i])) {
-                renderer.draw(
+            val s = strokes[i]
+            if (!isHighlighterStroke(s)) {
+                drawStyledOrInkStroke(
                     canvas = rc,
-                    stroke = strokes[i],
-                    strokeToScreenTransform = localMatrix
+                    stroke = s,
+                    style = strokeLineStyles[s],
+                    renderer = renderer,
+                    matrix = localMatrix,
+                    scratch = scratch
                 )
             }
         }
@@ -338,22 +502,30 @@ private fun recordStrokesToCanvas(
             if (isDark) {
                 rc.saveLayer(null, darkStrokePaint)
                 for (j in batchStart until i) {
-                    if (!isHighlighterStroke(strokes[j])) {
-                        renderer.draw(
+                    val s = strokes[j]
+                    if (!isHighlighterStroke(s)) {
+                        drawStyledOrInkStroke(
                             canvas = rc,
-                            stroke = strokes[j],
-                            strokeToScreenTransform = localMatrix
+                            stroke = s,
+                            style = strokeLineStyles[s],
+                            renderer = renderer,
+                            matrix = localMatrix,
+                            scratch = scratch
                         )
                     }
                 }
                 rc.restore()
             } else {
                 for (j in batchStart until i) {
-                    if (!isHighlighterStroke(strokes[j])) {
-                        renderer.draw(
+                    val s = strokes[j]
+                    if (!isHighlighterStroke(s)) {
+                        drawStyledOrInkStroke(
                             canvas = rc,
-                            stroke = strokes[j],
-                            strokeToScreenTransform = localMatrix
+                            stroke = s,
+                            style = strokeLineStyles[s],
+                            renderer = renderer,
+                            matrix = localMatrix,
+                            scratch = scratch
                         )
                     }
                 }
@@ -427,12 +599,16 @@ private class WorldStrokeChunk(
         return maxX >= left && minX <= right && maxY >= top && minY <= bottom
     }
 
-    fun isReady(isDarkPaper: Boolean, desiredLodScale: Float): Boolean {
+    private fun computeTargetScale(desiredLodScale: Float): Float {
         val baseW = if (maxX > minX) (maxX - minX) else 512f
         val baseH = if (maxY > minY) (maxY - minY) else 512f
         val maxDim = maxOf(baseW, baseH).coerceAtLeast(1f)
         val maxSafeScale = (2048f / maxDim).coerceAtLeast(1f)
-        val targetScale = desiredLodScale.coerceAtMost(maxSafeScale)
+        return desiredLodScale.coerceAtMost(maxSafeScale)
+    }
+
+    fun isReady(isDarkPaper: Boolean, desiredLodScale: Float): Boolean {
+        val targetScale = computeTargetScale(desiredLodScale)
         return recorded && recordedDarkPaper == isDarkPaper && recordedScale == targetScale && renderNode.hasDisplayList()
     }
 
@@ -440,13 +616,12 @@ private class WorldStrokeChunk(
         isDarkPaper: Boolean,
         darkStrokePaint: Paint,
         renderer: CanvasStrokeRenderer,
-        desiredLodScale: Float
+        desiredLodScale: Float,
+        strokeLineStyles: Map<Stroke, PenStrokeStyle> = emptyMap()
     ) {
         val baseW = if (maxX > minX) (maxX - minX) else 512f
         val baseH = if (maxY > minY) (maxY - minY) else 512f
-        val maxDim = maxOf(baseW, baseH).coerceAtLeast(1f)
-        val maxSafeScale = (2048f / maxDim).coerceAtLeast(1f)
-        val targetScale = desiredLodScale.coerceAtMost(maxSafeScale)
+        val targetScale = computeTargetScale(desiredLodScale)
 
         if (recorded && recordedDarkPaper == isDarkPaper && recordedScale == targetScale && renderNode.hasDisplayList()) {
             return
@@ -471,7 +646,8 @@ private class WorldStrokeChunk(
                 isDarkPaper = isDarkPaper,
                 darkStrokePaint = darkStrokePaint,
                 renderer = renderer,
-                localMatrix = localMatrix
+                localMatrix = localMatrix,
+                strokeLineStyles = strokeLineStyles
             )
         } finally {
             renderNode.endRecording()
@@ -484,6 +660,7 @@ private class WorldStrokeChunk(
     fun discard() {
         renderNode.discardDisplayList()
         strokes.clear()
+        recorded = false
     }
 }
 
@@ -492,6 +669,7 @@ private class GpuChunkCache(
     private val boundsIndex: StrokeBoundsIndex
 ) {
     val cachedStrokeRefs = ArrayList<Stroke>()
+    val liveTailStrokes = ArrayList<Stroke>()
     val chunksMap = HashMap<Long, WorldStrokeChunk>()
     val chunksList = ArrayList<WorldStrokeChunk>()
     private val tempBuckets = HashMap<Long, ArrayList<Stroke>>()
@@ -504,8 +682,17 @@ private class GpuChunkCache(
         }
         chunksList.clear()
         chunksMap.clear()
+        liveTailStrokes.clear()
         cachedStrokeRefs.clear()
         lastHiddenStrokes = emptySet()
+    }
+
+    fun flushLiveTail() {
+        if (liveTailStrokes.isEmpty()) return
+        for (i in 0 until liveTailStrokes.size) {
+            addStrokeToChunk(liveTailStrokes[i])
+        }
+        liveTailStrokes.clear()
     }
 
     private fun chunkKeyForStroke(stroke: Stroke): Long {
@@ -547,11 +734,21 @@ private class GpuChunkCache(
         if (prefixMatch && hiddenStrokes.isEmpty()) {
             for (i in cachedStrokeRefs.size until count) {
                 val s = strokes[i]
-                addStrokeToChunk(s)
+                liveTailStrokes.add(s)
                 cachedStrokeRefs.add(s)
+            }
+            // Cap the uncached tail so direct-drawn strokes never accumulate unboundedly during rapid writing
+            if (liveTailStrokes.size > MAX_LIVE_TAIL_STROKES) {
+                val bakeCount = (liveTailStrokes.size - (MAX_LIVE_TAIL_STROKES - LIVE_TAIL_BAKE_BATCH))
+                    .coerceAtMost(liveTailStrokes.size)
+                for (i in 0 until bakeCount) {
+                    addStrokeToChunk(liveTailStrokes[i])
+                }
+                liveTailStrokes.subList(0, bakeCount).clear()
             }
         } else {
             // Smart per-chunk diff: only chunks whose strokes changed (e.g. under eraser or lasso drag) re-record!
+            liveTailStrokes.clear()
             tempBuckets.values.forEach { it.clear() }
             for (i in 0 until count) {
                 val s = strokes[i]
@@ -892,6 +1089,7 @@ fun DrawingSurface(
 
     var chunkWarmupTick by remember { mutableIntStateOf(0) }
     var hasPendingChunks by remember { mutableStateOf(false) }
+    var tailFlushTick by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(hasPendingChunks, chunkWarmupTick) {
         if (hasPendingChunks) {
@@ -900,13 +1098,26 @@ fun DrawingSurface(
         }
     }
 
+    LaunchedEffect(gpuChunkCache) {
+        snapshotFlow { strokes.size }.collectLatest { count ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && count > 0) {
+                delay(650L)
+                if (gpuChunkCache.liveTailStrokes.isNotEmpty()) {
+                    gpuChunkCache.flushLiveTail()
+                    tailFlushTick++
+                }
+            }
+        }
+    }
+
     Box(
         modifier = modifier.clipToBounds()
     ) {
         // ─── Layer 1: Pure Native Vector Rendering (Razor-Sharp at Any Zoom Level!) ───
         Canvas(modifier = Modifier.fillMaxSize()) {
-            // Read warmup tick so deferred chunks progressively stream in across frames without freezing UI
+            // Read warmup/flush ticks so deferred chunks stream in across frames and idle tail strokes bake
             val warmupTick = chunkWarmupTick
+            val flushTick = tailFlushTick
             if (strokes.isEmpty()) return@Canvas
 
             val s = currentScaleProvider().coerceAtLeast(0.05f)
@@ -933,7 +1144,7 @@ fun DrawingSurface(
                     nativeCanvas.translate(px, py)
                     nativeCanvas.scale(s, s)
 
-                    // Pass A: Unreached timestamped strokes (rendered in muted gray)
+                    // Pass A: Unreached & actively-flowing strokes' unrevealed tails (muted gray guide)
                     var hasUnreached = false
                     for (i in 0 until strokes.size) {
                         val st = strokes[i]
@@ -963,14 +1174,24 @@ fun DrawingSurface(
                         nativeCanvas.restore()
                     }
 
-                    // Pass B: Reached strokes (and untimestamped strokes) rendered in full original color
+                    // Pass B: Fully reached strokes (and untimestamped strokes) rendered in crisp full color
                     val reachedStrokes = ArrayList<Stroke>(strokes.size)
+                    val flowingStrokes = ArrayList<Pair<Stroke, Float>>()
                     for (i in 0 until strokes.size) {
                         val stroke = strokes[i]
                         if (stroke in hiddenStrokes) continue
                         val ts = strokeAudioTimestamps[stroke]
-                        if (ts == null || ts <= playPosMs) {
+                        if (ts == null || playPosMs >= ts) {
                             reachedStrokes.add(stroke)
+                        } else {
+                            val durMs = strokeVisualDurationMs(stroke, audioFlowTmpInput)
+                            val startMs = (ts - durMs).coerceAtLeast(0L)
+                            if (playPosMs > startMs) {
+                                val progress = ((playPosMs - startMs).toFloat() / durMs.toFloat()).coerceIn(0f, 1f)
+                                if (progress > 0.01f) {
+                                    flowingStrokes.add(stroke to progress)
+                                }
+                            }
                         }
                     }
                     if (reachedStrokes.isNotEmpty()) {
@@ -989,8 +1210,46 @@ fun DrawingSurface(
                             strokeLineStyles = strokeLineStyles
                         )
                     }
+
+                    // Pass C: Actively flowing strokes drawn along their real stroke direction
+                    if (flowingStrokes.isNotEmpty()) {
+                        for (i in 0 until flowingStrokes.size) {
+                            val (stroke, progress) = flowingStrokes[i]
+                            if (!isHighlighterStroke(stroke)) continue
+                            val bounds = boundsIndex.getStrokeBounds(stroke)
+                            if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
+                                continue
+                            }
+                            drawFlowingStrokePrefix(
+                                canvas = nativeCanvas,
+                                stroke = stroke,
+                                progress = progress,
+                                isDarkPaper = isDarkPaper,
+                                style = strokeLineStyles[stroke],
+                                scratch = mainStyledScratch,
+                                tipPaint = audioFlowTipPaint
+                            )
+                        }
+                        for (i in 0 until flowingStrokes.size) {
+                            val (stroke, progress) = flowingStrokes[i]
+                            if (isHighlighterStroke(stroke)) continue
+                            val bounds = boundsIndex.getStrokeBounds(stroke)
+                            if (bounds != null && !boundsIndex.intersects(bounds, visLeft, visTop, visRight, visBottom)) {
+                                continue
+                            }
+                            drawFlowingStrokePrefix(
+                                canvas = nativeCanvas,
+                                stroke = stroke,
+                                progress = progress,
+                                isDarkPaper = isDarkPaper,
+                                style = strokeLineStyles[stroke],
+                                scratch = mainStyledScratch,
+                                tipPaint = audioFlowTipPaint
+                            )
+                        }
+                    }
                 }
-            } else if (!hasStyledStrokes && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated && s <= 4f) {
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gpuChunkCache != null && nativeCanvas.isHardwareAccelerated && s <= 4f) {
                 gpuChunkCache.syncStrokes(strokes, hiddenStrokes, isDarkPaper)
                 val desiredLodScale = when {
                     s <= 1.25f -> 1f
@@ -1019,7 +1278,8 @@ fun DrawingSurface(
                                 isDarkPaper = isDarkPaper,
                                 darkStrokePaint = darkStrokePaint,
                                 renderer = canvasStrokeRenderer,
-                                desiredLodScale = desiredLodScale
+                                desiredLodScale = desiredLodScale,
+                                strokeLineStyles = strokeLineStyles
                             )
                             newlyRecordedInFrame++
                         }
@@ -1034,6 +1294,26 @@ fun DrawingSurface(
                     }
                     if (hasPendingChunks != pendingMore) {
                         hasPendingChunks = pendingMore
+                    }
+
+                    if (gpuChunkCache.liveTailStrokes.isNotEmpty()) {
+                        directMatrix.reset()
+                        directMatrix.postScale(s, s)
+                        directMatrix.postTranslate(px, py)
+                        drawCulledStrokesDirect(
+                            canvas = nativeCanvas,
+                            strokes = gpuChunkCache.liveTailStrokes,
+                            isDarkPaper = isDarkPaper,
+                            darkStrokePaint = darkStrokePaint,
+                            renderer = canvasStrokeRenderer,
+                            matrix = directMatrix,
+                            boundsIndex = boundsIndex,
+                            visLeft = visLeft,
+                            visTop = visTop,
+                            visRight = visRight,
+                            visBottom = visBottom,
+                            strokeLineStyles = strokeLineStyles
+                        )
                     }
 
                     if (movingStrokes.isNotEmpty() && movingStrokesCache != null) {
@@ -1287,62 +1567,205 @@ private fun ActiveInkingOverlay(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .then(
-                Modifier.pointerInput(isFingerDrawingEnabled) {
-                    awaitEachGesture {
-                        val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
-                        if (down.type == PointerType.Touch && !isFingerDrawingEnabled) {
-                            down.consume()
-                            while (true) {
-                                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
-                                event.changes.forEach { if (it.type == PointerType.Touch) it.consume() }
-                                if (event.changes.none { it.pressed }) break
-                            }
-                        } else if (down.type == PointerType.Stylus || down.type == PointerType.Eraser ||
-                            (isFingerDrawingEnabled && down.type == PointerType.Touch)
-                        ) {
-                            // Immediately sync transform if user switches from pan to stroke within <120ms
-                            val latest = computeInverseTransformMatrix(
-                                currentScaleProvider(),
-                                currentPanXProvider(),
-                                currentPanYProvider()
-                            )
-                            if (latest != pointerEventToWorldMatrix) {
-                                pointerEventToWorldMatrix = latest
-                            }
-                        }
-                    }
-                }
-            )
-    ) {
-        key(effectiveCurrentBrush, transformGeneration) {
-            InProgressStrokes(
-                defaultBrush = effectiveCurrentBrush,
-                nextBrush = effectiveGetNextBrush,
-                pointerEventToWorldTransform = pointerEventToWorldMatrix,
-                strokeToWorldTransform = identityComposeMatrix,
-                onStrokesFinished = { finishedStrokes ->
-                    val normalizedStrokes = if (isDarkPaper && isDarkInkColor(currentBrush.colorIntArgb)) {
-                        finishedStrokes.map { stroke ->
-                            // Store stroke with true logical brush (e.g. black)
-                            // so that PDF export and light paper toggling remain perfectly preserved!
-                            if (stroke.brush.colorIntArgb == 0xFFF8FAFC.toInt()) {
-                                Stroke(currentBrush, stroke.inputs)
-                            } else {
-                                stroke
-                            }
-                        }
+    val isInMultiWindowMode = LocalIsInMultiWindowMode.current
+    val currentOriginalBrush by rememberUpdatedState(currentBrush)
+    val currentIsDarkPaper by rememberUpdatedState(isDarkPaper)
+    val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
+
+    val normalizeAndDispatchFinishedStrokes = remember {
+        { finishedStrokes: List<Stroke> ->
+            val origBrush = currentOriginalBrush
+            val normalizedStrokes = if (currentIsDarkPaper && isDarkInkColor(origBrush.colorIntArgb)) {
+                finishedStrokes.map { stroke ->
+                    // Store stroke with true logical brush (e.g. black)
+                    // so that PDF export and light paper toggling remain perfectly preserved!
+                    if (stroke.brush.colorIntArgb == 0xFFF8FAFC.toInt()) {
+                        Stroke(origBrush, stroke.inputs)
                     } else {
-                        finishedStrokes
+                        stroke
                     }
-                    onStrokesFinished(normalizedStrokes)
                 }
-            )
+            } else {
+                finishedStrokes
+            }
+            currentOnStrokesFinished(normalizedStrokes)
         }
+    }
+
+    key(isInMultiWindowMode) {
+        DirectInProgressStrokesView(
+            useHighLatency = isInMultiWindowMode,
+            onGetNextBrush = effectiveGetNextBrush,
+            isFingerDrawingEnabled = isFingerDrawingEnabled,
+            transformGeneration = transformGeneration,
+            scaleProvider = scaleProvider,
+            panXProvider = panXProvider,
+            panYProvider = panYProvider,
+            onStrokesFinished = normalizeAndDispatchFinishedStrokes
+        )
+    }
+}
+
+/**
+ * Direct `InProgressStrokesView` wrapper used for both fullscreen (front-buffered low-latency)
+ * and OS split-screen (`useHighLatencyRenderHelper = true`).
+ *
+ * Bypassing Compose `InProgressStrokes` avoids `obtainLocalMotionEvent` discarding
+ * `MotionEvent` historical stylus samples whenever a frame takes >11ms, keeping rapid
+ * tight loops (like fast 'a's) 100% intact.
+ */
+@Composable
+private fun DirectInProgressStrokesView(
+    useHighLatency: Boolean,
+    onGetNextBrush: () -> Brush,
+    isFingerDrawingEnabled: Boolean,
+    transformGeneration: Int,
+    scaleProvider: () -> Float,
+    panXProvider: () -> Float,
+    panYProvider: () -> Float,
+    onStrokesFinished: (List<Stroke>) -> Unit
+) {
+    val currentGetNextBrush by rememberUpdatedState(onGetNextBrush)
+    val currentIsFingerDrawing by rememberUpdatedState(isFingerDrawingEnabled)
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentPanXProvider by rememberUpdatedState(panXProvider)
+    val currentPanYProvider by rememberUpdatedState(panYProvider)
+    val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
+
+    var viewRef by remember { mutableStateOf<InProgressStrokesView?>(null) }
+
+    LaunchedEffect(transformGeneration) {
+        viewRef?.cancelUnfinishedStrokes()
+    }
+
+    AndroidView(
+        modifier = Modifier.fillMaxSize().clipToBounds(),
+        factory = { context ->
+            val view = InProgressStrokesView(context).apply {
+                @Suppress("DEPRECATION", "RestrictedApi")
+                useHighLatencyRenderHelper = useHighLatency
+                if (Build.VERSION.SDK_INT >= 35) {
+                    requestedFrameRate = View.REQUESTED_FRAME_RATE_CATEGORY_HIGH
+                }
+                eagerInit()
+            }
+            val predictor = MotionEventPredictor.newInstance(view)
+            val activeStrokes = mutableMapOf<Int, InProgressStrokeId>()
+            val identityMatrix = Matrix()
+
+            val finishedListener = object : InProgressStrokesFinishedListener {
+                override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
+                    if (strokes.isNotEmpty()) {
+                        currentOnStrokesFinished(strokes.values.toList())
+                        view.removeFinishedStrokes(strokes.keys)
+                    }
+                }
+            }
+            view.addFinishedStrokesListener(finishedListener)
+
+            fun isAllowedTool(toolType: Int, buttonState: Int): Boolean {
+                if (toolType == MotionEvent.TOOL_TYPE_ERASER) return false
+                if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                    val secondaryMask = MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY
+                    return (buttonState and secondaryMask) == 0
+                }
+                return currentIsFingerDrawing && toolType == MotionEvent.TOOL_TYPE_FINGER
+            }
+
+            view.setOnTouchListener { v, event ->
+                val actionMasked = event.actionMasked
+                val actionIndex = event.actionIndex
+
+                when (actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        val toolType = event.getToolType(actionIndex)
+                        if (!isAllowedTool(toolType, event.buttonState)) {
+                            return@setOnTouchListener false
+                        }
+                        if (!useHighLatency && actionMasked == MotionEvent.ACTION_DOWN) {
+                            v.requestUnbufferedDispatch(event)
+                        }
+                        predictor.record(event)
+                        val pointerId = event.getPointerId(actionIndex)
+                        val worldMatrix = computeInverseAndroidMatrix(
+                            currentScaleProvider(),
+                            currentPanXProvider(),
+                            currentPanYProvider()
+                        )
+                        val strokeId = view.startStroke(
+                            event = event,
+                            pointerId = pointerId,
+                            brush = currentGetNextBrush(),
+                            motionEventToWorldTransform = worldMatrix,
+                            strokeToWorldTransform = identityMatrix
+                        )
+                        activeStrokes[pointerId] = strokeId
+                        true
+                    }
+
+                    MotionEvent.ACTION_MOVE -> {
+                        if (activeStrokes.isEmpty()) return@setOnTouchListener false
+                        predictor.record(event)
+                        val predicted = predictor.predict()
+                        try {
+                            for (i in 0 until event.pointerCount) {
+                                val pointerId = event.getPointerId(i)
+                                val strokeId = activeStrokes[pointerId] ?: continue
+                                view.addToStroke(event, pointerId, strokeId, predicted)
+                            }
+                        } finally {
+                            predicted?.recycle()
+                        }
+                        true
+                    }
+
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                        val pointerId = event.getPointerId(actionIndex)
+                        val strokeId = activeStrokes.remove(pointerId) ?: return@setOnTouchListener false
+                        predictor.record(event)
+                        view.finishStroke(event, pointerId, strokeId)
+                        true
+                    }
+
+                    MotionEvent.ACTION_CANCEL -> {
+                        if (activeStrokes.isNotEmpty()) {
+                            activeStrokes.clear()
+                            view.cancelUnfinishedStrokes()
+                            true
+                        } else {
+                            false
+                        }
+                    }
+
+                    else -> false
+                }
+            }
+
+            viewRef = view
+            view
+        },
+        onRelease = { view ->
+            view.cancelUnfinishedStrokes()
+            view.clearFinishedStrokesListeners()
+            if (viewRef === view) {
+                viewRef = null
+            }
+        }
+    )
+}
+
+private fun computeInverseAndroidMatrix(
+    scale: Float,
+    panX: Float,
+    panY: Float
+): Matrix {
+    val s = scale.coerceAtLeast(0.05f)
+    val renderMatrix = Matrix().apply {
+        postScale(s, s)
+        postTranslate(panX, panY)
+    }
+    return Matrix().also { inv ->
+        renderMatrix.invert(inv)
     }
 }
 
@@ -1351,13 +1774,7 @@ private fun computeInverseTransformMatrix(
     panX: Float,
     panY: Float
 ): androidx.compose.ui.graphics.Matrix {
-    val s = scale.coerceAtLeast(0.05f)
-    val renderMatrix = Matrix().apply {
-        postScale(s, s)
-        postTranslate(panX, panY)
-    }
-    val inv = Matrix()
-    renderMatrix.invert(inv)
+    val inv = computeInverseAndroidMatrix(scale, panX, panY)
     return androidx.compose.ui.graphics.Matrix().apply {
         setFrom(inv)
     }
