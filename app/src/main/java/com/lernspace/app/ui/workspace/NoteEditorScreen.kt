@@ -100,7 +100,9 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -278,7 +280,7 @@ fun NoteEditorScreen(
         }
     }
     var showAudioBar by remember(activeState.note.id) {
-        mutableStateOf(audioController.hasExistingRecording)
+        mutableStateOf(false)
     }
     val currentAudioController by rememberUpdatedState(audioController)
 
@@ -444,6 +446,20 @@ fun NoteEditorScreen(
     var isPageSidebarOpen by remember { mutableStateOf(false) }
     var isActiveToolBarOnRight by remember { mutableStateOf(false) }
     var isActiveToolBarOnBottom by remember { mutableStateOf(false) }
+    var editorRootWindowPos by remember { mutableStateOf(Offset.Zero) }
+    var editorRootSize by remember { mutableStateOf(IntSize.Zero) }
+    var draggedTabNote by remember { mutableStateOf<NoteUiModel?>(null) }
+    var draggedTabWindowPos by remember { mutableStateOf(Offset.Zero) }
+    var pendingSplitDropOnLeft by remember { mutableStateOf(false) }
+    val tabDropSide: String? = remember(draggedTabNote, draggedTabWindowPos, editorRootWindowPos, editorRootSize, topBarHeightPx) {
+        val dragged = draggedTabNote ?: return@remember null
+        if (editorRootSize.width <= 0) return@remember null
+        val relY = draggedTabWindowPos.y - editorRootWindowPos.y
+        val thresholdY = if (topBarHeightPx > 0) topBarHeightPx * 0.75f else 64f
+        if (relY <= thresholdY) return@remember null
+        val relX = draggedTabWindowPos.x - editorRootWindowPos.x
+        if (relX < editorRootSize.width * 0.5f) "LEFT" else "RIGHT"
+    }
     var isReadOnlyMode by remember { mutableStateOf(false) }
     var zoomBoxToggleCount by remember { mutableIntStateOf(0) }
     var activeDocToolbar by remember { mutableStateOf<(@Composable () -> Unit)?>(null) }
@@ -691,7 +707,15 @@ fun NoteEditorScreen(
         )
     }
 
-    Box(modifier = modifier.fillMaxSize().clipToBounds()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .onGloballyPositioned { coords ->
+                editorRootWindowPos = coords.positionInWindow()
+                editorRootSize = coords.size
+            }
+    ) {
         val currentExportedFile = exportedPdfFile
         if (currentExportedFile != null) {
             ExportPdfSuccessDialog(
@@ -1209,6 +1233,44 @@ fun NoteEditorScreen(
                 },
                 onAddTab = { showNewTabDialog = true },
                 onBack = { handleBack() },
+                onTabDragStart = { tabNote, windowPos ->
+                    draggedTabNote = tabNote
+                    draggedTabWindowPos = windowPos
+                },
+                onTabDrag = { delta ->
+                    draggedTabWindowPos += delta
+                },
+                onTabDragEnd = {
+                    val dragged = draggedTabNote
+                    val dropSide = tabDropSide
+                    if (dragged != null && dropSide != null) {
+                        val dropLeft = dropSide == "LEFT"
+                        stopActiveAudioSession()
+                        primaryState.saveActivePageData(immediate = false)
+                        secondaryState?.saveActivePageData(immediate = false)
+                        if (dragged.id != currentTabNote.id) {
+                            tabSecondaryNotes[currentTabNote.id] = dragged
+                            tabSwapped[currentTabNote.id] = dropLeft
+                            openTabs.removeAll { it.id == dragged.id }
+                            activeNoteId = dragged.id
+                        } else if (secondaryNote != null) {
+                            tabSwapped[currentTabNote.id] = !dropLeft
+                        } else if (openTabs.size >= 2) {
+                            val other = openTabs.first { it.id != dragged.id }
+                            tabSecondaryNotes[currentTabNote.id] = other
+                            tabSwapped[currentTabNote.id] = !dropLeft
+                            openTabs.removeAll { it.id == other.id }
+                            activeNoteId = dragged.id
+                        } else {
+                            pendingSplitDropOnLeft = dropLeft
+                            showSplitNoteDialog = true
+                        }
+                    }
+                    draggedTabNote = null
+                },
+                onTabDragCancel = {
+                    draggedTabNote = null
+                },
                 docToolbarContent = activeDocToolbar,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
@@ -1335,6 +1397,7 @@ fun NoteEditorScreen(
                                 onOpenInBrowser = openUrlInStudyBrowser,
                                 rulerState = rulerState,
                                 onUpdateRulerState = { rulerState = it },
+                                onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
                                 audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
                                 isAudioSyncTapMode = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
                                 isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
@@ -1518,6 +1581,7 @@ fun NoteEditorScreen(
                                     onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
+                                    onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
                                     audioRecordingElapsedMsProvider = {
                                         if (activeNoteId == leftState.note.id) audioController.currentRecordingElapsedMs else -1L
                                     },
@@ -1634,6 +1698,7 @@ fun NoteEditorScreen(
                                     onOpenInBrowser = openUrlInStudyBrowser,
                                     rulerState = rulerState,
                                     onUpdateRulerState = { rulerState = it },
+                                    onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
                                     audioRecordingElapsedMsProvider = {
                                         if (activeNoteId == rightState.note.id) audioController.currentRecordingElapsedMs else -1L
                                     },
@@ -2031,6 +2096,7 @@ fun NoteEditorScreen(
             SplitNotePickerDialog(
                 currentNoteId = currentTabNote.id,
                 availableNotes = AcademicWorkspaceState.notes,
+                dialogTitle = "Tambah Tab",
                 onSelectNote = { selectedNote ->
                     stopActiveAudioSession()
                     primaryState.saveActivePageData(immediate = false)
@@ -2072,6 +2138,7 @@ fun NoteEditorScreen(
             SplitNotePickerDialog(
                 currentNoteId = primaryState.note.id,
                 availableNotes = AcademicWorkspaceState.notes,
+                dialogTitle = "Split Screen",
                 onSelectNote = { selectedNote ->
                     showSplitNoteDialog = false
                     isLoadingSplitNote = true
@@ -2086,7 +2153,8 @@ fun NoteEditorScreen(
                                 selectedNote.pages.addAll(pages)
                             }
                             tabSecondaryNotes[currentTabNote.id] = selectedNote
-                            tabSwapped[currentTabNote.id] = false
+                            tabSwapped[currentTabNote.id] = pendingSplitDropOnLeft
+                            pendingSplitDropOnLeft = false
                             activeNoteId = selectedNote.id
                         } finally {
                             isLoadingSplitNote = false
@@ -2097,12 +2165,103 @@ fun NoteEditorScreen(
                     primaryState.saveActivePageData()
                     val newScratch = AcademicWorkspaceState.createScratchpad("Scratchpad Pembanding")
                     tabSecondaryNotes[currentTabNote.id] = newScratch
-                    tabSwapped[currentTabNote.id] = false
+                    tabSwapped[currentTabNote.id] = pendingSplitDropOnLeft
+                    pendingSplitDropOnLeft = false
                     activeNoteId = newScratch.id
                     showSplitNoteDialog = false
                 },
-                onDismiss = { showSplitNoteDialog = false }
+                onDismiss = {
+                    pendingSplitDropOnLeft = false
+                    showSplitNoteDialog = false
+                }
             )
+        }
+
+        // ── Tab Drag-to-Split Drop-Zone Overlay + Floating Ghost Tab ──
+        val draggingTab = draggedTabNote
+        if (draggingTab != null) {
+            if (tabDropSide != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(top = topBarBottomDp)
+                        .zIndex(29f)
+                ) {
+                    val isLeftDrop = tabDropSide == "LEFT"
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(0.5f)
+                            .align(if (isLeftDrop) Alignment.CenterStart else Alignment.CenterEnd)
+                            .padding(12.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(AccentBlue.copy(alpha = 0.14f))
+                            .border(2.dp, AccentBlue.copy(alpha = 0.7f), RoundedCornerShape(16.dp)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = AccentBlue,
+                            shadowElevation = 6.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.VerticalSplit,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = if (isLeftDrop) "Split Kiri" else "Split Kanan",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val relOffset = draggedTabWindowPos - editorRootWindowPos
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color.White,
+                shadowElevation = 10.dp,
+                border = BorderStroke(1.5.dp, AccentBlue),
+                modifier = Modifier
+                    .offset {
+                        IntOffset(
+                            x = (relOffset.x - 80f).roundToInt(),
+                            y = (relOffset.y - 18f).roundToInt()
+                        )
+                    }
+                    .zIndex(30f)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.VerticalSplit,
+                        contentDescription = null,
+                        tint = AccentBlue,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = draggingTab.title.ifBlank { "My Document" },
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LernspaceDark,
+                        maxLines = 1
+                    )
+                }
+            }
         }
 
         // ── Split-Screen Loading Animation Overlay ──

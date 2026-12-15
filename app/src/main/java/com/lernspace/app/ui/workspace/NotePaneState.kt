@@ -272,6 +272,7 @@ class NotePaneState(
         val page = note.pages[pageIndex]
         page.isBookmarked = !page.isBookmarked
         bookmarkVersion++
+        dirtyPageIndices.add(pageIndex)
         saveActivePageData(immediate = false)
     }
 
@@ -288,6 +289,7 @@ class NotePaneState(
         }
         note.pages[pageIndex].label = newLabel.trim()
         bookmarkVersion++
+        dirtyPageIndices.add(pageIndex)
         saveActivePageData(immediate = false)
     }
 
@@ -482,20 +484,70 @@ class NotePaneState(
     var shapeDrawStart by mutableStateOf<Offset?>(null)
     var shapeDrawCurrent by mutableStateOf<Offset?>(null)
 
-    private var hasPendingEdits = false
-
-    fun saveActivePageData(immediate: Boolean = false) {
-        if (isLoadingFromDisk) return
-        if (!immediate) {
-            // Defer persistence while actively writing so stylus input never hits a save stall
-            hasPendingEdits = true
-            return
-        }
-        hasPendingEdits = false
-        commitActivePageDataNow(immediatePersist = true)
+    companion object {
+        private const val AUTO_SAVE_IDLE_DELAY_MS = 1_500L
+        private const val AUTO_SAVE_MAX_WAIT_MS = 12_000L
     }
 
-    private fun commitActivePageDataNow(immediatePersist: Boolean) {
+    private var hasPendingEdits = false
+    private val dirtyPageIndices = mutableSetOf<Int>()
+    private var forceSaveAllPages = false
+    private var idleSaveJob: Job? = null
+    private var firstDirtyAtMs: Long = 0L
+
+    fun saveActivePageData(
+        immediate: Boolean = false,
+        skipThumbnail: Boolean = false,
+        allPagesDirty: Boolean = false
+    ) {
+        if (isLoadingFromDisk) return
+        dirtyPageIndices.add(currentPageIndex)
+        if (allPagesDirty) {
+            forceSaveAllPages = true
+        }
+        if (immediate) {
+            idleSaveJob?.cancel()
+            idleSaveJob = null
+            hasPendingEdits = false
+            firstDirtyAtMs = 0L
+            commitActivePageDataNow(immediatePersist = true, skipThumbnail = skipThumbnail)
+            return
+        }
+
+        hasPendingEdits = true
+        val now = System.currentTimeMillis()
+        if (firstDirtyAtMs == 0L) {
+            firstDirtyAtMs = now
+        }
+        if (now - firstDirtyAtMs >= AUTO_SAVE_MAX_WAIT_MS) {
+            idleSaveJob?.cancel()
+            idleSaveJob = null
+            hasPendingEdits = false
+            firstDirtyAtMs = 0L
+            commitActivePageDataNow(immediatePersist = true, skipThumbnail = false)
+        } else {
+            idleSaveJob?.cancel()
+            idleSaveJob = coroutineScope.launch {
+                delay(AUTO_SAVE_IDLE_DELAY_MS)
+                if (hasPendingEdits) {
+                    hasPendingEdits = false
+                    firstDirtyAtMs = 0L
+                    commitActivePageDataNow(immediatePersist = true, skipThumbnail = false)
+                }
+            }
+        }
+    }
+
+    fun flushPendingEdits(skipThumbnail: Boolean = false) {
+        if (isLoadingFromDisk) return
+        if (!hasPendingEdits && dirtyPageIndices.isEmpty() && !forceSaveAllPages) return
+        saveActivePageData(immediate = true, skipThumbnail = skipThumbnail)
+    }
+
+    private fun commitActivePageDataNow(
+        immediatePersist: Boolean,
+        skipThumbnail: Boolean = false
+    ) {
         if (isLoadingFromDisk) return
         if (searchHighlightPageIndex == currentPageIndex && searchHighlightBoxes.isNotEmpty()) {
             val currentSig = HandwrittenNoteRecognizer.computeInkSignature(strokes)
@@ -531,7 +583,19 @@ class NotePaneState(
         note.isDarkPaper = isDarkPaper
         note.paperStyle = paperStyle
         note.lastOpenedPageIndex = currentPageIndex
-        AcademicDatabaseManager.persistNote(note, immediate = immediatePersist)
+        val dirtyToPersist: Set<Int>? = if (forceSaveAllPages) {
+            null
+        } else {
+            dirtyPageIndices.toSet().ifEmpty { setOf(currentPageIndex) }
+        }
+        dirtyPageIndices.clear()
+        forceSaveAllPages = false
+        AcademicDatabaseManager.persistNote(
+            note = note,
+            immediate = immediatePersist,
+            dirtyPageIndices = dirtyToPersist,
+            generateThumbnail = !skipThumbnail
+        )
     }
 
     fun loadActivePageData(index: Int) {
@@ -595,6 +659,20 @@ class NotePaneState(
             if (diskContent != null) {
                 note.isDarkPaper = diskContent.isDarkPaper
                 isDarkPaper = diskContent.isDarkPaper
+                note.paperLineSpacing = diskContent.paperLineSpacing
+                paperLineSpacing = diskContent.paperLineSpacing
+                diskContent.paperColor?.let { raw ->
+                    runCatching { PaperColor.valueOf(raw) }.getOrNull()?.let {
+                        note.paperColor = it
+                        paperColor = it
+                    }
+                }
+                diskContent.paperSize?.let {
+                    note.paperSize = com.lernspace.app.ui.workspace.model.PaperSize.fromString(it)
+                }
+                diskContent.paperOrientation?.let {
+                    note.paperOrientation = com.lernspace.app.ui.workspace.model.PaperOrientation.fromString(it)
+                }
                 if (diskContent.documentContent != null) {
                     note.documentContent = diskContent.documentContent
                     documentContent = diskContent.documentContent
@@ -705,11 +783,11 @@ class NotePaneState(
     }
 
     private fun activePageHeight(): Float {
-        return if (canvasType == NoteCanvasType.PDF_DOCUMENT) pdfPageWorldHeight else CanvasConstants.PAGE_HEIGHT
+        return if (canvasType == NoteCanvasType.PDF_DOCUMENT) pdfPageWorldHeight else note.resolvedPageHeight
     }
 
     private fun activePageWidth(): Float {
-        return if (canvasType == NoteCanvasType.PDF_DOCUMENT) pdfPageWorldWidth else CanvasConstants.PAGE_WIDTH
+        return if (canvasType == NoteCanvasType.PDF_DOCUMENT) pdfPageWorldWidth else note.resolvedPageWidth
     }
 
     fun switchPageSeamless(targetIndex: Int) {
@@ -800,7 +878,7 @@ class NotePaneState(
         note.lastOpenedPageIndex = currentPageIndex
         bookmarkVersion++
         loadActivePageData(currentPageIndex)
-        saveActivePageData(immediate = true)
+        saveActivePageData(immediate = true, allPagesDirty = true)
     }
 
     fun deleteCurrentPage() {
@@ -814,7 +892,7 @@ class NotePaneState(
             bookmarkVersion++
             loadActivePageData(newIdx)
             loadPdfPage()
-            saveActivePageData(immediate = true)
+            saveActivePageData(immediate = true, allPagesDirty = true)
         }
     }
 
@@ -834,7 +912,7 @@ class NotePaneState(
             note.lastOpenedPageIndex = currentPageIndex
             bookmarkVersion++
             loadActivePageData(currentPageIndex)
-            saveActivePageData(immediate = true)
+            saveActivePageData(immediate = true, allPagesDirty = true)
         }
     }
 
@@ -1186,7 +1264,7 @@ fun rememberNotePaneState(
             if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE ||
                 event == androidx.lifecycle.Lifecycle.Event.ON_STOP
             ) {
-                state.saveActivePageData(immediate = true)
+                state.flushPendingEdits(skipThumbnail = true)
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -1196,7 +1274,7 @@ fun rememberNotePaneState(
     }
     DisposableEffect(note.id) {
         onDispose {
-            state.saveActivePageData(immediate = true)
+            state.flushPendingEdits(skipThumbnail = false)
             val snapshot = state.aiChatMessages.toList()
             if (snapshot.isNotEmpty()) {
                 CoroutineScope(Dispatchers.IO).launch {

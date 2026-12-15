@@ -86,6 +86,28 @@ enum class PaperColor(val displayName: String) {
     WARM_CREAM("Warm Cream")
 }
 
+enum class PaperSize(val displayName: String, val portraitWidth: Float, val portraitHeight: Float) {
+    A4("A4", 1800f, 2545f),
+    A5("A5", 1480f, 2093f),
+    B5("B5", 1600f, 2268f),
+    LETTER("Letter", 1850f, 2394f);
+
+    companion object {
+        fun fromString(raw: String?): PaperSize =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: A4
+    }
+}
+
+enum class PaperOrientation(val displayName: String) {
+    PORTRAIT("Portrait"),
+    LANDSCAPE("Landscape");
+
+    companion object {
+        fun fromString(raw: String?): PaperOrientation =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PORTRAIT
+    }
+}
+
 /**
  * Fundamental canvas medium type chosen strictly at creation time and immutable afterwards.
  */
@@ -197,6 +219,8 @@ data class NoteUiModel(
     val canvasType: NoteCanvasType = if (isScratchpad) NoteCanvasType.INFINITE_SCRATCHPAD else NoteCanvasType.PAGED_NOTE,
     var paperStyle: PaperStyle = PaperStyle.RULED,
     var paperColor: PaperColor = PaperColor.SOFT_WHITE,
+    var paperSize: PaperSize = PaperSize.A4,
+    var paperOrientation: PaperOrientation = PaperOrientation.PORTRAIT,
     var paperLineSpacing: Float = CanvasConstants.RULED_LINE_SPACING,
     var isDarkPaper: Boolean = false,
     var sortOrder: Int = 0,
@@ -209,6 +233,11 @@ data class NoteUiModel(
     var documentContent: String = "",
     var isContentLoaded: Boolean = true
 ) {
+    val resolvedPageWidth: Float
+        get() = if (paperOrientation == PaperOrientation.LANDSCAPE) paperSize.portraitHeight else paperSize.portraitWidth
+    val resolvedPageHeight: Float
+        get() = if (paperOrientation == PaperOrientation.LANDSCAPE) paperSize.portraitWidth else paperSize.portraitHeight
+
     val displaySnippet: String
         get() {
             val raw = if (canvasType == NoteCanvasType.DOC_DOCUMENT) {

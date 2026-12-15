@@ -68,6 +68,18 @@ enum class AppLanguage(
     INDONESIAN("id", "Bahasa Indonesia", "Indonesian interface", "Antarmuka bahasa Indonesia")
 }
 
+enum class CanvasGestureAction(val labelEn: String, val labelId: String) {
+    NONE("Off", "Nonaktif"),
+    UNDO("Undo", "Undo"),
+    REDO("Redo", "Redo"),
+    SWITCH_PEN_ERASER("Pen / Eraser", "Pena / Penghapus"),
+    TOGGLE_HIGHLIGHTER("Pen / Highlighter", "Pena / Highlighter"),
+    SELECT_LASSO("Lasso", "Lasso"),
+    RESET_ZOOM("Reset Zoom", "Reset Zoom"),
+    TOGGLE_RULER("Ruler", "Penggaris"),
+    TOGGLE_DARK_PAPER("Dark Paper", "Kertas Gelap")
+}
+
 /**
  * Single source of truth for user preferences on the tablet.
  * Persists instantaneously to Android SharedPreferences and provides reactive Compose states.
@@ -120,6 +132,9 @@ object AppSettingsManager {
     private const val KEY_AVAIL_DAYS = "availability_days"
     private const val KEY_SCHEDULER_BUFFER_MINS = "scheduler_buffer_mins"
     private const val KEY_ASKED_NOTIF_PERM = "asked_notification_permission"
+    private const val KEY_GESTURE_TWO_FINGER_TAP = "gesture_two_finger_tap"
+    private const val KEY_GESTURE_THREE_FINGER_TAP = "gesture_three_finger_tap"
+    private const val KEY_GESTURE_DOUBLE_TAP = "gesture_double_tap"
 
     val DEFAULT_PEN_COLOR = Color(0xFF0F172A)
     val DEFAULT_HIGHLIGHTER_COLOR = Color(0xFFFDE047)
@@ -183,6 +198,12 @@ object AppSettingsManager {
     var availabilityDays by mutableStateOf(setOf(1, 2, 3, 4, 5, 6, 7))
     var schedulerBufferMinutes by mutableIntStateOf(15)
     var hasAskedNotificationPermission by mutableStateOf(false)
+    var twoFingerTapAction by mutableStateOf(CanvasGestureAction.UNDO)
+        private set
+    var threeFingerTapAction by mutableStateOf(CanvasGestureAction.REDO)
+        private set
+    var doubleTapAction by mutableStateOf(CanvasGestureAction.RESET_ZOOM)
+        private set
 
     val isFingerDrawingEnabled: Boolean
         get() = touchInputMode == TouchInputMode.FINGER_AND_STYLUS
@@ -344,6 +365,18 @@ object AppSettingsManager {
             .ifEmpty { setOf(1, 2, 3, 4, 5, 6, 7) }
         schedulerBufferMinutes = sp.getInt(KEY_SCHEDULER_BUFFER_MINS, 15).coerceIn(0, 60)
         hasAskedNotificationPermission = sp.getBoolean(KEY_ASKED_NOTIF_PERM, false)
+        twoFingerTapAction = loadGestureAction(sp, KEY_GESTURE_TWO_FINGER_TAP, CanvasGestureAction.UNDO)
+        threeFingerTapAction = loadGestureAction(sp, KEY_GESTURE_THREE_FINGER_TAP, CanvasGestureAction.REDO)
+        doubleTapAction = loadGestureAction(sp, KEY_GESTURE_DOUBLE_TAP, CanvasGestureAction.RESET_ZOOM)
+    }
+
+    private fun loadGestureAction(
+        sp: SharedPreferences,
+        key: String,
+        fallback: CanvasGestureAction
+    ): CanvasGestureAction {
+        val raw = sp.getString(key, fallback.name) ?: fallback.name
+        return runCatching { CanvasGestureAction.valueOf(raw) }.getOrDefault(fallback)
     }
 
     fun ensureSafeActiveTool() {
@@ -582,6 +615,27 @@ object AppSettingsManager {
     fun markNotificationPermissionAsked() {
         hasAskedNotificationPermission = true
         prefs?.edit()?.putBoolean(KEY_ASKED_NOTIF_PERM, true)?.apply()
+    }
+
+    fun updateTwoFingerTapAction(action: CanvasGestureAction) {
+        twoFingerTapAction = action
+        prefs?.edit()?.putString(KEY_GESTURE_TWO_FINGER_TAP, action.name)?.apply()
+    }
+
+    fun updateThreeFingerTapAction(action: CanvasGestureAction) {
+        threeFingerTapAction = action
+        prefs?.edit()?.putString(KEY_GESTURE_THREE_FINGER_TAP, action.name)?.apply()
+    }
+
+    fun updateDoubleTapAction(action: CanvasGestureAction) {
+        doubleTapAction = action
+        prefs?.edit()?.putString(KEY_GESTURE_DOUBLE_TAP, action.name)?.apply()
+    }
+
+    fun resetCanvasGestures() {
+        updateTwoFingerTapAction(CanvasGestureAction.UNDO)
+        updateThreeFingerTapAction(CanvasGestureAction.REDO)
+        updateDoubleTapAction(CanvasGestureAction.RESET_ZOOM)
     }
 }
 

@@ -67,7 +67,7 @@ object LearnspaceNotePackage {
             val outputFile = File(exportDir, "$sanitizedTitle.learnspace")
 
             val notesDir = File(context.filesDir, "notes")
-            val canvasFile = File(notesDir, "${note.id}.json")
+            val combinedCanvasJson = NoteStorageManager(context).exportCombinedNoteJson(note.id)
             val imagesDir = File(notesDir, "images")
             val pdfFile = File(notesDir, "pdfs/${note.id}.pdf")
             val coverFile = NoteStorageManager.getCoverFile(context, note.id)
@@ -89,15 +89,14 @@ object LearnspaceNotePackage {
                 put("hasCover", coverFile.exists())
             }
 
-            // Collect referenced image IDs from pages + canvas JSON
+            // Collect referenced image IDs from pages + combined canvas JSON
             val imageIds = LinkedHashSet<String>()
             note.pages.forEach { page ->
                 page.imageElements.forEach { img -> imageIds.add(img.id) }
             }
-            if (canvasFile.exists()) {
+            if (combinedCanvasJson != null) {
                 runCatching {
-                    val root = JSONObject(canvasFile.readText(Charsets.UTF_8))
-                    val pagesArr = root.optJSONArray("pages")
+                    val pagesArr = combinedCanvasJson.optJSONArray("pages")
                     if (pagesArr != null) {
                         for (i in 0 until pagesArr.length()) {
                             val imgs = pagesArr.optJSONObject(i)?.optJSONArray("images") ?: continue
@@ -117,9 +116,9 @@ object LearnspaceNotePackage {
                 zos.closeEntry()
 
                 // 2. Canvas JSON
-                if (canvasFile.exists()) {
+                if (combinedCanvasJson != null) {
                     zos.putNextEntry(ZipEntry("canvas.json"))
-                    canvasFile.inputStream().use { it.copyTo(zos) }
+                    zos.write(combinedCanvasJson.toString().toByteArray(Charsets.UTF_8))
                     zos.closeEntry()
                 }
 

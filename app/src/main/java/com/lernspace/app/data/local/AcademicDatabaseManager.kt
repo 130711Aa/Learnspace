@@ -43,6 +43,8 @@ object AcademicDatabaseManager {
     private var db: LernspaceDatabase? = null
     private var storageManager: NoteStorageManager? = null
     private val pendingNoteSaves = ConcurrentHashMap<String, Job>()
+    private val pendingDirtyPages = ConcurrentHashMap<String, MutableSet<Int>>()
+    private val pendingFullSaveNotes = ConcurrentHashMap<String, Boolean>()
     private val _savingNoteIds = MutableStateFlow<Set<String>>(emptySet())
     val savingNoteIds: StateFlow<Set<String>> = _savingNoteIds.asStateFlow()
     private val noteWriteMutexes = ConcurrentHashMap<String, Mutex>()
@@ -400,7 +402,12 @@ object AcademicDatabaseManager {
 
     // ── Persistent Operations (Async background writes) ───────────────────────
 
-    fun persistNote(note: NoteUiModel, immediate: Boolean = false) {
+    fun persistNote(
+        note: NoteUiModel,
+        immediate: Boolean = false,
+        dirtyPageIndices: Set<Int>? = null,
+        generateThumbnail: Boolean = true
+    ) {
         val database = db ?: return
         val storage = storageManager ?: return
 
@@ -457,6 +464,13 @@ object AcademicDatabaseManager {
         if (shouldSaveContent) {
             touchLoadedNote(note.id)
         }
+        if (dirtyPageIndices == null) {
+            pendingFullSaveNotes[note.id] = true
+            pendingDirtyPages.remove(note.id)
+        } else if (pendingFullSaveNotes[note.id] != true) {
+            pendingDirtyPages.computeIfAbsent(note.id) { ConcurrentHashMap.newKeySet() }
+                .addAll(dirtyPageIndices)
+        }
         pendingNoteSaves.remove(note.id)?.cancel()
         _savingNoteIds.update { it + note.id }
         val mutex = noteWriteMutexes.getOrPut(note.id) { Mutex() }
@@ -464,22 +478,34 @@ object AcademicDatabaseManager {
             val selfJob = coroutineContext[Job]
             try {
                 if (!immediate) {
-                    delay(900L)
+                    delay(600L)
                 }
                 mutex.withLock {
-                    database.noteDao().insertNote(entity)
-                    if (shouldSaveContent) {
-                        storage.saveNotePages(
-                            note.id,
-                            pagesSnapshot,
-                            isDark,
-                            note.lastOpenedPageIndex,
-                            canvasType = note.canvasType.name,
-                            documentContent = note.documentContent,
-                            paperLineSpacing = note.paperLineSpacing,
-                            paperColor = note.paperColor.name,
-                            sortOrder = note.sortOrder
-                        )
+                    withContext(NonCancellable) {
+                        val isFullSave = pendingFullSaveNotes.remove(note.id) == true
+                        val dirtyToWrite = if (isFullSave) {
+                            null
+                        } else {
+                            pendingDirtyPages.remove(note.id)?.toSet()
+                        }
+                        database.noteDao().insertNote(entity)
+                        if (shouldSaveContent) {
+                            storage.saveNotePages(
+                                note.id,
+                                pagesSnapshot,
+                                isDark,
+                                note.lastOpenedPageIndex,
+                                canvasType = note.canvasType.name,
+                                documentContent = note.documentContent,
+                                paperLineSpacing = note.paperLineSpacing,
+                                paperColor = note.paperColor.name,
+                                sortOrder = note.sortOrder,
+                                dirtyPageIndices = dirtyToWrite,
+                                generateThumbnail = generateThumbnail,
+                                paperSize = note.paperSize.name,
+                                paperOrientation = note.paperOrientation.name
+                            )
+                        }
                     }
                 }
             } finally {
@@ -506,6 +532,20 @@ object AcademicDatabaseManager {
             try {
                 job.join()
             } catch (_: Exception) {}
+        }
+    }
+
+    fun flushAllPendingSavesBlocking(timeoutMs: Long = 2_000L) {
+        val jobs = pendingNoteSaves.values.filter { it.isActive }
+        if (jobs.isEmpty()) return
+        runCatching {
+            runBlocking {
+                withTimeoutOrNull(timeoutMs) {
+                    jobs.forEach { job ->
+                        runCatching { job.join() }
+                    }
+                }
+            }
         }
     }
 

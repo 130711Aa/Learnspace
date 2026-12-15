@@ -389,6 +389,10 @@ internal fun UnifiedNoteTopBar(
     onCloseTab: (NoteUiModel) -> Unit = {},
     onAddTab: () -> Unit = {},
     onBack: () -> Unit,
+    onTabDragStart: (NoteUiModel, Offset) -> Unit = { _, _ -> },
+    onTabDrag: (Offset) -> Unit = {},
+    onTabDragEnd: () -> Unit = {},
+    onTabDragCancel: () -> Unit = {},
     docToolbarContent: (@Composable () -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -410,7 +414,11 @@ internal fun UnifiedNoteTopBar(
             onOpenNoteInfo = onLeftEditLink,
             onAddTab = onAddTab,
             onCloseSplit = onCloseSplit,
-            onBack = onBack
+            onBack = onBack,
+            onTabDragStart = onTabDragStart,
+            onTabDrag = onTabDrag,
+            onTabDragEnd = onTabDragEnd,
+            onTabDragCancel = onTabDragCancel
         )
 
         // ── LAYER 2: Goodnotes Navigation Bar (#3463A3) ──

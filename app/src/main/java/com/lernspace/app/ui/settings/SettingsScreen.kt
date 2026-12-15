@@ -78,6 +78,13 @@ private enum class SettingsCategory(
         "Mode tangan, snap bentuk, scribble erase",
         Icons.Filled.Draw
     ),
+    GESTURES(
+        "Gestures",
+        "Gestur",
+        "2-finger, 3-finger, double tap",
+        "2 jari, 3 jari, double tap",
+        Icons.Filled.TouchApp
+    ),
     PLANNER_REMINDERS(
         "Planner & Reminders",
         "Planner & Pengingat",
@@ -272,6 +279,11 @@ fun SettingsScreen(
                         SettingsCategory.STYLUS_ERGONOMICS -> {
                             item {
                                 StylusAndErgonomicsSection()
+                            }
+                        }
+                        SettingsCategory.GESTURES -> {
+                            item {
+                                CanvasGesturesSection()
                             }
                         }
                         SettingsCategory.PLANNER_REMINDERS -> {

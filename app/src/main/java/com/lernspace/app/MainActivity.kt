@@ -425,6 +425,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AcademicDatabaseManager.flushAllPendingSavesBlocking(timeoutMs = 2_000L)
         val appCtx = applicationContext
         WidgetUpdateHelper.requestRefresh(appCtx)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {

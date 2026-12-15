@@ -39,6 +39,8 @@ data class LoadedNoteContent(
     val documentContent: String? = null,
     val paperLineSpacing: Float = 60f,
     val paperColor: String? = null,
+    val paperSize: String? = null,
+    val paperOrientation: String? = null,
     val sortOrder: Int = 0
 )
 
@@ -55,6 +57,37 @@ class NoteStorageManager(private val context: Context) {
 
     private val notesDir: File
         get() = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
+
+    private val pagedDir: File
+        get() = File(notesDir, "paged").apply { if (!exists()) mkdirs() }
+
+    private fun pagedNoteDir(noteId: String): File = File(pagedDir, noteId)
+
+    private fun safePageFileName(pageId: String): String =
+        "page_${pageId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}.json"
+
+    private fun writeAtomicText(target: File, content: String) {
+        target.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        val tempFile = File(target.parentFile, "${target.name}.tmp")
+        FileOutputStream(tempFile).use { out ->
+            out.write(content.toByteArray(Charsets.UTF_8))
+            out.flush()
+            runCatching { out.fd.sync() }
+        }
+        try {
+            Files.move(
+                tempFile.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING
+            )
+        } catch (_: Exception) {
+            if (target.exists()) target.delete()
+            if (!tempFile.renameTo(target)) {
+                tempFile.copyTo(target, overwrite = true)
+                tempFile.delete()
+            }
+        }
+    }
 
     private val imagesDir: File
         get() = File(notesDir, "images").apply { if (!exists()) mkdirs() }
@@ -365,10 +398,202 @@ class NoteStorageManager(private val context: Context) {
                 null
             }
         }
+
+        /**
+         * Returns (uniqueNoteCount, latestModifiedTimestampMs) across both legacy single-file notes
+         * and v2 per-page note directories.
+         */
+        fun listStoredNoteStats(notesDir: File): Pair<Int, Long> {
+            if (!notesDir.exists()) return 0 to 0L
+            val noteIds = HashSet<String>()
+            var latestModified = 0L
+
+            notesDir.listFiles { f -> f.isFile && f.extension == "json" }?.forEach { file ->
+                noteIds.add(file.nameWithoutExtension)
+                if (file.lastModified() > latestModified) {
+                    latestModified = file.lastModified()
+                }
+            }
+
+            val pagedRoot = File(notesDir, "paged")
+            if (pagedRoot.exists() && pagedRoot.isDirectory) {
+                pagedRoot.listFiles { f -> f.isDirectory }?.forEach { noteDir ->
+                    val metaFile = File(noteDir, "meta.json")
+                    if (metaFile.exists()) {
+                        noteIds.add(noteDir.name)
+                        noteDir.listFiles { f -> f.isFile && f.extension == "json" }?.forEach { f ->
+                            if (f.lastModified() > latestModified) {
+                                latestModified = f.lastModified()
+                            }
+                        }
+                    }
+                }
+            }
+
+            return noteIds.size to latestModified
+        }
+    }
+
+    private fun serializePageToJson(page: NotePageData): JSONObject {
+        val pageObj = JSONObject()
+        pageObj.put("id", page.id)
+        pageObj.put("pageIndex", page.pageIndex)
+        pageObj.put("isBookmarked", page.isBookmarked)
+        if (page.label.isNotBlank()) pageObj.put("label", page.label)
+
+        // 1. Text Boxes
+        val textBoxesArray = JSONArray()
+        page.textBoxes.forEach { tb ->
+            val tbObj = JSONObject().apply {
+                put("id", tb.id)
+                put("x", tb.x.toDouble())
+                put("y", tb.y.toDouble())
+                put("width", tb.width.toDouble())
+                put("height", tb.height.toDouble())
+                put("text", tb.text)
+                put("fontSize", tb.fontSize.toDouble())
+                if (tb.colorArgb != null) put("colorArgb", tb.colorArgb)
+                put("isBold", tb.isBold)
+                put("isItalic", tb.isItalic)
+                put("textAlign", tb.textAlign.name)
+                put("hasBackground", tb.hasBackground)
+                if (tb.stickyColorArgb != null) put("stickyColorArgb", tb.stickyColorArgb)
+                if (tb.rotationDegrees != 0f) put("rotationDegrees", tb.rotationDegrees.toDouble())
+                if (tb.zIndex != 3f) put("zIndex", tb.zIndex.toDouble())
+            }
+            textBoxesArray.put(tbObj)
+        }
+        pageObj.put("textBoxes", textBoxesArray)
+
+        // 2. Images
+        val imagesArray = JSONArray()
+        page.imageElements.forEach { img ->
+            val imageFile = File(imagesDir, "${img.id}.png")
+            if (!imageFile.exists()) {
+                try {
+                    FileOutputStream(imageFile).use { out ->
+                        img.bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, out)
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+            val imgObj = JSONObject().apply {
+                put("id", img.id)
+                put("x", img.x.toDouble())
+                put("y", img.y.toDouble())
+                put("width", img.width.toDouble())
+                put("height", img.height.toDouble())
+                put("fileName", imageFile.name)
+                put("isLocked", img.isLocked)
+                if (img.rotationDegrees != 0f) put("rotationDegrees", img.rotationDegrees.toDouble())
+                if (img.zIndex != 2f) put("zIndex", img.zIndex.toDouble())
+            }
+            imagesArray.put(imgObj)
+        }
+        pageObj.put("images", imagesArray)
+
+        // 2b. Interactive Modules
+        val modulesArray = JSONArray()
+        page.interactiveModules.forEach { mod ->
+            val paramsObj = JSONObject()
+            mod.parameters.forEach { (k, v) -> paramsObj.put(k, v.toDouble()) }
+            val modObj = JSONObject().apply {
+                put("id", mod.id)
+                put("x", mod.x.toDouble())
+                put("y", mod.y.toDouble())
+                put("width", mod.width.toDouble())
+                put("height", mod.height.toDouble())
+                put("moduleType", mod.moduleType.name)
+                put("equation", mod.equation)
+                if (mod.title.isNotBlank()) put("title", mod.title)
+                if (mod.subtitle.isNotBlank()) put("subtitle", mod.subtitle)
+                put("parameters", paramsObj)
+                put("isLocked", mod.isLocked)
+            }
+            modulesArray.put(modObj)
+        }
+        pageObj.put("interactiveModules", modulesArray)
+
+        // 3. AndroidX Ink Strokes (Compressed binary protobuf via androidx.ink:ink-storage)
+        val strokesArray = JSONArray()
+        val baos = ByteArrayOutputStream(512)
+        page.strokes.forEachIndexed { idx, stroke ->
+            if (stroke.inputs.size > 0) {
+                val strokeObj = JSONObject()
+                strokeObj.put("size", stroke.brush.size.toDouble())
+                strokeObj.put("color", stroke.brush.colorIntArgb)
+                strokeObj.put(
+                    "brushFamily",
+                    when (stroke.brush.family) {
+                        StockBrushes.highlighter() -> "highlighter"
+                        StockBrushes.marker() -> "marker"
+                        else -> "pen"
+                    }
+                )
+                page.strokeAudioTimestamps[idx]?.let { ts ->
+                    strokeObj.put("audioTimestampMs", ts)
+                }
+                baos.reset()
+                StrokeInputBatchSerialization.encode(stroke.inputs, baos)
+                strokeObj.put(
+                    "batchB64",
+                    Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                )
+                strokesArray.put(strokeObj)
+            }
+        }
+        pageObj.put("strokes", strokesArray)
+
+        // 3b. Connector Bindings (referenced by stroke index)
+        if (page.connectorBindings.isNotEmpty()) {
+            val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(page.strokes.size)
+            page.strokes.forEachIndexed { sIdx, st -> strokeIndexMap[st] = sIdx }
+            val bindingsArray = JSONArray()
+
+            fun encodeAnchor(a: com.lernspace.app.ui.workspace.model.ShapeAnchorPoint?): JSONObject? {
+                if (a == null) return null
+                val targetStrokeIdx = a.targetStroke?.let { strokeIndexMap[it] } ?: -1
+                if (targetStrokeIdx < 0 && a.targetTextBoxId == null && a.targetImageId == null) return null
+                return JSONObject().apply {
+                    put("targetStrokeIndex", targetStrokeIdx)
+                    if (a.targetTextBoxId != null) put("targetTextBoxId", a.targetTextBoxId)
+                    if (a.targetImageId != null) put("targetImageId", a.targetImageId)
+                    put("anchorIndex", a.anchorIndex)
+                    put("posX", a.position.x.toDouble())
+                    put("posY", a.position.y.toDouble())
+                    put("normX", a.normal.x.toDouble())
+                    put("normY", a.normal.y.toDouble())
+                }
+            }
+
+            page.connectorBindings.forEach { b ->
+                val connIdx = strokeIndexMap[b.connectorStroke] ?: return@forEach
+                val bObj = JSONObject().apply {
+                    put("connectorStrokeIndex", connIdx)
+                    put("lineType", b.lineType.name)
+                    put("startEndpoint", b.startEndpoint.name)
+                    put("endEndpoint", b.endEndpoint.name)
+                    put("startFreeX", b.startFreePoint.x.toDouble())
+                    put("startFreeY", b.startFreePoint.y.toDouble())
+                    put("endFreeX", b.endFreePoint.x.toDouble())
+                    put("endFreeY", b.endFreePoint.y.toDouble())
+                    encodeAnchor(b.startAnchor)?.let { put("startAnchor", it) }
+                    encodeAnchor(b.endAnchor)?.let { put("endAnchor", it) }
+                }
+                bindingsArray.put(bObj)
+            }
+            if (bindingsArray.length() > 0) {
+                pageObj.put("connectorBindings", bindingsArray)
+            }
+        }
+
+        return pageObj
     }
 
     /**
-     * Saves all pages of a note into a compact JSON file.
+     * Saves pages of a note into v2 per-page atomic JSON files under notes/paged/<noteId>/,
+     * writing only dirty pages when dirtyPageIndices is supplied.
      */
     fun saveNotePages(
         noteId: String,
@@ -379,223 +604,147 @@ class NoteStorageManager(private val context: Context) {
         documentContent: String? = null,
         paperLineSpacing: Float = 60f,
         paperColor: String? = null,
-        sortOrder: Int = 0
+        sortOrder: Int = 0,
+        dirtyPageIndices: Set<Int>? = null,
+        generateThumbnail: Boolean = true,
+        paperSize: String? = null,
+        paperOrientation: String? = null
     ) {
         synchronized(lockFor(noteId)) {
-        try {
-            val rootObj = JSONObject()
-            rootObj.put("noteId", noteId)
-            rootObj.put("updatedAt", System.currentTimeMillis())
-            rootObj.put("isDarkPaper", isDarkPaper)
-            rootObj.put("lastOpenedPageIndex", lastOpenedPageIndex)
-            rootObj.put("paperLineSpacing", paperLineSpacing.toDouble())
-            rootObj.put("sortOrder", sortOrder)
-            if (paperColor != null) rootObj.put("paperColor", paperColor)
-            if (canvasType != null) rootObj.put("canvasType", canvasType)
-            if (documentContent != null) rootObj.put("documentContent", documentContent)
-
-            val pagesArray = JSONArray()
-
-            pages.forEach { page ->
-                val pageObj = JSONObject()
-                pageObj.put("pageIndex", page.pageIndex)
-                pageObj.put("isBookmarked", page.isBookmarked)
-                if (page.label.isNotBlank()) pageObj.put("label", page.label)
-
-                // 1. Text Boxes
-                val textBoxesArray = JSONArray()
-                page.textBoxes.forEach { tb ->
-                    val tbObj = JSONObject().apply {
-                        put("id", tb.id)
-                        put("x", tb.x.toDouble())
-                        put("y", tb.y.toDouble())
-                        put("width", tb.width.toDouble())
-                        put("height", tb.height.toDouble())
-                        put("text", tb.text)
-                        put("fontSize", tb.fontSize.toDouble())
-                        if (tb.colorArgb != null) put("colorArgb", tb.colorArgb)
-                        put("isBold", tb.isBold)
-                        put("isItalic", tb.isItalic)
-                        put("textAlign", tb.textAlign.name)
-                        put("hasBackground", tb.hasBackground)
-                        if (tb.stickyColorArgb != null) put("stickyColorArgb", tb.stickyColorArgb)
-                        if (tb.rotationDegrees != 0f) put("rotationDegrees", tb.rotationDegrees.toDouble())
-                        if (tb.zIndex != 3f) put("zIndex", tb.zIndex.toDouble())
-                    }
-                    textBoxesArray.put(tbObj)
-                }
-                pageObj.put("textBoxes", textBoxesArray)
-
-                // 2. Images
-                val imagesArray = JSONArray()
-                page.imageElements.forEach { img ->
-                    val imageFile = File(imagesDir, "${img.id}.png")
-                    if (!imageFile.exists()) {
-                        try {
-                            FileOutputStream(imageFile).use { out ->
-                                img.bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 90, out)
-                            }
-                        } catch (e: Exception) {
-                            e.printStackTrace()
-                        }
-                    }
-                    val imgObj = JSONObject().apply {
-                        put("id", img.id)
-                        put("x", img.x.toDouble())
-                        put("y", img.y.toDouble())
-                        put("width", img.width.toDouble())
-                        put("height", img.height.toDouble())
-                        put("fileName", imageFile.name)
-                        put("isLocked", img.isLocked)
-                        if (img.rotationDegrees != 0f) put("rotationDegrees", img.rotationDegrees.toDouble())
-                        if (img.zIndex != 2f) put("zIndex", img.zIndex.toDouble())
-                    }
-                    imagesArray.put(imgObj)
-                }
-                pageObj.put("images", imagesArray)
-
-                // 2b. Interactive Modules
-                val modulesArray = JSONArray()
-                page.interactiveModules.forEach { mod ->
-                    val paramsObj = JSONObject()
-                    mod.parameters.forEach { (k, v) -> paramsObj.put(k, v.toDouble()) }
-                    val modObj = JSONObject().apply {
-                        put("id", mod.id)
-                        put("x", mod.x.toDouble())
-                        put("y", mod.y.toDouble())
-                        put("width", mod.width.toDouble())
-                        put("height", mod.height.toDouble())
-                        put("moduleType", mod.moduleType.name)
-                        put("equation", mod.equation)
-                        if (mod.title.isNotBlank()) put("title", mod.title)
-                        if (mod.subtitle.isNotBlank()) put("subtitle", mod.subtitle)
-                        put("parameters", paramsObj)
-                        put("isLocked", mod.isLocked)
-                    }
-                    modulesArray.put(modObj)
-                }
-                pageObj.put("interactiveModules", modulesArray)
-
-                // 3. AndroidX Ink Strokes (Compressed binary protobuf via androidx.ink:ink-storage)
-                val strokesArray = JSONArray()
-                val baos = ByteArrayOutputStream(512)
-                page.strokes.forEachIndexed { idx, stroke ->
-                    if (stroke.inputs.size > 0) {
-                        val strokeObj = JSONObject()
-                        strokeObj.put("size", stroke.brush.size.toDouble())
-                        strokeObj.put("color", stroke.brush.colorIntArgb)
-                        strokeObj.put(
-                            "brushFamily",
-                            when (stroke.brush.family) {
-                                StockBrushes.highlighter() -> "highlighter"
-                                StockBrushes.marker() -> "marker"
-                                else -> "pen"
-                            }
-                        )
-                        page.strokeAudioTimestamps[idx]?.let { ts ->
-                            strokeObj.put("audioTimestampMs", ts)
-                        }
-                        baos.reset()
-                        StrokeInputBatchSerialization.encode(stroke.inputs, baos)
-                        strokeObj.put(
-                            "batchB64",
-                            Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
-                        )
-                        strokesArray.put(strokeObj)
-                    }
-                }
-                pageObj.put("strokes", strokesArray)
-
-                // 3b. Connector Bindings (referenced by stroke index)
-                if (page.connectorBindings.isNotEmpty()) {
-                    val strokeIndexMap = java.util.IdentityHashMap<Stroke, Int>(page.strokes.size)
-                    page.strokes.forEachIndexed { sIdx, st -> strokeIndexMap[st] = sIdx }
-                    val bindingsArray = JSONArray()
-
-                    fun encodeAnchor(a: com.lernspace.app.ui.workspace.model.ShapeAnchorPoint?): JSONObject? {
-                        if (a == null) return null
-                        val targetStrokeIdx = a.targetStroke?.let { strokeIndexMap[it] } ?: -1
-                        if (targetStrokeIdx < 0 && a.targetTextBoxId == null && a.targetImageId == null) return null
-                        return JSONObject().apply {
-                            put("targetStrokeIndex", targetStrokeIdx)
-                            if (a.targetTextBoxId != null) put("targetTextBoxId", a.targetTextBoxId)
-                            if (a.targetImageId != null) put("targetImageId", a.targetImageId)
-                            put("anchorIndex", a.anchorIndex)
-                            put("posX", a.position.x.toDouble())
-                            put("posY", a.position.y.toDouble())
-                            put("normX", a.normal.x.toDouble())
-                            put("normY", a.normal.y.toDouble())
-                        }
-                    }
-
-                    page.connectorBindings.forEach { b ->
-                        val connIdx = strokeIndexMap[b.connectorStroke] ?: return@forEach
-                        val bObj = JSONObject().apply {
-                            put("connectorStrokeIndex", connIdx)
-                            put("lineType", b.lineType.name)
-                            put("startEndpoint", b.startEndpoint.name)
-                            put("endEndpoint", b.endEndpoint.name)
-                            put("startFreeX", b.startFreePoint.x.toDouble())
-                            put("startFreeY", b.startFreePoint.y.toDouble())
-                            put("endFreeX", b.endFreePoint.x.toDouble())
-                            put("endFreeY", b.endFreePoint.y.toDouble())
-                            encodeAnchor(b.startAnchor)?.let { put("startAnchor", it) }
-                            encodeAnchor(b.endAnchor)?.let { put("endAnchor", it) }
-                        }
-                        bindingsArray.put(bObj)
-                    }
-                    if (bindingsArray.length() > 0) {
-                        pageObj.put("connectorBindings", bindingsArray)
-                    }
-                }
-
-                pagesArray.put(pageObj)
-            }
-
-            rootObj.put("pages", pagesArray)
-
-            val noteFile = File(notesDir, "$noteId.json")
-            val tempFile = File(notesDir, "$noteId.json.tmp")
-            tempFile.writeText(rootObj.toString())
             try {
-                Files.move(
-                    tempFile.toPath(),
-                    noteFile.toPath(),
-                    StandardCopyOption.REPLACE_EXISTING
-                )
-            } catch (_: Exception) {
-                if (noteFile.exists()) noteFile.delete()
-                if (!tempFile.renameTo(noteFile)) {
-                    tempFile.copyTo(noteFile, overwrite = true)
-                    tempFile.delete()
+                val noteDir = pagedNoteDir(noteId).apply { if (!exists()) mkdirs() }
+                val metaFile = File(noteDir, "meta.json")
+                val writeAll = dirtyPageIndices == null || !metaFile.exists()
+
+                val validPageFiles = HashSet<String>(pages.size)
+                val pageOrderArray = JSONArray()
+
+                pages.forEachIndexed { idx, page ->
+                    pageOrderArray.put(page.id)
+                    val fileName = safePageFileName(page.id)
+                    validPageFiles.add(fileName)
+                    val pageFile = File(noteDir, fileName)
+                    if (writeAll || idx in dirtyPageIndices!! || !pageFile.exists()) {
+                        writeAtomicText(pageFile, serializePageToJson(page).toString())
+                    }
                 }
-            }
-            // Generate lightweight Page-1 / Cover thumbnail only when content changed or files are missing
-            pages.firstOrNull()?.let { firstPage ->
-                val thumbFile = getThumbnailFile(context, noteId)
-                val strokesFile = getCoverStrokesFile(context, noteId)
-                val now = System.currentTimeMillis()
-                val lastSaved = lastThumbnailSavedAt[noteId] ?: 0L
-                val sig = computeThumbnailSignature(firstPage, isDarkPaper)
-                val prevSig = lastThumbnailSignature[noteId]
-                val missingFiles = !thumbFile.exists() || (!strokesFile.exists() && (firstPage.strokes.isNotEmpty() || firstPage.textBoxes.isNotEmpty()))
-                if (missingFiles || (sig != prevSig && now - lastSaved >= 3_000L)) {
-                    savePageThumbnail(noteId, firstPage, isDarkPaper)
-                    lastThumbnailSavedAt[noteId] = now
-                    lastThumbnailSignature[noteId] = sig
+
+                val metaObj = JSONObject().apply {
+                    put("formatVersion", 2)
+                    put("noteId", noteId)
+                    put("updatedAt", System.currentTimeMillis())
+                    put("isDarkPaper", isDarkPaper)
+                    put("lastOpenedPageIndex", lastOpenedPageIndex)
+                    put("paperLineSpacing", paperLineSpacing.toDouble())
+                    put("sortOrder", sortOrder)
+                    if (paperColor != null) put("paperColor", paperColor)
+                    if (paperSize != null) put("paperSize", paperSize)
+                    if (paperOrientation != null) put("paperOrientation", paperOrientation)
+                    if (canvasType != null) put("canvasType", canvasType)
+                    if (documentContent != null) put("documentContent", documentContent)
+                    put("pageOrder", pageOrderArray)
                 }
+                writeAtomicText(metaFile, metaObj.toString())
+
+                noteDir.listFiles()?.forEach { file ->
+                    val name = file.name
+                    if ((name.startsWith("page_") && name.endsWith(".json") && name !in validPageFiles) ||
+                        name.endsWith(".tmp")
+                    ) {
+                        file.delete()
+                    }
+                }
+
+                // Safe migration cleanup: remove legacy single-file JSON only after v2 writes succeed
+                val legacyFile = File(notesDir, "$noteId.json")
+                if (legacyFile.exists()) {
+                    legacyFile.delete()
+                }
+
+                // Generate lightweight Page-1 / Cover thumbnail only when requested and content changed or files are missing
+                if (generateThumbnail) {
+                    pages.firstOrNull()?.let { firstPage ->
+                        val thumbFile = getThumbnailFile(context, noteId)
+                        val strokesFile = getCoverStrokesFile(context, noteId)
+                        val now = System.currentTimeMillis()
+                        val lastSaved = lastThumbnailSavedAt[noteId] ?: 0L
+                        val sig = computeThumbnailSignature(firstPage, isDarkPaper)
+                        val prevSig = lastThumbnailSignature[noteId]
+                        val missingFiles = !thumbFile.exists() || (!strokesFile.exists() && (firstPage.strokes.isNotEmpty() || firstPage.textBoxes.isNotEmpty()))
+                        if (missingFiles || (sig != prevSig && now - lastSaved >= 3_000L)) {
+                            savePageThumbnail(noteId, firstPage, isDarkPaper)
+                            lastThumbnailSavedAt[noteId] = now
+                            lastThumbnailSignature[noteId] = sig
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
         }
     }
 
     /**
      * Loads both pages and metadata (e.g. isDarkPaper) in a single pass.
+     * Prefers v2 per-page storage and seamlessly falls back to legacy single-file JSON.
      */
     fun loadNoteWithMeta(noteId: String): LoadedNoteContent? {
         synchronized(lockFor(noteId)) {
+            val noteDir = pagedNoteDir(noteId)
+            val metaFile = File(noteDir, "meta.json")
+            if (metaFile.exists()) {
+                return try {
+                    val metaObj = JSONObject(metaFile.readText())
+                    val isDark = metaObj.optBoolean("isDarkPaper", false)
+                    val lastOpened = metaObj.optInt("lastOpenedPageIndex", 0)
+                    val canvasType = if (metaObj.has("canvasType")) metaObj.optString("canvasType") else null
+                    val docContent = if (metaObj.has("documentContent")) metaObj.optString("documentContent") else null
+                    val lineSpacing = metaObj.optDouble("paperLineSpacing", 60.0).toFloat().coerceIn(32f, 120f)
+                    val paperColor = if (metaObj.has("paperColor")) metaObj.optString("paperColor") else null
+                    val paperSize = if (metaObj.has("paperSize")) metaObj.optString("paperSize") else null
+                    val paperOrientation = if (metaObj.has("paperOrientation")) metaObj.optString("paperOrientation") else null
+                    val sortOrder = metaObj.optInt("sortOrder", 0)
+
+                    val pageOrderArray = metaObj.optJSONArray("pageOrder")
+                    val loadedPages = mutableListOf<NotePageData>()
+                    if (pageOrderArray != null) {
+                        for (i in 0 until pageOrderArray.length()) {
+                            val pageId = pageOrderArray.optString(i).ifBlank { java.util.UUID.randomUUID().toString() }
+                            val pageFile = File(noteDir, safePageFileName(pageId))
+                            if (pageFile.exists()) {
+                                val parsed = runCatching {
+                                    parseSinglePage(JSONObject(pageFile.readText()), i)
+                                }.getOrNull()
+                                if (parsed != null) {
+                                    parsed.pageIndex = i
+                                    loadedPages.add(parsed)
+                                } else {
+                                    loadedPages.add(NotePageData(id = pageId, pageIndex = i))
+                                }
+                            } else {
+                                loadedPages.add(NotePageData(id = pageId, pageIndex = i))
+                            }
+                        }
+                    }
+                    val finalPages = if (loadedPages.isEmpty()) listOf(NotePageData(pageIndex = 0)) else loadedPages
+                    LoadedNoteContent(
+                        pages = finalPages,
+                        isDarkPaper = isDark,
+                        lastOpenedPageIndex = lastOpened,
+                        canvasType = canvasType,
+                        documentContent = docContent,
+                        paperLineSpacing = lineSpacing,
+                        paperColor = paperColor,
+                        paperSize = paperSize,
+                        paperOrientation = paperOrientation,
+                        sortOrder = sortOrder
+                    )
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    null
+                }
+            }
+
             val noteFile = File(notesDir, "$noteId.json")
             if (!noteFile.exists()) return null
             return try {
@@ -607,6 +756,8 @@ class NoteStorageManager(private val context: Context) {
                 val docContent = if (rootObj.has("documentContent")) rootObj.optString("documentContent") else null
                 val lineSpacing = rootObj.optDouble("paperLineSpacing", 60.0).toFloat().coerceIn(32f, 120f)
                 val paperColor = if (rootObj.has("paperColor")) rootObj.optString("paperColor") else null
+                val paperSize = if (rootObj.has("paperSize")) rootObj.optString("paperSize") else null
+                val paperOrientation = if (rootObj.has("paperOrientation")) rootObj.optString("paperOrientation") else null
                 val sortOrder = rootObj.optInt("sortOrder", 0)
                 val pages = parsePagesFromRoot(rootObj) ?: listOf(NotePageData(pageIndex = 0))
                 LoadedNoteContent(
@@ -617,12 +768,53 @@ class NoteStorageManager(private val context: Context) {
                     documentContent = docContent,
                     paperLineSpacing = lineSpacing,
                     paperColor = paperColor,
+                    paperSize = paperSize,
+                    paperOrientation = paperOrientation,
                     sortOrder = sortOrder
                 )
             } catch (e: Exception) {
                 e.printStackTrace()
                 null
             }
+        }
+    }
+
+    /**
+     * Combines v2 per-page storage (or reads legacy JSON) into a single combined JSONObject
+     * for single-note `.learnspace` package export.
+     */
+    fun exportCombinedNoteJson(noteId: String): JSONObject? {
+        synchronized(lockFor(noteId)) {
+            val noteDir = pagedNoteDir(noteId)
+            val metaFile = File(noteDir, "meta.json")
+            if (metaFile.exists()) {
+                return try {
+                    val metaObj = JSONObject(metaFile.readText())
+                    val pageOrderArray = metaObj.optJSONArray("pageOrder")
+                    val pagesArray = JSONArray()
+                    if (pageOrderArray != null) {
+                        for (i in 0 until pageOrderArray.length()) {
+                            val pageId = pageOrderArray.optString(i)
+                            if (pageId.isBlank()) continue
+                            val pageFile = File(noteDir, safePageFileName(pageId))
+                            if (pageFile.exists()) {
+                                runCatching {
+                                    pagesArray.put(JSONObject(pageFile.readText()))
+                                }
+                            }
+                        }
+                    }
+                    metaObj.remove("pageOrder")
+                    metaObj.put("pages", pagesArray)
+                    metaObj
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    null
+                }
+            }
+            val legacyFile = File(notesDir, "$noteId.json")
+            if (!legacyFile.exists()) return null
+            return runCatching { JSONObject(legacyFile.readText()) }.getOrNull()
         }
     }
 
@@ -636,15 +828,23 @@ class NoteStorageManager(private val context: Context) {
     private fun parsePagesFromRoot(rootObj: JSONObject): List<NotePageData>? {
         return try {
             val pagesArray = rootObj.optJSONArray("pages") ?: return null
-
             val resultPages = mutableListOf<NotePageData>()
-
             for (i in 0 until pagesArray.length()) {
-                val pageObj = pagesArray.getJSONObject(i)
-                val pageIndex = pageObj.optInt("pageIndex", i)
-                val isBookmarked = pageObj.optBoolean("isBookmarked", false)
-                val label = pageObj.optString("label", "")
-                val pageData = NotePageData(pageIndex = pageIndex, isBookmarked = isBookmarked, label = label)
+                resultPages.add(parseSinglePage(pagesArray.getJSONObject(i), i))
+            }
+            if (resultPages.isEmpty()) listOf(NotePageData(pageIndex = 0)) else resultPages
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    private fun parseSinglePage(pageObj: JSONObject, fallbackIndex: Int): NotePageData {
+        val pageId = pageObj.optString("id").ifBlank { java.util.UUID.randomUUID().toString() }
+        val pageIndex = pageObj.optInt("pageIndex", fallbackIndex)
+        val isBookmarked = pageObj.optBoolean("isBookmarked", false)
+        val label = pageObj.optString("label", "")
+        val pageData = NotePageData(id = pageId, pageIndex = pageIndex, isBookmarked = isBookmarked, label = label)
 
                 // 1. Text Boxes
                 val textBoxesArray = pageObj.optJSONArray("textBoxes")
@@ -851,20 +1051,19 @@ class NoteStorageManager(private val context: Context) {
                     }
                 }
 
-                resultPages.add(pageData)
-            }
-
-            if (resultPages.isEmpty()) listOf(NotePageData(pageIndex = 0)) else resultPages
-        } catch (e: Exception) {
-            e.printStackTrace()
-            null
-        }
+                return pageData
     }
 
     /**
      * Reads whether a note uses dark paper.
      */
     fun isDarkPaper(noteId: String): Boolean {
+        val metaFile = File(pagedNoteDir(noteId), "meta.json")
+        if (metaFile.exists()) {
+            return runCatching {
+                JSONObject(metaFile.readText()).optBoolean("isDarkPaper", false)
+            }.getOrDefault(false)
+        }
         val noteFile = File(notesDir, "$noteId.json")
         if (!noteFile.exists()) return false
         return try {
@@ -893,52 +1092,66 @@ class NoteStorageManager(private val context: Context) {
         return hash
     }
 
+    private fun deletePageReferencedImages(pageObj: JSONObject?) {
+        val imagesArray = pageObj?.optJSONArray("images") ?: return
+        for (j in 0 until imagesArray.length()) {
+            val fileName = imagesArray.optJSONObject(j)?.optString("fileName").orEmpty()
+            if (fileName.isNotBlank()) {
+                File(imagesDir, fileName).takeIf { it.exists() }?.delete()
+            }
+        }
+    }
+
     /**
      * Deletes note storage file, internal PDF copy, extracted text, thumbnails, and referenced images.
      */
     fun deleteNoteStorage(noteId: String) {
-        val noteFile = File(notesDir, "$noteId.json")
-        if (noteFile.exists()) {
-            runCatching {
-                val rootObj = JSONObject(noteFile.readText())
-                val pagesArray = rootObj.optJSONArray("pages")
-                if (pagesArray != null) {
-                    for (i in 0 until pagesArray.length()) {
-                        val imagesArray = pagesArray.optJSONObject(i)?.optJSONArray("images") ?: continue
-                        for (j in 0 until imagesArray.length()) {
-                            val fileName = imagesArray.optJSONObject(j)?.optString("fileName").orEmpty()
-                            if (fileName.isNotBlank()) {
-                                File(imagesDir, fileName).takeIf { it.exists() }?.delete()
-                            }
+        synchronized(lockFor(noteId)) {
+            val noteDir = pagedNoteDir(noteId)
+            if (noteDir.exists()) {
+                noteDir.listFiles { f -> f.isFile && f.name.startsWith("page_") && f.name.endsWith(".json") }
+                    ?.forEach { pageFile ->
+                        runCatching { deletePageReferencedImages(JSONObject(pageFile.readText())) }
+                    }
+                noteDir.deleteRecursively()
+            }
+            val noteFile = File(notesDir, "$noteId.json")
+            if (noteFile.exists()) {
+                runCatching {
+                    val rootObj = JSONObject(noteFile.readText())
+                    val pagesArray = rootObj.optJSONArray("pages")
+                    if (pagesArray != null) {
+                        for (i in 0 until pagesArray.length()) {
+                            deletePageReferencedImages(pagesArray.optJSONObject(i))
                         }
                     }
                 }
+                noteFile.delete()
             }
-            noteFile.delete()
+            val textFile = File(File(notesDir, "texts"), "$noteId.txt")
+            if (textFile.exists()) {
+                textFile.delete()
+            }
+            val pdfFile = File(pdfsDir, "$noteId.pdf")
+            if (pdfFile.exists()) {
+                pdfFile.delete()
+            }
+            val thumbFile = getThumbnailFile(context, noteId)
+            if (thumbFile.exists()) {
+                thumbFile.delete()
+            }
+            val strokesFile = getCoverStrokesFile(context, noteId)
+            if (strokesFile.exists()) {
+                strokesFile.delete()
+            }
+            val coverFile = getCoverFile(context, noteId)
+            if (coverFile.exists()) {
+                coverFile.delete()
+            }
+            lastThumbnailSavedAt.remove(noteId)
+            lastThumbnailSignature.remove(noteId)
+            NoteThumbnailCache.invalidateNote(noteId)
         }
-        val textFile = File(File(notesDir, "texts"), "$noteId.txt")
-        if (textFile.exists()) {
-            textFile.delete()
-        }
-        val pdfFile = File(pdfsDir, "$noteId.pdf")
-        if (pdfFile.exists()) {
-            pdfFile.delete()
-        }
-        val thumbFile = getThumbnailFile(context, noteId)
-        if (thumbFile.exists()) {
-            thumbFile.delete()
-        }
-        val strokesFile = getCoverStrokesFile(context, noteId)
-        if (strokesFile.exists()) {
-            strokesFile.delete()
-        }
-        val coverFile = getCoverFile(context, noteId)
-        if (coverFile.exists()) {
-            coverFile.delete()
-        }
-        lastThumbnailSavedAt.remove(noteId)
-        lastThumbnailSignature.remove(noteId)
-        NoteThumbnailCache.invalidateNote(noteId)
     }
 
     fun ensureHiResThumbnail(noteId: String): Boolean {
@@ -1055,6 +1268,7 @@ class NoteStorageManager(private val context: Context) {
     fun clearAllFiles() {
         try {
             notesDir.listFiles()?.forEach { it.delete() }
+            File(notesDir, "paged").deleteRecursively()
             imagesDir.listFiles()?.forEach { it.delete() }
             pdfsDir.listFiles()?.forEach { it.delete() }
         } catch (e: Exception) {

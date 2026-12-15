@@ -24,6 +24,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -57,13 +58,17 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -125,6 +130,10 @@ fun GoodnotesDocumentTabsBar(
     onAddTab: () -> Unit,
     onCloseSplit: () -> Unit,
     onBack: () -> Unit,
+    onTabDragStart: (NoteUiModel, Offset) -> Unit = { _, _ -> },
+    onTabDrag: (Offset) -> Unit = {},
+    onTabDragEnd: () -> Unit = {},
+    onTabDragCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -180,6 +189,7 @@ fun GoodnotesDocumentTabsBar(
                         tabNote.title.ifBlank { "My Document" }
                     }
                     DocumentTabItem(
+                        tabKey = tabNote.id,
                         title = tabTitle,
                         isActive = isTabActive,
                         isSplitTab = isSplitTab,
@@ -192,6 +202,10 @@ fun GoodnotesDocumentTabsBar(
                             }
                         },
                         onClose = { onCloseTab(tabNote) },
+                        onDragStart = { windowPos -> onTabDragStart(tabNote, windowPos) },
+                        onDrag = onTabDrag,
+                        onDragEnd = onTabDragEnd,
+                        onDragCancel = onTabDragCancel,
                         modifier = Modifier.width(if (isSplitTab) 220.dp else 176.dp)
                     )
                 }
@@ -254,14 +268,25 @@ fun GoodnotesDocumentTabsBar(
 
 @Composable
 private fun DocumentTabItem(
+    tabKey: String,
     title: String,
     isActive: Boolean,
     isSplitTab: Boolean = false,
     showDropdown: Boolean,
     onClick: () -> Unit,
     onClose: () -> Unit,
+    onDragStart: (Offset) -> Unit = {},
+    onDrag: (Offset) -> Unit = {},
+    onDragEnd: () -> Unit = {},
+    onDragCancel: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val haptic = LocalHapticFeedback.current
+    var tabWindowPos by remember { mutableStateOf(Offset.Zero) }
+    val latestOnDragStart by rememberUpdatedState(onDragStart)
+    val latestOnDrag by rememberUpdatedState(onDrag)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+    val latestOnDragCancel by rememberUpdatedState(onDragCancel)
     val tabShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
     Surface(
         color = if (isActive) GoodnotesNavBarBlue else Color.Transparent,
@@ -269,7 +294,24 @@ private fun DocumentTabItem(
         shadowElevation = 0.dp,
         modifier = modifier
             .height(34.dp)
+            .onGloballyPositioned { coords ->
+                tabWindowPos = coords.positionInWindow()
+            }
             .clip(tabShape)
+            .pointerInput(tabKey) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { localOffset ->
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        latestOnDragStart(tabWindowPos + localOffset)
+                    },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        latestOnDrag(dragAmount)
+                    },
+                    onDragEnd = { latestOnDragEnd() },
+                    onDragCancel = { latestOnDragCancel() }
+                )
+            }
             .then(
                 if (isActive) {
                     Modifier.drawBehind {
@@ -923,19 +965,6 @@ fun GoodnotesNavigationBar(
                             modifier = Modifier.size(18.dp)
                         )
                     }
-
-                    // 12. AI Cheat Sheet
-                    NavBarToolButton(
-                        isSelected = false,
-                        onClick = onTriggerCheatSheet
-                    ) { tint ->
-                        Icon(
-                            imageVector = Icons.Filled.AutoFixHigh,
-                            contentDescription = "AI Cheat Sheet",
-                            tint = tint,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                     }
                 }
             }
@@ -1492,9 +1521,9 @@ internal fun AnimatedToolIcon(
     AnimatedContent(
         targetState = Pair(active, if (active) activeRes else inactiveRes),
         transitionSpec = {
-            (fadeIn(tween(180)) + scaleIn(initialScale = 0.82f, animationSpec = tween(180)))
+            (fadeIn(tween(300)) + scaleIn(initialScale = 0.82f, animationSpec = tween(300)))
                 .togetherWith(
-                    fadeOut(tween(140)) + scaleOut(targetScale = 0.82f, animationSpec = tween(140))
+                    fadeOut(tween(240)) + scaleOut(targetScale = 0.82f, animationSpec = tween(240))
                 )
         },
         label = "ToolIconTransition"
@@ -1516,8 +1545,8 @@ private fun NavBarToolButton(
 ) {
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = if (isSelected) NotabilityActivePillBg else Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, NotabilityActivePillBorder) else null,
+        color = Color.Transparent,
+        border = null,
         shadowElevation = 0.dp,
         modifier = Modifier
             .size(36.dp)

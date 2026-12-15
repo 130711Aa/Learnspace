@@ -26,6 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +54,7 @@ import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
 import com.lernspace.app.data.local.BackupPreviewInfo
 import com.lernspace.app.data.local.BackupRestoreManager
+import com.lernspace.app.data.local.CanvasGestureAction
 import com.lernspace.app.data.local.Handedness
 import com.lernspace.app.data.local.RestorePointInfo
 import com.lernspace.app.data.local.RestorePointType
@@ -1311,6 +1314,189 @@ internal fun AiProvidersSection() {
                             Text("Simpan", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// SECTION: GESTUR KANVAS (Flat white list, clean dropdowns)
+// ─────────────────────────────────────────────────────────────────────────────
+@Composable
+internal fun CanvasGesturesSection() {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = l10n("Canvas Gestures", "Gestur Kanvas"),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                color = LernspaceDark
+            )
+            TextButton(onClick = { AppSettingsManager.resetCanvasGestures() }) {
+                Text(
+                    text = "Reset",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = AccentBlue
+                )
+            }
+        }
+
+        Column(modifier = Modifier.fillMaxWidth()) {
+            GesturePreferenceRow(
+                label = l10n("2-Finger Tap", "Tap 2 Jari"),
+                selectedAction = AppSettingsManager.twoFingerTapAction,
+                onSelectAction = { AppSettingsManager.updateTwoFingerTapAction(it) }
+            )
+            HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.55f))
+            GesturePreferenceRow(
+                label = l10n("3-Finger Tap", "Tap 3 Jari"),
+                selectedAction = AppSettingsManager.threeFingerTapAction,
+                onSelectAction = { AppSettingsManager.updateThreeFingerTapAction(it) }
+            )
+            HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.55f))
+            GesturePreferenceRow(
+                label = l10n("Double Tap", "Double Tap"),
+                selectedAction = AppSettingsManager.doubleTapAction,
+                onSelectAction = { AppSettingsManager.updateDoubleTapAction(it) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun GestureActionIcon(
+    action: CanvasGestureAction,
+    tint: Color,
+    isCompact: Boolean = false
+) {
+    val vectorSize = if (isCompact) 16.dp else 18.dp
+    val toolResSize = if (isCompact) 20.dp else 22.dp
+
+    when (action) {
+        CanvasGestureAction.SWITCH_PEN_ERASER -> Icon(
+            painter = painterResource(R.drawable.ic_tool_eraser_outline),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(toolResSize)
+        )
+        CanvasGestureAction.TOGGLE_HIGHLIGHTER -> Icon(
+            painter = painterResource(R.drawable.ic_tool_highlighter_outline),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(toolResSize)
+        )
+        CanvasGestureAction.SELECT_LASSO -> com.lernspace.app.ui.workspace.components.GoodnotesLassoIcon(
+            tint = tint,
+            modifier = Modifier.size(vectorSize)
+        )
+        CanvasGestureAction.TOGGLE_RULER -> Icon(
+            painter = painterResource(R.drawable.ic_tool_ruler_outline),
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(toolResSize)
+        )
+        CanvasGestureAction.NONE -> Icon(Icons.Filled.Block, null, tint = tint, modifier = Modifier.size(vectorSize))
+        CanvasGestureAction.UNDO -> Icon(Icons.AutoMirrored.Filled.Undo, null, tint = tint, modifier = Modifier.size(vectorSize))
+        CanvasGestureAction.REDO -> Icon(Icons.AutoMirrored.Filled.Redo, null, tint = tint, modifier = Modifier.size(vectorSize))
+        CanvasGestureAction.RESET_ZOOM -> Icon(Icons.Filled.CenterFocusStrong, null, tint = tint, modifier = Modifier.size(vectorSize))
+        CanvasGestureAction.TOGGLE_DARK_PAPER -> Icon(Icons.Filled.DarkMode, null, tint = tint, modifier = Modifier.size(vectorSize))
+    }
+}
+
+@Composable
+private fun GesturePreferenceRow(
+    label: String,
+    selectedAction: CanvasGestureAction,
+    onSelectAction: (CanvasGestureAction) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 14.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = LernspaceDark
+        )
+
+        Box {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { expanded = true }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                GestureActionIcon(
+                    action = selectedAction,
+                    tint = AccentBlue,
+                    isCompact = true
+                )
+                Text(
+                    text = l10n(selectedAction.labelEn, selectedAction.labelId),
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = LernspaceDark
+                )
+                Icon(
+                    imageVector = Icons.Filled.KeyboardArrowDown,
+                    contentDescription = null,
+                    tint = LernspaceTextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+
+            DropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false },
+                containerColor = Color.White
+            ) {
+                CanvasGestureAction.values().forEach { action ->
+                    val isSelected = action == selectedAction
+                    DropdownMenuItem(
+                        leadingIcon = {
+                            GestureActionIcon(
+                                action = action,
+                                tint = if (isSelected) AccentBlue else LernspaceDark,
+                                isCompact = false
+                            )
+                        },
+                        text = {
+                            Text(
+                                text = l10n(action.labelEn, action.labelId),
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isSelected) AccentBlue else LernspaceDark
+                            )
+                        },
+                        trailingIcon = {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Filled.Check,
+                                    contentDescription = null,
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        },
+                        onClick = {
+                            onSelectAction(action)
+                            expanded = false
+                        }
+                    )
                 }
             }
         }

@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.Article
 import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.filled.FormatAlignRight
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
@@ -678,6 +679,7 @@ internal fun ZoomIndicator(
 internal fun SplitNotePickerDialog(
     currentNoteId: String,
     availableNotes: List<NoteUiModel>,
+    dialogTitle: String = "Buka Catatan",
     onSelectNote: (NoteUiModel) -> Unit,
     onCreateScratchpad: () -> Unit,
     onDismiss: () -> Unit
@@ -693,195 +695,141 @@ internal fun SplitNotePickerDialog(
         }
     }
 
-    AlertDialog(
+    Dialog(
         onDismissRequest = onDismiss,
-        title = {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color.White,
+            shadowElevation = 12.dp,
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth(0.9f)
+                .heightIn(max = 560.dp)
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Clean header: Batal | Title | + Baru
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.VerticalSplit,
-                        contentDescription = null,
-                        tint = AccentBlue,
-                        modifier = Modifier.size(24.dp)
-                    )
+                    TextButton(onClick = onDismiss) {
+                        Text("Batal", fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = AccentBlue)
+                    }
                     Text(
-                        text = "Buka Catatan Samping",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 18.sp,
+                        text = dialogTitle,
+                        fontSize = 15.5.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = LernspaceDark
                     )
+                    TextButton(onClick = onCreateScratchpad) {
+                        Icon(Icons.Filled.Add, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Baru", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = AccentBlue)
+                    }
                 }
-                Text(
-                    text = "Pilih catatan lain untuk dipelajari berdampingan (Split Screen)",
-                    fontSize = 12.sp,
-                    color = Color(0xFF64748B)
-                )
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 420.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                // Search field
+
+                // Search input
                 OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
-                    placeholder = { Text("Cari catatan atau mata kuliah...", fontSize = 13.sp) },
+                    placeholder = { Text("Cari catatan...", fontSize = 13.sp) },
                     leadingIcon = {
                         Icon(Icons.Filled.Search, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(18.dp))
                     },
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear", tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Filled.Close, contentDescription = null, tint = Color(0xFF94A3B8), modifier = Modifier.size(16.dp))
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(10.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = AccentBlue,
                         unfocusedBorderColor = Color(0xFFE2E8F0)
                     ),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                // Quick action: New Scratchpad
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFEFF6FF),
-                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onCreateScratchpad)
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = AccentBlue,
-                            modifier = Modifier.size(32.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Add, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "Buka Scratchpad Kosong Baru",
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = AccentBlue
-                            )
-                            Text(
-                                text = "Coret-coret rumus bebas atau konsep cepat",
-                                fontSize = 11.sp,
-                                color = Color(0xFF64748B)
-                            )
-                        }
-                    }
-                }
+                        .padding(horizontal = 20.dp)
+                )
 
-                HorizontalDivider(color = Color(0xFFE2E8F0))
+                Spacer(modifier = Modifier.height(10.dp))
 
-                // Notes list
+                // Flat notes list (no bento cards, no small descriptions)
                 if (filteredNotes.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 24.dp),
+                            .padding(vertical = 36.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (searchQuery.isNotEmpty()) "Tidak ada catatan yang cocok dengan \"$searchQuery\""
-                            else "Belum ada catatan lain. Buat scratchpad baru di atas!",
-                            fontSize = 12.sp,
+                            text = if (searchQuery.isNotEmpty()) "Tidak ditemukan" else "Belum ada catatan lain",
+                            fontSize = 13.sp,
                             color = Color(0xFF94A3B8)
                         )
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .padding(bottom = 12.dp)
                     ) {
                         items(filteredNotes, key = { it.id }) { item ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = Color(0xFFF8FAFC),
-                                border = BorderStroke(1.dp, Color(0xFFE2E8F0)),
+                            Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable { onSelectNote(item) }
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color(0xFFE2E8F0),
-                                        modifier = Modifier.size(34.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = when (item.canvasType) {
-                                                    NoteCanvasType.DOC_DOCUMENT -> Icons.Filled.Article
-                                                    NoteCanvasType.PDF_DOCUMENT -> Icons.Filled.PictureAsPdf
-                                                    NoteCanvasType.INFINITE_SCRATCHPAD -> Icons.Filled.Draw
-                                                    NoteCanvasType.PAGED_NOTE -> Icons.Filled.Description
-                                                },
-                                                contentDescription = null,
-                                                tint = LernspaceDark,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = item.title,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = LernspaceDark,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = "${item.subject} · ${when (item.canvasType) {
-                                                NoteCanvasType.DOC_DOCUMENT -> "Dokumen .doc"
-                                                NoteCanvasType.PDF_DOCUMENT -> "PDF"
-                                                NoteCanvasType.INFINITE_SCRATCHPAD -> "Scratchpad"
-                                                NoteCanvasType.PAGED_NOTE -> item.paperStyle.displayName
-                                            }}",
-                                            fontSize = 11.sp,
-                                            color = Color(0xFF64748B)
-                                        )
-                                    }
+                                Icon(
+                                    imageVector = when (item.canvasType) {
+                                        NoteCanvasType.DOC_DOCUMENT -> Icons.AutoMirrored.Filled.Article
+                                        NoteCanvasType.PDF_DOCUMENT -> Icons.Filled.PictureAsPdf
+                                        NoteCanvasType.INFINITE_SCRATCHPAD -> Icons.Filled.Draw
+                                        NoteCanvasType.PAGED_NOTE -> Icons.Filled.Description
+                                    },
+                                    contentDescription = null,
+                                    tint = LernspaceDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = item.title.ifBlank { "Catatan Tanpa Judul" },
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = LernspaceDark,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (item.subject.isNotBlank()) {
+                                    Text(
+                                        text = item.subject,
+                                        fontSize = 11.5.sp,
+                                        color = Color(0xFF94A3B8),
+                                        maxLines = 1
+                                    )
                                 }
                             }
+                            HorizontalDivider(
+                                color = Color(0xFFF1F5F9),
+                                modifier = Modifier.padding(horizontal = 20.dp)
+                            )
                         }
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Batal", color = Color(0xFF64748B), fontWeight = FontWeight.SemiBold)
-            }
-        },
-        shape = RoundedCornerShape(20.dp),
-        containerColor = Color.White
-    )
+        }
+    }
 }
 
 internal enum class ShareNoteFormat(val label: String, val extHint: String) {

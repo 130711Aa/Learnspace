@@ -1828,7 +1828,7 @@ private fun QuickToolPillButton(
         modifier = Modifier
             .size(30.dp)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isSelected) highlightColor else Color.Transparent)
+            .background(Color.Transparent)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

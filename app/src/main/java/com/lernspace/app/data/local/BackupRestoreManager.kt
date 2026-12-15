@@ -120,13 +120,13 @@ object BackupRestoreManager {
             ZipOutputStream(BufferedOutputStream(outputStream)).use { zipOut ->
                 // 1. Write Metadata
                 val notesDir = File(appCtx.filesDir, "notes")
-                val noteJsonFiles = notesDir.listFiles { f -> f.extension == "json" } ?: emptyArray()
+                val (noteCount, _) = NoteStorageManager.listStoredNoteStats(notesDir)
                 val metaJson = JSONObject().apply {
                     put("app", "Lernspace")
                     put("schema_version", 1)
                     put("database_version", 3)
                     put("created_at", System.currentTimeMillis())
-                    put("note_count", noteJsonFiles.size)
+                    put("note_count", noteCount)
                 }.toString()
 
                 zipOut.putNextEntry(ZipEntry(METADATA_FILENAME))
@@ -259,10 +259,8 @@ object BackupRestoreManager {
         try {
             val appCtx = context.applicationContext
             val notesDir = File(appCtx.filesDir, "notes")
-            val noteFiles = notesDir.listFiles { f -> f.isFile && f.extension == "json" } ?: emptyArray()
-            if (noteFiles.isEmpty()) return@withContext null
-
-            val latestNoteModified = noteFiles.maxOfOrNull { it.lastModified() } ?: 0L
+            val (noteCount, latestNoteModified) = NoteStorageManager.listStoredNoteStats(notesDir)
+            if (noteCount == 0) return@withContext null
             val existingAuto = listRestorePoints(appCtx).firstOrNull { it.type == RestorePointType.AUTO }
             val now = System.currentTimeMillis()
 
@@ -293,9 +291,7 @@ object BackupRestoreManager {
     ): BackupPreviewInfo = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val notesDir = File(appCtx.filesDir, "notes")
-        val currentFiles = notesDir.listFiles { f -> f.isFile && f.extension == "json" } ?: emptyArray()
-        val currentCount = currentFiles.size
-        val currentLatest = currentFiles.maxOfOrNull { it.lastModified() } ?: 0L
+        val (currentCount, currentLatest) = NoteStorageManager.listStoredNoteStats(notesDir)
 
         try {
             val inputStream = appCtx.contentResolver.openInputStream(uri)
@@ -481,7 +477,7 @@ object BackupRestoreManager {
                 }
 
                 // Count restored notes
-                val noteCount = targetNotesDir.listFiles { f -> f.extension == "json" }?.size ?: 0
+                val (noteCount, _) = NoteStorageManager.listStoredNoteStats(targetNotesDir)
 
                 // 7. Re-open fresh Room database connection
                 val freshDb = LernspaceDatabase.getInstance(appCtx)

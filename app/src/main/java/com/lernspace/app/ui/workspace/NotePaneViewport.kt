@@ -184,6 +184,7 @@ import com.lernspace.app.ui.workspace.gesture.StrokeSmoother
 import com.lernspace.app.ui.workspace.mathnotes.InstantMathNotesEngine
 import com.lernspace.app.data.local.AppLanguage
 import com.lernspace.app.data.local.AppSettingsManager
+import com.lernspace.app.data.local.CanvasGestureAction
 import com.lernspace.app.core.i18n.l10n
 import com.lernspace.app.ui.workspace.redpen.RedPenAiAnalyzer
 import com.lernspace.app.ui.workspace.redpen.RedPenLineBadgesOverlay
@@ -618,6 +619,7 @@ internal fun NotePaneViewport(
     onOpenInBrowser: (String) -> Unit = {},
     rulerState: RulerState = RulerState(),
     onUpdateRulerState: (RulerState) -> Unit = {},
+    onToggleRuler: () -> Unit = {},
     onAutoSelectPen: () -> Unit = { AppSettingsManager.updateActiveTool(NoteTool.PEN) },
     audioRecordingElapsedMsProvider: () -> Long = { -1L },
     isAudioSyncTapMode: Boolean = false,
@@ -632,6 +634,10 @@ internal fun NotePaneViewport(
     val clipboard = LocalClipboardManager.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
+    val latestOnToggleRuler by rememberUpdatedState(onToggleRuler)
+    var lastSingleTapTime by remember(state.note.id) { mutableLongStateOf(0L) }
+    var lastSingleTapPos by remember(state.note.id) { mutableStateOf(Offset.Zero) }
+    val doubleTapMaxDistPx = with(density) { 42.dp.toPx() }
     var showDeletePageDialog by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
     var isZoomLocked by remember(state.note.id) { mutableStateOf(false) }
@@ -649,6 +655,59 @@ internal fun NotePaneViewport(
 
     LaunchedEffect(Unit) {
         InstantMathNotesEngine.ensureModelReady()
+    }
+
+    val triggerGestureHaptic = {
+        try {
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        } catch (_: Exception) {}
+    }
+
+    fun executeCanvasGesture(action: CanvasGestureAction) {
+        when (action) {
+            CanvasGestureAction.NONE -> Unit
+            CanvasGestureAction.UNDO -> {
+                if (state.undoStack.isNotEmpty()) {
+                    state.undo()
+                    triggerGestureHaptic()
+                }
+            }
+            CanvasGestureAction.REDO -> {
+                if (state.redoStack.isNotEmpty()) {
+                    state.redo()
+                    triggerGestureHaptic()
+                }
+            }
+            CanvasGestureAction.SWITCH_PEN_ERASER -> {
+                val next = if (AppSettingsManager.activeTool == NoteTool.ERASER) NoteTool.PEN else NoteTool.ERASER
+                AppSettingsManager.updateActiveTool(next)
+                triggerGestureHaptic()
+            }
+            CanvasGestureAction.TOGGLE_HIGHLIGHTER -> {
+                val next = if (AppSettingsManager.activeTool == NoteTool.HIGHLIGHTER) NoteTool.PEN else NoteTool.HIGHLIGHTER
+                AppSettingsManager.updateActiveTool(next)
+                triggerGestureHaptic()
+            }
+            CanvasGestureAction.SELECT_LASSO -> {
+                AppSettingsManager.updateActiveTool(NoteTool.LASSO)
+                triggerGestureHaptic()
+            }
+            CanvasGestureAction.RESET_ZOOM -> {
+                state.scale = 1f
+                coroutineScope.launch {
+                    state.snapPageIfNeeded(viewportSize.height.toFloat(), viewportSize.width.toFloat())
+                }
+                triggerGestureHaptic()
+            }
+            CanvasGestureAction.TOGGLE_RULER -> {
+                latestOnToggleRuler()
+                triggerGestureHaptic()
+            }
+            CanvasGestureAction.TOGGLE_DARK_PAPER -> {
+                state.toggleDarkPaper()
+                triggerGestureHaptic()
+            }
+        }
     }
 
     val triggerAutoMathCheck: (List<Stroke>) -> Unit = { addedStrokes ->
@@ -2079,15 +2138,9 @@ internal fun NotePaneViewport(
                                     if (pressedFingers.isEmpty()) {
                                         val isQuickTap = (System.currentTimeMillis() - tapStartTime) < 350L
                                         if (maxFingerCount == 2 && !hasMultiFingerTransformed && isQuickTap) {
-                                            if (state.undoStack.isNotEmpty()) {
-                                                state.undo()
-                                                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
-                                            }
+                                            executeCanvasGesture(AppSettingsManager.twoFingerTapAction)
                                         } else if (maxFingerCount >= 3 && !hasMultiFingerTransformed && isQuickTap) {
-                                            if (state.redoStack.isNotEmpty()) {
-                                                state.redo()
-                                                try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
-                                            }
+                                            executeCanvasGesture(AppSettingsManager.threeFingerTapAction)
                                         } else if (!isTransforming && accumulatedPan.getDistance() < touchSlop) {
                                             val worldTap = Offset(
                                                 (down.position.x - state.panX) / state.scale,
@@ -2096,15 +2149,26 @@ internal fun NotePaneViewport(
                                             if (!trySeekAudioAtTap(down.position, worldTap) &&
                                                 !trySelectDiagramElement(worldTap)
                                             ) {
-                                                val hadSelection = state.textBoxes.any { it.isSelected } ||
-                                                    state.imageElements.any { it.isSelected } ||
-                                                    state.interactiveModules.any { it.isSelected } ||
-                                                    state.lassoSelection != null
-                                                state.deselectAll()
-                                                if (!hadSelection && !isReadOnlyMode &&
-                                                    (activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE)
+                                                val tapNow = System.currentTimeMillis()
+                                                if (AppSettingsManager.doubleTapAction != CanvasGestureAction.NONE &&
+                                                    tapNow - lastSingleTapTime < 300L &&
+                                                    (down.position - lastSingleTapPos).getDistance() < doubleTapMaxDistPx
                                                 ) {
-                                                    placeTextOrStickyAt(state, activeTool, worldTap)
+                                                    lastSingleTapTime = 0L
+                                                    executeCanvasGesture(AppSettingsManager.doubleTapAction)
+                                                } else {
+                                                    lastSingleTapTime = tapNow
+                                                    lastSingleTapPos = down.position
+                                                    val hadSelection = state.textBoxes.any { it.isSelected } ||
+                                                        state.imageElements.any { it.isSelected } ||
+                                                        state.interactiveModules.any { it.isSelected } ||
+                                                        state.lassoSelection != null
+                                                    state.deselectAll()
+                                                    if (!hadSelection && !isReadOnlyMode &&
+                                                        (activeTool == NoteTool.TEXT || activeTool == NoteTool.STICKY_NOTE)
+                                                    ) {
+                                                        placeTextOrStickyAt(state, activeTool, worldTap)
+                                                    }
                                                 }
                                             }
                                         }
@@ -2227,15 +2291,9 @@ internal fun NotePaneViewport(
                                 if (pressedFingers.isEmpty()) {
                                     val isQuickTap = (System.currentTimeMillis() - tapStartTime) < 350L
                                     if (maxFingerCount == 2 && !hasMultiFingerTransformed && isQuickTap) {
-                                        if (state.undoStack.isNotEmpty()) {
-                                            state.undo()
-                                            try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
-                                        }
+                                        executeCanvasGesture(AppSettingsManager.twoFingerTapAction)
                                     } else if (maxFingerCount >= 3 && !hasMultiFingerTransformed && isQuickTap) {
-                                        if (state.redoStack.isNotEmpty()) {
-                                            state.redo()
-                                            try { view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK) } catch (_: Exception) {}
-                                        }
+                                        executeCanvasGesture(AppSettingsManager.threeFingerTapAction)
                                     }
                                     if (isTransforming) {
                                         coroutineScope.launch {
@@ -2637,6 +2695,8 @@ private fun BoxScope.NotePaneCanvasLayers(
             panXProvider = { state.panX },
             panYProvider = { state.panY },
             isPaged = state.canvasType == NoteCanvasType.PAGED_NOTE,
+            pageWidth = state.note.resolvedPageWidth,
+            pageHeight = state.note.resolvedPageHeight,
             currentPageIndex = state.currentPageIndex,
             totalPages = state.totalPages,
             pageGap = CanvasConstants.PAGE_GAP,
@@ -2675,10 +2735,10 @@ private fun BoxScope.NotePaneCanvasLayers(
                 }
             }
 
-            val strideWorld = CanvasConstants.PAGE_HEIGHT + CanvasConstants.PAGE_GAP
+            val strideWorld = state.note.resolvedPageHeight + CanvasConstants.PAGE_GAP
             val page0TopPx = state.panY + (0 - state.currentPageIndex) * strideWorld * state.scale
-            val page0WidthPx = CanvasConstants.PAGE_WIDTH * state.scale
-            val page0HeightPx = CanvasConstants.PAGE_HEIGHT * state.scale
+            val page0WidthPx = state.note.resolvedPageWidth * state.scale
+            val page0HeightPx = state.note.resolvedPageHeight * state.scale
             val page0BottomPx = page0TopPx + page0HeightPx
 
             if (page0BottomPx > -100f && page0TopPx < 4000f) {
@@ -2696,8 +2756,8 @@ private fun BoxScope.NotePaneCanvasLayers(
                         isEditorCanvas = true,
                         modifier = Modifier
                             .layout { measurable, _ ->
-                                val w = CanvasConstants.PAGE_WIDTH.toInt()
-                                val h = CanvasConstants.PAGE_HEIGHT.toInt()
+                                val w = state.note.resolvedPageWidth.toInt()
+                                val h = state.note.resolvedPageHeight.toInt()
                                 val placeable = measurable.measure(
                                     androidx.compose.ui.unit.Constraints.fixed(w, h)
                                 )
@@ -2723,7 +2783,7 @@ private fun BoxScope.NotePaneCanvasLayers(
     if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD && state.totalPages > 1) {
         val neighborMatrix = remember { android.graphics.Matrix() }
         Canvas(modifier = Modifier.fillMaxSize().clipToBounds()) {
-            val pageH = if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) state.pdfPageWorldHeight else CanvasConstants.PAGE_HEIGHT
+            val pageH = if (state.canvasType == NoteCanvasType.PDF_DOCUMENT) state.pdfPageWorldHeight else state.note.resolvedPageHeight
             val strideScreen = (pageH + CanvasConstants.PAGE_GAP) * state.scale
             val sheetH = pageH * state.scale
             val nc = drawContext.canvas.nativeCanvas
