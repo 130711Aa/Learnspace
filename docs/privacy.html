@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Learnspace</title>
+  <style>
+    :root {
+      --bg: #0f1117;
+      --surface: #181b23;
+      --border: #262a36;
+      --text: #f3f4f6;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    .container {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 48px 24px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    h1 { font-size: 1.9rem; margin-bottom: 6px; }
+    .updated { color: var(--muted); font-size: 0.9rem; margin-bottom: 28px; }
+    h2 { font-size: 1.15rem; margin: 24px 0 8px; }
+    p, li { color: var(--muted); font-size: 0.96rem; margin-bottom: 10px; }
+    ul { padding-left: 20px; margin-bottom: 12px; }
+    code {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 6px;
+      font-size: 0.88rem;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <main class="container">
+    <p><a href="./index.html">&larr; Back to Learnspace</a></p>
+    <h1>Privacy Policy</h1>
+    <p class="updated">Last updated: December 17, 2026</p>
+
+    <p>
+      Learnspace ("the App") is a local-first Android study and note-taking application.
+      Your privacy is important to us. This Privacy Policy explains how Learnspace handles
+      your data, including when you optionally enable Google Drive Sync.
+    </p>
+
+    <h2>1. Local-First Data</h2>
+    <p>
+      By default, all notes, drawings, flashcards, and planner items are stored locally on
+      your device. You can use Learnspace without signing in to any account.
+    </p>
+
+    <h2>2. Google Drive Sync &amp; Google User Data</h2>
+    <p>
+      If you choose to connect your Google account for cloud backup and synchronization,
+      Learnspace requests only the following OAuth scopes:
+    </p>
+    <ul>
+      <li>
+        <code>https://www.googleapis.com/auth/drive.appdata</code> — Allows Learnspace to
+        store and sync your notes and workspace metadata inside a private, hidden application
+        folder (<code>appDataFolder</code>) in your own Google Drive. Learnspace cannot see,
+        read, modify, or delete any other files in your Google Drive.
+      </li>
+      <li>
+        <code>https://www.googleapis.com/auth/userinfo.email</code> — Used solely to display
+        your connected email address in the App's Settings screen.
+      </li>
+    </ul>
+
+    <h2>3. How We Use &amp; Share Data</h2>
+    <ul>
+      <li>Your synced notes and metadata are transmitted directly between your device and your own Google Drive account via HTTPS.</li>
+      <li>Learnspace does <strong>not</strong> sell, rent, or share your Google user data or notes with third parties, advertisers, or data brokers.</li>
+      <li>Learnspace's use of information received from Google APIs adheres to the
+        <a href="https://developers.google.com/terms/api-services-user-data-policy" target="_blank" rel="noopener noreferrer">
+          Google API Services User Data Policy
+        </a>, including the Limited Use requirements.
+      </li>
+    </ul>
+
+    <h2>4. Data Retention &amp; Deletion</h2>
+    <p>
+      You can disconnect your Google account at any time in <strong>Settings &rarr; Backup &amp; Restore</strong>.
+      You may also revoke Learnspace's access and delete its app data folder directly from your
+      Google Account permissions or Google Drive settings ("Manage apps").
+    </p>
+
+    <h2>5. Contact</h2>
+    <p>
+      If you have questions about this Privacy Policy, please open an issue on the
+      <a href="https://github.com/130711Aa/Learnspace/issues">Learnspace GitHub Repository</a>.
+    </p>
+  </main>
+</body>
+</html>
