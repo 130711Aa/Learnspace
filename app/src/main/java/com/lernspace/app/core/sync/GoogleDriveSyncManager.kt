@@ -32,8 +32,15 @@ import com.lernspace.app.ui.workspace.model.NoteCanvasType
 import com.lernspace.app.ui.workspace.model.NotePageData
 import com.lernspace.app.ui.workspace.model.NoteUiModel
 import com.lernspace.app.ui.workspace.model.PaperColor
+import com.lernspace.app.ui.workspace.model.PaperOrientation
+import com.lernspace.app.ui.workspace.model.PaperSize
 import com.lernspace.app.ui.workspace.model.PaperStyle
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -74,8 +81,15 @@ object GoogleDriveSyncManager {
     private const val KEY_INCLUDE_PDF = "include_pdf_in_sync"
     private const val KEY_FINGERPRINTS = "synced_fingerprints_json"
     private const val KEY_TIMESTAMPS = "synced_timestamps_json"
+    private const val KEY_REVISIONS = "synced_revisions_json"
+    private const val KEY_DIRTY_NOTES = "dirty_notes_json"
+    private const val KEY_DELETED_NOTES = "deleted_notes_json"
     private const val KEY_META_FP = "synced_meta_fp"
     private const val KEY_META_TS = "synced_meta_ts"
+    private const val KEY_META_REV = "synced_meta_rev"
+    private const val KEY_META_DIRTY = "dirty_meta_ts"
+    private const val KEY_SYNC_SCHEMA = "sync_schema_version"
+    private const val CURRENT_SYNC_SCHEMA = 4
 
     private const val MANIFEST_FILE_NAME = "learnspace_sync_manifest.json"
     private const val WORKSPACE_META_FILE_NAME = "learnspace_workspace_meta.json"
@@ -112,10 +126,27 @@ object GoogleDriveSyncManager {
         private set
 
     private var isInitialized = false
+    private var appContext: Context? = null
+    private val syncScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var pendingAutoSyncJob: Job? = null
+    @Volatile
+    private var resyncRequestedWhileBusy = false
 
     fun init(context: Context) {
+        appContext = context.applicationContext
         if (isInitialized) return
         val prefs = prefs(context)
+        if (prefs.getInt(KEY_SYNC_SCHEMA, 0) < CURRENT_SYNC_SCHEMA) {
+            prefs.edit()
+                .remove(KEY_FINGERPRINTS)
+                .remove(KEY_TIMESTAMPS)
+                .remove(KEY_REVISIONS)
+                .remove(KEY_META_FP)
+                .remove(KEY_META_TS)
+                .remove(KEY_META_REV)
+                .putInt(KEY_SYNC_SCHEMA, CURRENT_SYNC_SCHEMA)
+                .apply()
+        }
         isConnected = prefs.getBoolean(KEY_CONNECTED, false)
         connectedEmail = prefs.getString(KEY_EMAIL, null)
         lastSyncAtMs = prefs.getLong(KEY_LAST_SYNC_AT, 0L)
@@ -124,6 +155,65 @@ object GoogleDriveSyncManager {
         autoSyncEnabled = prefs.getBoolean(KEY_AUTO_SYNC, true)
         includePdfInSync = prefs.getBoolean(KEY_INCLUDE_PDF, false)
         isInitialized = true
+    }
+
+    /**
+     * Marks a note as explicitly edited on THIS device (editor).
+     * Guarantees only the editing device uploads the change, while receiving devices never overwrite Drive.
+     */
+    fun markNoteLocallyModified(noteId: String) {
+        val ctx = appContext ?: return
+        val dirty = loadLongMap(ctx, KEY_DIRTY_NOTES)
+        dirty[noteId] = System.currentTimeMillis()
+        saveLongMap(ctx, KEY_DIRTY_NOTES, dirty)
+    }
+
+    /**
+     * Marks workspace metadata (subjects, folders, topics, tasks, schedule, flashcards) as edited on THIS device.
+     */
+    fun markWorkspaceMetaLocallyModified() {
+        val ctx = appContext ?: return
+        prefs(ctx).edit().putLong(KEY_META_DIRTY, System.currentTimeMillis()).apply()
+    }
+
+    /**
+     * Records a local note deletion tombstone so the next sync removes it from Google Drive
+     * and propagates the deletion to all other signed-in devices.
+     */
+    fun recordLocalNoteDeleted(noteId: String) {
+        val ctx = appContext ?: return
+        val map = loadLongMap(ctx, KEY_DELETED_NOTES)
+        map[noteId] = System.currentTimeMillis()
+        saveLongMap(ctx, KEY_DELETED_NOTES, map)
+        val dirty = loadLongMap(ctx, KEY_DIRTY_NOTES)
+        if (dirty.remove(noteId) != null) {
+            saveLongMap(ctx, KEY_DIRTY_NOTES, dirty)
+        }
+    }
+
+    /**
+     * Schedules a debounced silent background sync.
+     * Pass `bypassCooldown = true` for real user edits (closing Note Editor, deleting a note/task)
+     * so changes are NEVER dropped by cooldown and are immediately pushed to Drive.
+     */
+    fun scheduleBackgroundSync(
+        delayMs: Long = 1_000L,
+        minCooldownMs: Long = 15_000L,
+        bypassCooldown: Boolean = false
+    ) {
+        val ctx = appContext ?: return
+        if (!isConnected || !autoSyncEnabled) return
+        if (isSyncing) {
+            if (bypassCooldown) {
+                resyncRequestedWhileBusy = true
+            }
+            return
+        }
+        pendingAutoSyncJob?.cancel()
+        pendingAutoSyncJob = syncScope.launch {
+            if (delayMs > 0L) delay(delayMs)
+            tryAutoSyncSilently(ctx, minCooldownMs = if (bypassCooldown) 0L else minCooldownMs)
+        }
     }
 
     fun setAutoSync(context: Context, enabled: Boolean) {
@@ -146,8 +236,13 @@ object GoogleDriveSyncManager {
             .remove(KEY_EMAIL)
             .remove(KEY_FINGERPRINTS)
             .remove(KEY_TIMESTAMPS)
+            .remove(KEY_REVISIONS)
+            .remove(KEY_DIRTY_NOTES)
+            .remove(KEY_DELETED_NOTES)
             .remove(KEY_META_FP)
             .remove(KEY_META_TS)
+            .remove(KEY_META_REV)
+            .remove(KEY_META_DIRTY)
             .apply()
     }
 
@@ -181,11 +276,11 @@ object GoogleDriveSyncManager {
      * Silent background auto-sync if the user is already connected & auto-sync is enabled.
      * Never prompts UI consent dialogs.
      */
-    suspend fun tryAutoSyncSilently(context: Context) {
+    suspend fun tryAutoSyncSilently(context: Context, minCooldownMs: Long = 15_000L) {
         init(context)
         if (!isConnected || !autoSyncEnabled || isSyncing) return
         val now = System.currentTimeMillis()
-        if (now - lastSyncAtMs < 60_000L) return // 1-minute cooldown
+        if (now - lastSyncAtMs < minCooldownMs) return
         val authRes = requestAuthorization(context).getOrNull() ?: return
         if (authRes.hasResolution()) return
         val token = authRes.accessToken ?: return
@@ -211,6 +306,7 @@ object GoogleDriveSyncManager {
         val noteId: String,
         val title: String,
         val fingerprint: String,
+        val revision: Long,
         val updatedAtMs: Long,
         val sizeBytes: Long,
         val driveFileId: String
@@ -218,7 +314,9 @@ object GoogleDriveSyncManager {
 
     private data class RemoteManifestData(
         val notes: LinkedHashMap<String, ManifestNoteEntry> = LinkedHashMap(),
+        val deletedNotes: LinkedHashMap<String, Long> = LinkedHashMap(),
         var metaFingerprint: String = "",
+        var metaRevision: Long = 0L,
         var metaUpdatedAtMs: Long = 0L,
         var metaDriveFileId: String = ""
     )
@@ -240,6 +338,9 @@ object GoogleDriveSyncManager {
 
         return try {
             val result = withContext(Dispatchers.IO) {
+                // 0. Ensure ALL pending ink strokes / note saves are flushed to disk before hashing & zipping!
+                AcademicDatabaseManager.flushAllPendingSavesBlocking(timeoutMs = 5_000L)
+
                 // 1. Fetch user email if not yet stored
                 if (connectedEmail.isNullOrBlank()) {
                     val email = runCatching { fetchUserEmail(accessToken) }.getOrNull()
@@ -271,8 +372,12 @@ object GoogleDriveSyncManager {
                 // 4. Load local sync state
                 val syncedFingerprints = loadStringMap(appCtx, KEY_FINGERPRINTS)
                 val syncedTimestamps = loadLongMap(appCtx, KEY_TIMESTAMPS)
+                val syncedRevisions = loadLongMap(appCtx, KEY_REVISIONS)
+                val localDirtyNotes = loadLongMap(appCtx, KEY_DIRTY_NOTES)
+                val localDeletedNotes = loadLongMap(appCtx, KEY_DELETED_NOTES)
                 val lastSyncedMetaFp = prefs(appCtx).getString(KEY_META_FP, null).orEmpty()
-                val lastSyncedMetaTs = prefs(appCtx).getLong(KEY_META_TS, 0L)
+                val lastSyncedMetaRev = prefs(appCtx).getLong(KEY_META_REV, 0L)
+                val localMetaDirtyAt = prefs(appCtx).getLong(KEY_META_DIRTY, 0L)
 
                 // Snapshot current local notes + workspace metadata on Main thread
                 val localNotes = withContext(Dispatchers.Main) {
@@ -285,26 +390,88 @@ object GoogleDriveSyncManager {
                 val includePdf = includePdfInSync
                 var uploadedCount = 0
                 var downloadedCount = 0
+                var deletedCount = 0
                 var skippedCount = 0
                 var metaStatusLabel: String? = null
                 var totalBytesTransferred = 0L
-                val justUploadedIds = HashSet<String>()
+                val handledNoteIds = HashSet<String>()
                 var manifestDirty = manifestDriveFile == null
+
+                // 4a. Propagate local note deletions to Google Drive (tombstones)
+                val localDeletedToClean = mutableListOf<String>()
+                for ((deletedId, deletedAtMs) in localDeletedNotes) {
+                    if (localById.containsKey(deletedId)) {
+                        localDeletedToClean.add(deletedId)
+                        continue
+                    }
+                    val remoteEntry = remoteManifest[deletedId]
+                    val noteFileName = "$NOTE_FILE_PREFIX$deletedId$NOTE_FILE_SUFFIX"
+                    val driveFile = remoteByName[noteFileName]
+                    if (remoteEntry == null || deletedAtMs >= remoteEntry.updatedAtMs) {
+                        if (driveFile != null) {
+                            runCatching { deleteDriveFile(accessToken, driveFile.id) }
+                        }
+                        if (remoteManifest.remove(deletedId) != null) {
+                            deletedCount++
+                            manifestDirty = true
+                        }
+                        val prevRemoteDel = remoteManifestData.deletedNotes[deletedId] ?: 0L
+                        if (deletedAtMs > prevRemoteDel) {
+                            remoteManifestData.deletedNotes[deletedId] = deletedAtMs
+                            manifestDirty = true
+                        }
+                        syncedFingerprints.remove(deletedId)
+                        syncedTimestamps.remove(deletedId)
+                        syncedRevisions.remove(deletedId)
+                        localDirtyNotes.remove(deletedId)
+                    }
+                }
+                localDeletedToClean.forEach { localDeletedNotes.remove(it) }
+
+                // 4a-2. Propagate remote note deletions to local device
+                val localNotesAfterRemoteDelete = localNotes.toMutableList()
+                for ((remoteDelId, remoteDelAtMs) in remoteManifestData.deletedNotes) {
+                    if (localById.containsKey(remoteDelId)) {
+                        val localDirtyTs = localDirtyNotes[remoteDelId] ?: 0L
+                        if (remoteDelAtMs > localDirtyTs) {
+                            withContext(Dispatchers.Main) {
+                                AcademicWorkspaceState.deleteNote(remoteDelId, recordSyncTombstone = false)
+                            }
+                            localNotesAfterRemoteDelete.removeAll { it.id == remoteDelId }
+                            syncedFingerprints.remove(remoteDelId)
+                            syncedTimestamps.remove(remoteDelId)
+                            syncedRevisions.remove(remoteDelId)
+                            localDirtyNotes.remove(remoteDelId)
+                            deletedCount++
+                        }
+                    }
+                }
+                val activeLocalNotes = localNotesAfterRemoteDelete.toList()
+                val activeLocalById = activeLocalNotes.associateBy { it.id }
 
                 val tempDir = File(appCtx.cacheDir, "gdrive_sync").apply { if (!exists()) mkdirs() }
 
                 // 4b. Incremental WORKSPACE META Sync (Subjects, Folders, Topics, Tasks, Schedule, Weekly Classes, Flashcards)
                 val metaDriveFile = remoteByName[WORKSPACE_META_FILE_NAME]
                 val remoteMetaFp = remoteManifestData.metaFingerprint
+                val remoteMetaRev = remoteManifestData.metaRevision
                 val remoteMetaTs = remoteManifestData.metaUpdatedAtMs
-                val shouldDownloadMeta = metaDriveFile != null &&
+                val isMetaLocallyEdited = (localMetaDirtyAt > 0L) ||
+                    (lastSyncedMetaFp.isNotBlank() && localMetaFp != lastSyncedMetaFp)
+                val hasRemoteMetaUpdate = metaDriveFile != null &&
                     remoteMetaFp.isNotBlank() &&
-                    remoteMetaFp != lastSyncedMetaFp &&
                     remoteMetaFp != localMetaFp &&
-                    (lastSyncedMetaFp.isBlank() || remoteMetaTs > lastSyncedMetaTs)
+                    (remoteMetaRev > lastSyncedMetaRev || lastSyncedMetaFp.isBlank())
+
+                val shouldDownloadMeta = when {
+                    metaDriveFile == null -> false
+                    hasRemoteMetaUpdate && !isMetaLocallyEdited -> true
+                    hasRemoteMetaUpdate && isMetaLocallyEdited -> remoteMetaTs > localMetaDirtyAt
+                    else -> false
+                }
                 val shouldUploadMeta = !shouldDownloadMeta && (
                     metaDriveFile == null ||
-                        (localMetaFp != lastSyncedMetaFp && localMetaFp != remoteMetaFp)
+                        (isMetaLocallyEdited && localMetaFp != remoteMetaFp)
                 )
 
                 if (shouldDownloadMeta && metaDriveFile != null) {
@@ -317,7 +484,9 @@ object GoogleDriveSyncManager {
                     val refreshedFp = sha256Short(refreshedMetaJson)
                     prefs(appCtx).edit()
                         .putString(KEY_META_FP, refreshedFp)
+                        .putLong(KEY_META_REV, remoteMetaRev.coerceAtLeast(1L))
                         .putLong(KEY_META_TS, remoteMetaTs.coerceAtLeast(System.currentTimeMillis()))
+                        .putLong(KEY_META_DIRTY, 0L)
                         .apply()
                     metaStatusLabel = "↓ workspace"
                 } else if (shouldUploadMeta) {
@@ -333,121 +502,165 @@ object GoogleDriveSyncManager {
                     }
                     metaTemp.delete()
                     val nowMetaMs = System.currentTimeMillis()
+                    val nextMetaRev = remoteMetaRev + 1L
                     remoteManifestData.metaFingerprint = localMetaFp
+                    remoteManifestData.metaRevision = nextMetaRev
                     remoteManifestData.metaUpdatedAtMs = nowMetaMs
                     remoteManifestData.metaDriveFileId = metaId
                     prefs(appCtx).edit()
                         .putString(KEY_META_FP, localMetaFp)
+                        .putLong(KEY_META_REV, nextMetaRev)
                         .putLong(KEY_META_TS, nowMetaMs)
+                        .putLong(KEY_META_DIRTY, 0L)
                         .apply()
                     totalBytesTransferred += metaSize
                     manifestDirty = true
                     metaStatusLabel = "↑ workspace"
-                } else if (lastSyncedMetaFp.isBlank() && metaDriveFile != null) {
+                } else if (metaDriveFile != null) {
                     prefs(appCtx).edit()
                         .putString(KEY_META_FP, localMetaFp)
-                        .putLong(KEY_META_TS, remoteMetaTs.coerceAtLeast(System.currentTimeMillis()))
+                        .putLong(KEY_META_REV, remoteMetaRev.coerceAtLeast(lastSyncedMetaRev))
+                        .putLong(KEY_META_DIRTY, 0L)
                         .apply()
                 }
 
-                // 5. Incremental UPLOAD: only notes that are new or changed locally
-                for (note in localNotes) {
-                    val localFp = computeNoteFingerprint(appCtx, note, includePdf)
-                    val remoteEntry = remoteManifest[note.id]
-                    val lastSyncedFp = syncedFingerprints[note.id]
-
-                    val noteFileName = "$NOTE_FILE_PREFIX${note.id}$NOTE_FILE_SUFFIX"
-                    val existingDriveFile = remoteByName[noteFileName]
-
-                    val needsUpload = when {
-                        remoteEntry == null || existingDriveFile == null -> true
-                        localFp != lastSyncedFp && localFp != remoteEntry.fingerprint -> true
-                        else -> false
-                    }
-
-                    if (needsUpload) {
-                        syncProgressText = "Mengunggah \"${note.title.take(26)}\"..."
-                        val tempZip = File(tempDir, noteFileName)
-                        packSingleNoteToZip(appCtx, note, tempZip, includePdf)
-                        val fileSize = tempZip.length()
-
-                        val fileId = if (existingDriveFile != null) {
-                            updateFileMedia(accessToken, existingDriveFile.id, tempZip)
-                            existingDriveFile.id
-                        } else {
-                            uploadNewAppDataFile(accessToken, noteFileName, tempZip)
-                        }
-                        tempZip.delete()
-
-                        val nowMs = System.currentTimeMillis()
-                        remoteManifest[note.id] = ManifestNoteEntry(
-                            noteId = note.id,
-                            title = note.title,
-                            fingerprint = localFp,
-                            updatedAtMs = nowMs,
-                            sizeBytes = fileSize,
-                            driveFileId = fileId
-                        )
-                        syncedFingerprints[note.id] = localFp
-                        syncedTimestamps[note.id] = nowMs
-                        justUploadedIds.add(note.id)
-                        uploadedCount++
-                        totalBytesTransferred += fileSize
-                        manifestDirty = true
-                    } else {
-                        if (lastSyncedFp == null) {
-                            syncedFingerprints[note.id] = localFp
-                            syncedTimestamps[note.id] = remoteEntry?.updatedAtMs ?: System.currentTimeMillis()
-                        }
-                        skippedCount++
-                    }
+                // 5. UNIFIED PER-NOTE SYNC DECISION (Editor uploads -> Receiver downloads -> Unchanged skips!)
+                val allNoteIds = LinkedHashSet<String>().apply {
+                    activeLocalNotes.forEach { add(it.id) }
+                    remoteManifest.keys.forEach { add(it) }
                 }
 
-                // 6. Incremental DOWNLOAD: remote notes missing locally or newer on Drive
-                for ((noteId, remoteEntry) in remoteManifest) {
-                    if (justUploadedIds.contains(noteId)) continue
-                    val localNote = localById[noteId]
+                for (noteId in allNoteIds) {
+                    val localNote = activeLocalById[noteId]
+                    val remoteEntry = remoteManifest[noteId]
+                    val noteFileName = "$NOTE_FILE_PREFIX$noteId$NOTE_FILE_SUFFIX"
+                    val existingDriveFile = remoteByName[noteFileName]
                     val lastSyncedFp = syncedFingerprints[noteId]
-                    val lastSyncedTs = syncedTimestamps[noteId] ?: 0L
+                    val lastSyncedRev = syncedRevisions[noteId] ?: 0L
+                    val localDirtyAt = localDirtyNotes[noteId] ?: 0L
 
-                    val needsDownload = when {
-                        localNote == null -> true
-                        remoteEntry.fingerprint != lastSyncedFp && remoteEntry.updatedAtMs > lastSyncedTs -> true
-                        else -> false
+                    val localFp = if (localNote != null) computeNoteFingerprint(appCtx, localNote, includePdf) else null
+
+                    // CRITICAL: Opening & closing a note without changing content must NEVER count as a local edit!
+                    // A note is ONLY locally edited if its actual content hash differs from the last synced hash.
+                    val isLocallyEdited = localNote != null &&
+                        lastSyncedFp != null &&
+                        localFp != lastSyncedFp
+
+                    val hasRemoteUpdate = remoteEntry != null &&
+                        existingDriveFile != null &&
+                        (localNote == null ||
+                            (remoteEntry.fingerprint != localFp &&
+                                (remoteEntry.revision > lastSyncedRev ||
+                                    (lastSyncedFp == null && remoteEntry.updatedAtMs > (syncedTimestamps[noteId] ?: 0L)))))
+
+                    val action = when {
+                        localNote != null && (remoteEntry == null || existingDriveFile == null) -> "UPLOAD"
+                        localNote == null && remoteEntry != null && existingDriveFile != null -> "DOWNLOAD"
+                        isLocallyEdited && !hasRemoteUpdate -> "UPLOAD"
+                        !isLocallyEdited && hasRemoteUpdate -> "DOWNLOAD"
+                        isLocallyEdited && hasRemoteUpdate -> {
+                            // True conflict: newer edit wins
+                            if (localDirtyAt >= (remoteEntry?.updatedAtMs ?: 0L)) "UPLOAD" else "DOWNLOAD"
+                        }
+                        else -> "SKIP"
                     }
 
-                    if (needsDownload) {
-                        val noteFileName = "$NOTE_FILE_PREFIX$noteId$NOTE_FILE_SUFFIX"
-                        val driveFileId = remoteEntry.driveFileId.ifBlank { remoteByName[noteFileName]?.id.orEmpty() }
-                        if (driveFileId.isBlank()) continue
+                    android.util.Log.d(
+                        "GDriveSync",
+                        "note=${localNote?.title ?: remoteEntry?.title ?: noteId} action=$action dirty=${localDirtyAt > 0L} localRev=$lastSyncedRev remoteRev=${remoteEntry?.revision} localFp=$localFp lastFp=$lastSyncedFp remoteFp=${remoteEntry?.fingerprint}"
+                    )
 
-                        syncProgressText = "Mengunduh \"${remoteEntry.title.take(26)}\"..."
-                        val tempZip = File(tempDir, "dl_$noteFileName")
-                        val bytes = downloadFileBytes(accessToken, driveFileId)
-                        tempZip.writeBytes(bytes)
-                        totalBytesTransferred += bytes.size
+                    when (action) {
+                        "UPLOAD" -> {
+                            val note = localNote ?: continue
+                            val fp = localFp ?: continue
+                            syncProgressText = "Mengunggah \"${note.title.take(26)}\"..."
+                            val tempZip = File(tempDir, noteFileName)
+                            packSingleNoteToZip(appCtx, note, tempZip, includePdf)
+                            val fileSize = tempZip.length()
 
-                        val restored = unpackSingleNoteFromZip(appCtx, noteId, tempZip)
-                        tempZip.delete()
-
-                        if (restored != null) {
-                            withContext(Dispatchers.Main) {
-                                val existingIdx = AcademicWorkspaceState.notes.indexOfFirst { it.id == restored.id }
-                                if (existingIdx >= 0) {
-                                    AcademicWorkspaceState.notes[existingIdx] = restored
-                                } else {
-                                    AcademicWorkspaceState.notes.add(0, restored)
-                                }
+                            val fileId = if (existingDriveFile != null) {
+                                updateFileMedia(accessToken, existingDriveFile.id, tempZip)
+                                existingDriveFile.id
+                            } else {
+                                uploadNewAppDataFile(accessToken, noteFileName, tempZip)
                             }
-                            AcademicDatabaseManager.persistNote(
-                                note = restored,
-                                immediate = true,
-                                generateThumbnail = true
+                            tempZip.delete()
+
+                            val nowMs = System.currentTimeMillis()
+                            val nextRev = (remoteEntry?.revision ?: 0L) + 1L
+                            remoteManifest[note.id] = ManifestNoteEntry(
+                                noteId = note.id,
+                                title = note.title,
+                                fingerprint = fp,
+                                revision = nextRev,
+                                updatedAtMs = nowMs,
+                                sizeBytes = fileSize,
+                                driveFileId = fileId
                             )
-                            val newLocalFp = computeNoteFingerprint(appCtx, restored, includePdf)
-                            syncedFingerprints[noteId] = newLocalFp
-                            syncedTimestamps[noteId] = remoteEntry.updatedAtMs
-                            downloadedCount++
+                            remoteManifestData.deletedNotes.remove(note.id)
+                            syncedFingerprints[note.id] = fp
+                            syncedRevisions[note.id] = nextRev
+                            syncedTimestamps[note.id] = nowMs
+                            localDirtyNotes.remove(note.id)
+                            handledNoteIds.add(note.id)
+                            uploadedCount++
+                            totalBytesTransferred += fileSize
+                            manifestDirty = true
+                        }
+
+                        "DOWNLOAD" -> {
+                            val entry = remoteEntry ?: continue
+                            val driveFileId = entry.driveFileId.ifBlank { existingDriveFile?.id.orEmpty() }
+                            if (driveFileId.isBlank()) continue
+
+                            syncProgressText = "Mengunduh \"${entry.title.take(26)}\"..."
+                            val tempZip = File(tempDir, "dl_$noteFileName")
+                            val bytes = downloadFileBytes(accessToken, driveFileId)
+                            tempZip.writeBytes(bytes)
+                            totalBytesTransferred += bytes.size
+
+                            val restored = unpackSingleNoteFromZip(appCtx, noteId, tempZip)
+                            tempZip.delete()
+
+                            if (restored != null) {
+                                withContext(Dispatchers.Main) {
+                                    val existingIdx = AcademicWorkspaceState.notes.indexOfFirst { it.id == restored.id }
+                                    if (existingIdx >= 0) {
+                                        AcademicWorkspaceState.notes[existingIdx] = restored
+                                    } else {
+                                        AcademicWorkspaceState.notes.add(0, restored)
+                                    }
+                                }
+                                AcademicDatabaseManager.persistNote(
+                                    note = restored,
+                                    immediate = true,
+                                    generateThumbnail = true,
+                                    fromCloudSync = true
+                                )
+                                AcademicDatabaseManager.flushAllPendingSavesBlocking(timeoutMs = 3_000L)
+                                val newLocalFp = computeNoteFingerprint(appCtx, restored, includePdf)
+                                syncedFingerprints[noteId] = newLocalFp
+                                syncedRevisions[noteId] = entry.revision.coerceAtLeast(1L)
+                                syncedTimestamps[noteId] = entry.updatedAtMs
+                                localDirtyNotes.remove(noteId)
+                                com.lernspace.app.data.local.NoteThumbnailCache.invalidateNote(noteId)
+                                handledNoteIds.add(noteId)
+                                downloadedCount++
+                            }
+                        }
+
+                        else -> {
+                            // Unchanged: ensure baseline revision & fingerprint are recorded cleanly
+                            if (localFp != null) {
+                                syncedFingerprints[noteId] = localFp
+                            }
+                            if (remoteEntry != null && remoteEntry.revision > lastSyncedRev) {
+                                syncedRevisions[noteId] = remoteEntry.revision
+                            }
+                            localDirtyNotes.remove(noteId)
+                            skippedCount++
                         }
                     }
                 }
@@ -470,14 +683,18 @@ object GoogleDriveSyncManager {
                 val nowMs = System.currentTimeMillis()
                 saveStringMap(appCtx, KEY_FINGERPRINTS, syncedFingerprints)
                 saveLongMap(appCtx, KEY_TIMESTAMPS, syncedTimestamps)
+                saveLongMap(appCtx, KEY_REVISIONS, syncedRevisions)
+                saveLongMap(appCtx, KEY_DIRTY_NOTES, localDirtyNotes)
+                saveLongMap(appCtx, KEY_DELETED_NOTES, localDeletedNotes)
 
                 val kbLabel = formatTransferSize(totalBytesTransferred)
-                val summary = if (uploadedCount == 0 && downloadedCount == 0 && metaStatusLabel == null) {
+                val summary = if (uploadedCount == 0 && downloadedCount == 0 && deletedCount == 0 && metaStatusLabel == null) {
                     "Semua $skippedCount catatan & workspace sudah sinkron (0 KB)"
                 } else {
                     val parts = mutableListOf<String>()
                     if (uploadedCount > 0) parts.add("↑ $uploadedCount catatan")
                     if (downloadedCount > 0) parts.add("↓ $downloadedCount catatan")
+                    if (deletedCount > 0) parts.add("$deletedCount dihapus")
                     if (metaStatusLabel != null) parts.add(metaStatusLabel)
                     if (skippedCount > 0) parts.add("$skippedCount sama")
                     "${parts.joinToString(" • ")} ($kbLabel)"
@@ -502,6 +719,8 @@ object GoogleDriveSyncManager {
                 )
             }
             result
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             val errMsg = e.localizedMessage ?: e.message ?: "Gagal sinkronisasi dengan Google Drive."
             lastSyncError = errMsg
@@ -509,6 +728,10 @@ object GoogleDriveSyncManager {
         } finally {
             isSyncing = false
             syncProgressText = null
+            if (resyncRequestedWhileBusy) {
+                resyncRequestedWhileBusy = false
+                scheduleBackgroundSync(delayMs = 500L, bypassCooldown = true)
+            }
         }
     }
 
@@ -516,49 +739,69 @@ object GoogleDriveSyncManager {
     // Per-Note Incremental Fingerprint & ZIP Pack / Unpack
     // ─────────────────────────────────────────────────────────────────────────
 
+    /**
+     * Pure content-based SHA-256 fingerprint (NO device-local `lastModified()` timestamps!).
+     * Guarantees that two devices holding the exact same note content compute the EXACT same hash,
+     * preventing false re-uploads or false re-downloads.
+     */
     private fun computeNoteFingerprint(context: Context, note: NoteUiModel, includePdf: Boolean): String {
         val notesDir = File(context.filesDir, "notes")
-        val sb = StringBuilder(256)
-        sb.append(note.title).append('|')
-            .append(note.subject).append('|')
-            .append(note.folderId.orEmpty()).append('|')
-            .append(note.topicId.orEmpty()).append('|')
-            .append(note.canvasType.name).append('|')
-            .append(note.paperStyle.name).append('|')
-            .append(note.paperColor.name).append('|')
-            .append(note.paperLineSpacing).append('|')
-            .append(note.coverStyle).append('|')
-            .append(note.coverColorArgb).append('|')
-            .append(note.isDarkPaper).append('|')
-            .append(note.documentContent.hashCode()).append('|')
+        val md = MessageDigest.getInstance("SHA-256")
+        fun feed(s: String) = md.update(s.toByteArray(Charsets.UTF_8))
 
-        val singleJson = File(notesDir, "${note.id}.json")
-        if (singleJson.exists()) {
-            sb.append("j:").append(singleJson.length()).append(':').append(singleJson.lastModified()).append('|')
-        }
+        feed("v3|")
+        feed(note.title); feed("|")
+        feed(note.subject); feed("|")
+        feed(note.subjectId.orEmpty()); feed("|")
+        feed(note.folderId.orEmpty()); feed("|")
+        feed(note.topicId.orEmpty()); feed("|")
+        feed(note.topicName.orEmpty()); feed("|")
+        feed(note.isScratchpad.toString()); feed("|")
+        feed(note.canvasType.name); feed("|")
+        feed(note.paperStyle.name); feed("|")
+        feed(note.paperColor.name); feed("|")
+        feed(note.paperSize.name); feed("|")
+        feed(note.paperOrientation.name); feed("|")
+        feed(note.paperLineSpacing.toString()); feed("|")
+        feed(note.sortOrder.toString()); feed("|")
+        feed(note.coverStyle); feed("|")
+        feed(note.coverColorArgb?.toString().orEmpty()); feed("|")
+        feed(note.isDarkPaper.toString()); feed("|")
+        feed(note.documentContent); feed("|")
 
-        val pagesDir = File(notesDir, "${note.id}_pages")
-        if (pagesDir.exists() && pagesDir.isDirectory) {
-            val pageFiles = pagesDir.listFiles()?.sortedBy { it.name }.orEmpty()
-            for (pf in pageFiles) {
-                sb.append(pf.name).append(':').append(pf.length()).append(':').append(pf.lastModified()).append(',')
+        // Hash ONLY actual canvas pages (NEVER `updatedAt` timestamp in meta.json!)
+        val combinedCanvasJson = runCatching {
+            NoteStorageManager(context).exportCombinedNoteJson(note.id)
+        }.getOrNull()
+        if (combinedCanvasJson != null) {
+            combinedCanvasJson.remove("updatedAt")
+            val pagesOnly = combinedCanvasJson.optJSONArray("pages")?.toString() ?: combinedCanvasJson.toString()
+            feed("pages:"); feed(pagesOnly)
+        } else {
+            val singleJson = File(notesDir, "${note.id}.json")
+            if (singleJson.exists()) {
+                val parsed = runCatching { JSONObject(singleJson.readText()) }.getOrNull()
+                if (parsed != null) {
+                    parsed.remove("updatedAt")
+                    val pagesOnly = parsed.optJSONArray("pages")?.toString() ?: parsed.toString()
+                    feed("pages:"); feed(pagesOnly)
+                }
             }
         }
 
         val coverFile = NoteStorageManager.getCoverFile(context, note.id)
         if (coverFile.exists()) {
-            sb.append("|c:").append(coverFile.length()).append(':').append(coverFile.lastModified())
+            feed("|cover:${coverFile.length()}")
         }
 
         if (includePdf) {
             val pdfFile = File(notesDir, "pdfs/${note.id}.pdf")
             if (pdfFile.exists()) {
-                sb.append("|p:").append(pdfFile.length()).append(':').append(pdfFile.lastModified())
+                feed("|pdf:${pdfFile.length()}")
             }
         }
 
-        val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
-        return digest.joinToString("") { "%02x".format(it) }.take(24)
+        return md.digest().joinToString("") { "%02x".format(it) }.take(24)
     }
 
     private fun packSingleNoteToZip(
@@ -574,21 +817,29 @@ object GoogleDriveSyncManager {
         val coverFile = NoteStorageManager.getCoverFile(context, note.id)
 
         val metaJson = JSONObject().apply {
-            put("formatVersion", 1)
+            put("formatVersion", 2)
             put("id", note.id)
             put("title", note.title)
             put("subject", note.subject)
+            put("subjectId", note.subjectId ?: JSONObject.NULL)
             put("date", note.date)
             put("snippet", note.snippet)
             put("folderId", note.folderId ?: JSONObject.NULL)
             put("topicId", note.topicId ?: JSONObject.NULL)
+            put("topicName", note.topicName ?: JSONObject.NULL)
+            put("isScratchpad", note.isScratchpad)
             put("canvasType", note.canvasType.name)
             put("paperStyle", note.paperStyle.name)
             put("paperColor", note.paperColor.name)
+            put("paperSize", note.paperSize.name)
+            put("paperOrientation", note.paperOrientation.name)
             put("paperLineSpacing", note.paperLineSpacing.toDouble())
+            put("sortOrder", note.sortOrder)
             put("coverStyle", note.coverStyle)
-            put("coverColorArgb", note.coverColorArgb)
+            put("coverColorArgb", note.coverColorArgb ?: JSONObject.NULL)
             put("isDarkPaper", note.isDarkPaper)
+            put("pdfTotalPages", note.pdfTotalPages)
+            put("lastOpenedPageIndex", note.lastOpenedPageIndex)
             put("documentContent", note.documentContent)
             put("hasPdf", includePdf && pdfFile.exists())
             put("hasCover", coverFile.exists())
@@ -695,7 +946,8 @@ object GoogleDriveSyncManager {
 
             val meta = metaJson ?: return null
             if (canvasJsonText != null) {
-                // Remove old split page dir so loadNoteWithMeta reads fresh synced canvas.json cleanly
+                // Remove old paged directory (`files/notes/paged/<noteId>`) so loadNoteWithMeta reads fresh synced canvas.json!
+                File(notesDir, "paged/$noteId").deleteRecursively()
                 File(notesDir, "${noteId}_pages").deleteRecursively()
                 File(notesDir, "$noteId.json").writeText(canvasJsonText!!, Charsets.UTF_8)
             }
@@ -715,13 +967,24 @@ object GoogleDriveSyncManager {
                 PaperColor.valueOf(meta.optString("paperColor", PaperColor.SOFT_WHITE.name))
             }.getOrDefault(PaperColor.SOFT_WHITE)
 
+            val paperSize = runCatching {
+                PaperSize.valueOf(meta.optString("paperSize", PaperSize.A4.name))
+            }.getOrDefault(PaperSize.A4)
+
+            val paperOrientation = runCatching {
+                PaperOrientation.valueOf(meta.optString("paperOrientation", PaperOrientation.PORTRAIT.name))
+            }.getOrDefault(PaperOrientation.PORTRAIT)
+
             val existingPdf = File(pdfsDir, "$noteId.pdf")
             val pdfUriStr = if (hasPdfFile || existingPdf.exists()) Uri.fromFile(existingPdf).toString() else null
             val timeStr = meta.optString("date").ifBlank {
                 "Synced, " + SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()).format(Date())
             }
-            val folderId = meta.optString("folderId").takeIf { it.isNotBlank() && it != "null" }
-            val topicId = meta.optString("topicId").takeIf { it.isNotBlank() && it != "null" }
+            val subjectId = meta.optNullableString("subjectId")
+            val folderId = meta.optNullableString("folderId")
+            val topicId = meta.optNullableString("topicId")
+            val topicName = meta.optNullableString("topicName")
+            val coverColorArgb = if (meta.isNull("coverColorArgb")) null else meta.optLong("coverColorArgb")
 
             val pages = loaded?.pages?.toMutableList()?.takeIf { it.isNotEmpty() }
                 ?: mutableListOf(NotePageData(pageIndex = 0))
@@ -732,16 +995,24 @@ object GoogleDriveSyncManager {
                 subject = meta.optString("subject", "General").ifBlank { "General" },
                 date = timeStr,
                 snippet = meta.optString("snippet", ""),
-                folderId = folderId,
+                subjectId = subjectId,
                 topicId = topicId,
+                topicName = topicName,
+                folderId = folderId,
+                isScratchpad = meta.optBoolean("isScratchpad", canvasType == NoteCanvasType.INFINITE_SCRATCHPAD),
                 canvasType = canvasType,
                 paperStyle = paperStyle,
                 paperColor = paperColor,
+                paperSize = paperSize,
+                paperOrientation = paperOrientation,
                 paperLineSpacing = meta.optDouble("paperLineSpacing", 60.0).toFloat(),
-                coverStyle = meta.optString("coverStyle", "NONE"),
-                coverColorArgb = meta.optLong("coverColorArgb", 0xFF1E293B),
                 isDarkPaper = meta.optBoolean("isDarkPaper", false),
+                sortOrder = meta.optInt("sortOrder", 0),
+                coverStyle = meta.optString("coverStyle", "NONE"),
+                coverColorArgb = coverColorArgb,
                 pdfUri = pdfUriStr,
+                pdfTotalPages = meta.optInt("pdfTotalPages", pages.size.coerceAtLeast(1)),
+                lastOpenedPageIndex = meta.optInt("lastOpenedPageIndex", 0),
                 documentContent = meta.optString("documentContent", ""),
                 pages = pages
             )
@@ -902,6 +1173,20 @@ object GoogleDriveSyncManager {
                 val err = conn.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
                 throw IllegalStateException("Gagal perbarui file Drive ($code): ${err.take(160)}")
             }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun deleteDriveFile(accessToken: String, fileId: String) {
+        val conn = (URL("$DRIVE_FILES_API/$fileId").openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 12_000
+            readTimeout = 15_000
+            setRequestProperty("Authorization", "Bearer $accessToken")
+        }
+        try {
+            conn.responseCode
         } finally {
             conn.disconnect()
         }
@@ -1222,42 +1507,63 @@ object GoogleDriveSyncManager {
             }
         }
 
+        val removedFolderIds = mutableListOf<String>()
+        val removedSubjectIds = mutableListOf<String>()
+        val removedTopicIds = mutableListOf<String>()
+        val removedTaskIds = mutableListOf<String>()
+        val removedScheduleIds = mutableListOf<String>()
+        val removedWeeklyIds = mutableListOf<String>()
+        val removedDeckIds = mutableListOf<String>()
+        val removedCardIds = mutableListOf<String>()
+
+        val folderIds = folders.map { it.id }.toSet()
+        val subjectIds = subjects.map { it.id }.toSet()
+        val topicIds = topics.map { it.id }.toSet()
+        val taskIds = tasks.map { it.id }.toSet()
+        val scheduleIds = schedules.map { it.id }.toSet()
+        val weeklyIds = weeklyClasses.map { it.id }.toSet()
+        val deckIds = decks.map { it.id }.toSet()
+        val cardIds = cards.map { it.id }.toSet()
+
         withContext(Dispatchers.Main) {
-            folders.forEach { f ->
-                val idx = AcademicWorkspaceState.learningFolders.indexOfFirst { it.id == f.id }
-                if (idx >= 0) AcademicWorkspaceState.learningFolders[idx] = f else AcademicWorkspaceState.learningFolders.add(f)
-            }
-            subjects.forEach { s ->
-                val idx = AcademicWorkspaceState.subjects.indexOfFirst { it.id == s.id }
-                if (idx >= 0) AcademicWorkspaceState.subjects[idx] = s else AcademicWorkspaceState.subjects.add(s)
-            }
-            topics.forEach { t ->
-                val idx = AcademicWorkspaceState.topics.indexOfFirst { it.id == t.id }
-                if (idx >= 0) AcademicWorkspaceState.topics[idx] = t else AcademicWorkspaceState.topics.add(t)
-            }
-            tasks.forEach { t ->
-                val idx = AcademicWorkspaceState.tasks.indexOfFirst { it.id == t.id }
-                if (idx >= 0) AcademicWorkspaceState.tasks[idx] = t else AcademicWorkspaceState.tasks.add(t)
-            }
-            schedules.forEach { s ->
-                val idx = AcademicWorkspaceState.scheduleItems.indexOfFirst { it.id == s.id }
-                if (idx >= 0) AcademicWorkspaceState.scheduleItems[idx] = s else AcademicWorkspaceState.scheduleItems.add(s)
-            }
-            weeklyClasses.forEach { w ->
-                val idx = AcademicWorkspaceState.weeklyClasses.indexOfFirst { it.id == w.id }
-                if (idx >= 0) AcademicWorkspaceState.weeklyClasses[idx] = w else AcademicWorkspaceState.weeklyClasses.add(w)
-            }
-            decks.forEach { d ->
-                val idx = AcademicWorkspaceState.flashcardDecks.indexOfFirst { it.id == d.id }
-                if (idx >= 0) AcademicWorkspaceState.flashcardDecks[idx] = d else AcademicWorkspaceState.flashcardDecks.add(d)
-            }
-            cards.forEach { c ->
-                val idx = AcademicWorkspaceState.flashcards.indexOfFirst { it.id == c.id }
-                if (idx >= 0) AcademicWorkspaceState.flashcards[idx] = c else AcademicWorkspaceState.flashcards.add(c)
-            }
+            AcademicWorkspaceState.learningFolders.filter { it.id !in folderIds }.forEach { removedFolderIds.add(it.id) }
+            AcademicWorkspaceState.subjects.filter { it.id !in subjectIds }.forEach { removedSubjectIds.add(it.id) }
+            AcademicWorkspaceState.topics.filter { it.id !in topicIds }.forEach { removedTopicIds.add(it.id) }
+            AcademicWorkspaceState.tasks.filter { it.id !in taskIds }.forEach { removedTaskIds.add(it.id) }
+            AcademicWorkspaceState.scheduleItems.filter { it.id !in scheduleIds }.forEach { removedScheduleIds.add(it.id) }
+            AcademicWorkspaceState.weeklyClasses.filter { it.id !in weeklyIds }.forEach { removedWeeklyIds.add(it.id) }
+            AcademicWorkspaceState.flashcardDecks.filter { it.id !in deckIds }.forEach { removedDeckIds.add(it.id) }
+            AcademicWorkspaceState.flashcards.filter { it.id !in cardIds }.forEach { removedCardIds.add(it.id) }
+
+            AcademicWorkspaceState.learningFolders.clear()
+            AcademicWorkspaceState.learningFolders.addAll(folders)
+            AcademicWorkspaceState.subjects.clear()
+            AcademicWorkspaceState.subjects.addAll(subjects)
+            AcademicWorkspaceState.topics.clear()
+            AcademicWorkspaceState.topics.addAll(topics)
+            AcademicWorkspaceState.tasks.clear()
+            AcademicWorkspaceState.tasks.addAll(tasks)
+            AcademicWorkspaceState.scheduleItems.clear()
+            AcademicWorkspaceState.scheduleItems.addAll(schedules)
+            AcademicWorkspaceState.weeklyClasses.clear()
+            AcademicWorkspaceState.weeklyClasses.addAll(weeklyClasses)
+            AcademicWorkspaceState.flashcardDecks.clear()
+            AcademicWorkspaceState.flashcardDecks.addAll(decks)
+            AcademicWorkspaceState.flashcards.clear()
+            AcademicWorkspaceState.flashcards.addAll(cards)
         }
 
-        // Persist all merged items to Room
+        // Delete removed items from Room so both devices stay 100% identical
+        removedCardIds.forEach { AcademicDatabaseManager.deleteFlashcard(it) }
+        removedDeckIds.forEach { AcademicDatabaseManager.deleteFlashcardDeck(it) }
+        removedWeeklyIds.forEach { AcademicDatabaseManager.deleteCalendarEvent(it) }
+        removedScheduleIds.forEach { AcademicDatabaseManager.deleteCalendarEvent(it) }
+        removedTaskIds.forEach { AcademicDatabaseManager.deleteTask(it) }
+        removedTopicIds.forEach { AcademicDatabaseManager.deleteTopic(it) }
+        removedSubjectIds.forEach { AcademicDatabaseManager.deleteSubject(it) }
+        removedFolderIds.forEach { AcademicDatabaseManager.deleteLearningFolder(it, null) }
+
+        // Persist all synced items to Room
         folders.forEach { AcademicDatabaseManager.persistLearningFolder(it) }
         subjects.forEach { AcademicDatabaseManager.persistSubject(it) }
         topics.forEach { AcademicDatabaseManager.persistTopic(it) }
@@ -1279,8 +1585,16 @@ object GoogleDriveSyncManager {
         val data = RemoteManifestData()
         val root = JSONObject(rawJson)
         data.metaFingerprint = root.optString("metaFingerprint", "")
+        data.metaRevision = root.optLong("metaRevision", if (data.metaFingerprint.isNotBlank()) 1L else 0L)
         data.metaUpdatedAtMs = root.optLong("metaUpdatedAtMs", 0L)
         data.metaDriveFileId = root.optString("metaDriveFileId", "")
+        root.optJSONObject("deletedNotes")?.let { delObj ->
+            val delKeys = delObj.keys()
+            while (delKeys.hasNext()) {
+                val id = delKeys.next()
+                data.deletedNotes[id] = delObj.optLong(id, 0L)
+            }
+        }
         val notesObj = root.optJSONObject("notes") ?: return data
         val keys = notesObj.keys()
         while (keys.hasNext()) {
@@ -1290,6 +1604,7 @@ object GoogleDriveSyncManager {
                 noteId = noteId,
                 title = item.optString("title", "Note"),
                 fingerprint = item.optString("fingerprint", ""),
+                revision = item.optLong("revision", 1L),
                 updatedAtMs = item.optLong("updatedAtMs", 0L),
                 sizeBytes = item.optLong("sizeBytes", 0L),
                 driveFileId = item.optString("driveFileId", "")
@@ -1306,19 +1621,26 @@ object GoogleDriveSyncManager {
                 JSONObject().apply {
                     put("title", entry.title)
                     put("fingerprint", entry.fingerprint)
+                    put("revision", entry.revision)
                     put("updatedAtMs", entry.updatedAtMs)
                     put("sizeBytes", entry.sizeBytes)
                     put("driveFileId", entry.driveFileId)
                 }
             )
         }
+        val deletedObj = JSONObject()
+        for ((id, ts) in data.deletedNotes) {
+            deletedObj.put(id, ts)
+        }
         return JSONObject().apply {
-            put("version", 2)
+            put("version", 4)
             put("device", Build.MODEL ?: "Android")
             put("updatedAtMs", System.currentTimeMillis())
             put("metaFingerprint", data.metaFingerprint)
+            put("metaRevision", data.metaRevision)
             put("metaUpdatedAtMs", data.metaUpdatedAtMs)
             put("metaDriveFileId", data.metaDriveFileId)
+            put("deletedNotes", deletedObj)
             put("notes", notesObj)
         }.toString(2)
     }

@@ -96,11 +96,12 @@ fun FocusFullscreenImmersion(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(LernspaceSurface)
     ) {
+        val ringSizeDp = (minOf(maxWidth, maxHeight) * 0.68f).coerceIn(220.dp, 310.dp)
         // ── Top Navigation Bar (Right-aligned clean actions only) ────────────
         Row(
             modifier = Modifier
@@ -217,9 +218,9 @@ fun FocusFullscreenImmersion(
                 }
             }
 
-            // Clean Circular Countdown Progress Ring
+            // Clean Circular Countdown Progress Ring (scales cleanly on Mobile & Tablet)
             Box(
-                modifier = Modifier.size(310.dp),
+                modifier = Modifier.size(ringSizeDp),
                 contentAlignment = Alignment.Center
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {

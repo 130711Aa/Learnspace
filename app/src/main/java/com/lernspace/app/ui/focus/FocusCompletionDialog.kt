@@ -19,10 +19,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.learning.TopicStatus
 import com.lernspace.app.ui.theme.LernspaceBorder
 import com.lernspace.app.ui.theme.LernspaceDark
+import com.lernspace.app.ui.theme.LernspaceSurfaceCard
+import com.lernspace.app.ui.theme.LernspaceSurfaceLow
 import com.lernspace.app.ui.theme.LernspaceTextSecondary
 
 @Composable
@@ -35,22 +38,26 @@ fun FocusCompletionDialog(
 
     var updatedStatus by remember { mutableStateOf<TopicStatus?>(topic?.status) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             modifier = Modifier
-                .width(520.dp)
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 520.dp)
                 .wrapContentHeight()
                 .clip(RoundedCornerShape(20.dp))
                 .border(1.dp, LernspaceBorder, RoundedCornerShape(20.dp)),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 8.dp
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(28.dp),
+                    .padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 // Success Trophy Icon
                 Surface(
@@ -89,7 +96,8 @@ fun FocusCompletionDialog(
                 // Insights logged banner
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = Color(0xFFF1F5F9),
+                    color = LernspaceSurfaceLow,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
@@ -100,13 +108,13 @@ fun FocusCompletionDialog(
                         Icon(
                             imageVector = Icons.Filled.Timer,
                             contentDescription = null,
-                            tint = Color(0xFF2563EB),
+                            tint = LernspaceDark,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
                             text = "+$elapsedMins Menit telah ditambahkan ke grafik jam studi mingguan di Insights.",
                             fontSize = 12.sp,
-                            color = Color(0xFF334155),
+                            color = LernspaceDark,
                             fontWeight = FontWeight.Medium
                         )
                     }

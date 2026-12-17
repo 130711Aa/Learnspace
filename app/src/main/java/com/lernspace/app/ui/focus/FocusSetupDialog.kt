@@ -6,8 +6,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -59,22 +61,28 @@ fun FocusSetupDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier
-                .width(720.dp)
-                .wrapContentHeight()
-                .padding(24.dp)
-                .clip(RoundedCornerShape(20.dp))
-                .border(1.dp, LernspaceBorder, RoundedCornerShape(20.dp)),
-            color = Color.White,
-            shadowElevation = 8.dp
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
+            val isCompact = maxWidth < 600.dp
+            Surface(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(28.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
+                    .fillMaxWidth(if (isCompact) 0.94f else 0.76f)
+                    .widthIn(max = 720.dp)
+                    .heightIn(max = maxHeight * 0.90f)
+                    .clip(RoundedCornerShape(if (isCompact) 18.dp else 20.dp))
+                    .border(1.dp, LernspaceBorder, RoundedCornerShape(if (isCompact) 18.dp else 20.dp)),
+                color = LernspaceSurfaceCard,
+                shadowElevation = 8.dp
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(if (isCompact) 18.dp else 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 20.dp)
+                ) {
                 // Header
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -82,27 +90,28 @@ fun FocusSetupDialog(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(
+                        modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
                             shape = RoundedCornerShape(12.dp),
                             color = LernspaceDark,
-                            modifier = Modifier.size(44.dp)
+                            modifier = Modifier.size(if (isCompact) 38.dp else 44.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Filled.HourglassBottom,
                                     contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
+                                    tint = LernspaceSurfaceCard,
+                                    modifier = Modifier.size(if (isCompact) 20.dp else 24.dp)
                                 )
                             }
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = "Mulai Focus Session",
-                                style = MaterialTheme.typography.titleLarge,
+                                style = if (isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 color = LernspaceDark
                             )
@@ -137,7 +146,7 @@ fun FocusSetupDialog(
                             val isSelected = selectedSubject?.id == subj.id
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) subj.color.copy(alpha = 0.15f) else Color(0xFFF8FAFC),
+                                color = if (isSelected) subj.color.copy(alpha = 0.15f) else LernspaceSurfaceLow,
                                 border = androidx.compose.foundation.BorderStroke(
                                     width = if (isSelected) 1.5.dp else 1.dp,
                                     color = if (isSelected) subj.color else LernspaceBorder
@@ -173,10 +182,10 @@ fun FocusSetupDialog(
                             val isSelected = selectedSubject == null
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isSelected) AccentBlue.copy(alpha = 0.15f) else Color(0xFFF8FAFC),
+                                color = if (isSelected) LernspaceDark else LernspaceSurfaceLow,
                                 border = androidx.compose.foundation.BorderStroke(
                                     width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) AccentBlue else LernspaceBorder
+                                    color = if (isSelected) LernspaceDark else LernspaceBorder
                                 ),
                                 modifier = Modifier.clickable {
                                     selectedSubject = null
@@ -187,7 +196,7 @@ fun FocusSetupDialog(
                                     text = "Belajar Umum / Bebas",
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) AccentBlue else LernspaceDark,
+                                    color = if (isSelected) LernspaceSurfaceCard else LernspaceDark,
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                                 )
                             }
@@ -212,14 +221,14 @@ fun FocusSetupDialog(
                                 val isSelected = selectedTopic?.id == top.id
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isSelected) LernspaceDark else Color(0xFFF1F5F9),
+                                    color = if (isSelected) LernspaceDark else LernspaceSurfaceLow,
                                     modifier = Modifier.clickable { selectedTopic = top }
                                 ) {
                                     Text(
                                         text = top.title,
                                         fontSize = 12.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) Color.White else LernspaceDark,
+                                        color = if (isSelected) LernspaceSurfaceCard else LernspaceDark,
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
                                     )
                                 }
@@ -228,7 +237,7 @@ fun FocusSetupDialog(
                     }
                 }
 
-                // Section 3: Timer Preset Cards
+                // Section 3: Timer Preset Cards (2x2 Grid on Mobile, 4-in-a-row on Tablet)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "3. Durasi Timer Sesi",
@@ -236,73 +245,73 @@ fun FocusSetupDialog(
                         fontWeight = FontWeight.Bold,
                         color = LernspaceDark
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        FocusTimerPreset.values().forEach { preset ->
-                            val isSelected = selectedPreset == preset
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { selectedPreset = preset },
-                                color = if (isSelected) LernspaceDark else Color(0xFFF8FAFC),
-                                border = androidx.compose.foundation.BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) LernspaceDark else LernspaceBorder
-                                )
+                    val presets = FocusTimerPreset.values().toList()
+                    @Composable
+                    fun RowScope.PresetTile(preset: FocusTimerPreset) {
+                        val isSelected = selectedPreset == preset
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { selectedPreset = preset },
+                            color = if (isSelected) LernspaceDark else LernspaceSurfaceLow,
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) LernspaceDark else LernspaceBorder
+                            )
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                Text(
+                                    text = preset.title,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp,
+                                    color = if (isSelected) LernspaceSurfaceCard else LernspaceDark
+                                )
+                                Text(
+                                    text = preset.subtitle,
+                                    fontSize = 10.sp,
+                                    color = if (isSelected) LernspaceSurfaceCard.copy(alpha = 0.75f) else LernspaceTextSecondary,
+                                    lineHeight = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    if (isCompact) {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            presets.chunked(2).forEach { rowPresets ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Text(
-                                        text = preset.title,
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 13.sp,
-                                        color = if (isSelected) Color.White else LernspaceDark
-                                    )
-                                    Text(
-                                        text = preset.subtitle,
-                                        fontSize = 10.sp,
-                                        color = if (isSelected) Color(0xFF94A3B8) else LernspaceTextSecondary,
-                                        lineHeight = 13.sp
-                                    )
+                                    rowPresets.forEach { PresetTile(it) }
                                 }
                             }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            presets.forEach { PresetTile(it) }
                         }
                     }
                 }
 
-                // Section 4: Ambient Audio Preview
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(Icons.Filled.Headphones, contentDescription = null, tint = LernspaceTextSecondary, modifier = Modifier.size(16.dp))
-                        Text(
-                            text = "Suara Latar (Ambience):",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = LernspaceTextSecondary
-                        )
-                    }
-
+                // Section 4: Ambient Audio Preview (Stacked on Mobile)
+                val ambienceChips: @Composable () -> Unit = {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(ambienceOptions) { amb ->
                             val isSelected = selectedAmbience == amb
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) AccentBlue.copy(alpha = 0.15f) else Color.Transparent,
+                                color = if (isSelected) LernspaceDark else Color.Transparent,
                                 border = androidx.compose.foundation.BorderStroke(
                                     1.dp,
-                                    if (isSelected) AccentBlue else Color(0xFFE2E8F0)
+                                    if (isSelected) LernspaceDark else LernspaceBorder
                                 ),
                                 modifier = Modifier.clickable { selectedAmbience = amb }
                             ) {
@@ -310,11 +319,49 @@ fun FocusSetupDialog(
                                     text = amb,
                                     fontSize = 11.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                    color = if (isSelected) AccentBlue else Color(0xFF64748B),
+                                    color = if (isSelected) LernspaceSurfaceCard else LernspaceTextSecondary,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                                 )
                             }
                         }
+                    }
+                }
+
+                if (isCompact) {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Headphones, contentDescription = null, tint = LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Suara Latar (Ambience)",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LernspaceTextSecondary
+                            )
+                        }
+                        ambienceChips()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(Icons.Filled.Headphones, contentDescription = null, tint = LernspaceTextSecondary, modifier = Modifier.size(16.dp))
+                            Text(
+                                text = "Suara Latar (Ambience):",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LernspaceTextSecondary
+                            )
+                        }
+                        ambienceChips()
                     }
                 }
 
@@ -332,9 +379,12 @@ fun FocusSetupDialog(
                         onClick = {
                             onStart(selectedSubject, selectedTopic, selectedPreset)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = LernspaceDark,
+                            contentColor = LernspaceSurfaceCard
+                        ),
                         shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp)
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
@@ -344,6 +394,7 @@ fun FocusSetupDialog(
                             fontSize = 14.sp
                         )
                     }
+                }
                 }
             }
         }

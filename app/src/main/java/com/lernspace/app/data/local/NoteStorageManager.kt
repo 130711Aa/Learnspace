@@ -526,11 +526,7 @@ class NoteStorageManager(private val context: Context) {
                 strokeObj.put("color", stroke.brush.colorIntArgb)
                 strokeObj.put(
                     "brushFamily",
-                    when (stroke.brush.family) {
-                        StockBrushes.highlighter() -> "highlighter"
-                        StockBrushes.marker() -> "marker"
-                        else -> "pen"
-                    }
+                    resolveBrushFamilyName(stroke.brush.family)
                 )
                 page.strokeAudioTimestamps[idx]?.let { ts ->
                     strokeObj.put("audioTimestampMs", ts)
@@ -784,6 +780,17 @@ class NoteStorageManager(private val context: Context) {
      * Combines v2 per-page storage (or reads legacy JSON) into a single combined JSONObject
      * for single-note `.learnspace` package export.
      */
+    @OptIn(androidx.ink.brush.ExperimentalInkCustomBrushApi::class)
+    private fun resolveBrushFamilyName(family: androidx.ink.brush.BrushFamily): String {
+        return when {
+            family == StockBrushes.highlighter() ||
+                family.coats == StockBrushes.highlighter().coats -> "highlighter"
+            family == StockBrushes.marker() ||
+                family.coats == StockBrushes.marker().coats -> "marker"
+            else -> "pen"
+        }
+    }
+
     fun exportCombinedNoteJson(noteId: String): JSONObject? {
         synchronized(lockFor(noteId)) {
             val noteDir = pagedNoteDir(noteId)

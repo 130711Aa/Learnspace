@@ -167,23 +167,24 @@ internal fun TaskListView(
                 modifier = panelModifier.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Single Consolidated Filter & Sort Row
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                // Consolidated Filter & Sort Bar (2 scrollable rows on Mobile, 1 row on Tablet)
+                val statusFilterBar: @Composable () -> Unit = {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = LernspaceSurfaceLow,
                         border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder)
                     ) {
-                        Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .horizontalScroll(rememberScrollState())
+                                .padding(2.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
                             listOf(
                                 Pair("ALL", "All ($totalCount)"),
                                 Pair("PENDING", "Pending ($pendingCount)"),
                                 Pair("OVERDUE", "Overdue ($overdueCount)"),
-                                Pair("COMPLETED", "Completed ($completedCount)")
+                                Pair("COMPLETED", "Done ($completedCount)")
                             ).forEach { (key, label) ->
                                 val selected = selectedStatusFilter == key
                                 Surface(
@@ -201,13 +202,16 @@ internal fun TaskListView(
                                             selected -> LernspaceDark
                                             else -> LernspaceTextSecondary
                                         },
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
                             }
                         }
                     }
+                }
 
+                val sortControlsRow: @Composable () -> Unit = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         listOf(
                             Pair("DUE_DATE", "Sort Deadline"),
@@ -216,18 +220,39 @@ internal fun TaskListView(
                             val selected = sortBy == key
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = if (selected) AccentBlue.copy(alpha = 0.12f) else Color.Transparent,
+                                color = if (selected) LernspaceDark else Color.Transparent,
+                                border = if (selected) null else BorderStroke(1.dp, LernspaceBorder.copy(alpha = 0.6f)),
                                 modifier = Modifier.clickable { sortBy = key }
                             ) {
                                 Text(
                                     text = label,
                                     fontSize = 11.sp,
                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (selected) AccentBlue else LernspaceTextSecondary,
+                                    color = if (selected) LernspaceSurfaceCard else LernspaceTextSecondary,
+                                    maxLines = 1,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
+                    }
+                }
+
+                if (isCompact) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        statusFilterBar()
+                        sortControlsRow()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        statusFilterBar()
+                        sortControlsRow()
                     }
                 }
 

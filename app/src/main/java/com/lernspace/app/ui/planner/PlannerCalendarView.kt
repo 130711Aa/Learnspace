@@ -162,7 +162,7 @@ internal fun CalendarDeadlineFullView(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             IconButton(
                                 onClick = { onChangeMonth(displayedMonth.minusMonths(1)) },
@@ -172,9 +172,11 @@ internal fun CalendarDeadlineFullView(
                             }
                             Text(
                                 text = monthFullLabel,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = LernspaceDark
+                                color = LernspaceDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             IconButton(
                                 onClick = { onChangeMonth(displayedMonth.plusMonths(1)) },
@@ -185,33 +187,36 @@ internal fun CalendarDeadlineFullView(
                             if (displayedMonth != YearMonth.from(todayDate)) {
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = AccentBlue.copy(alpha = 0.12f),
+                                    color = LernspaceSurfaceLow,
+                                    border = BorderStroke(1.dp, LernspaceBorder),
                                     modifier = Modifier.clickable { onSelectDate(todayDate) }
                                 ) {
                                     Text(
                                         text = "Today",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = AccentBlue,
+                                        color = LernspaceDark,
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                     )
                                 }
                             }
                         }
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "Tahan & seret tugas ke tanggal",
-                                fontSize = 10.sp,
-                                color = LernspaceTextSecondary
-                            )
-                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
-                                Text("Deadline", fontSize = 11.sp, color = LernspaceTextSecondary)
+                        Row(horizontalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (!isCompact) {
+                                Text(
+                                    text = "Tahan & seret tugas ke tanggal",
+                                    fontSize = 10.sp,
+                                    color = LernspaceTextSecondary
+                                )
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(AccentBlue))
-                                Text("Classes", fontSize = 11.sp, color = LernspaceTextSecondary)
+                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                                Text("Deadline", fontSize = if (isCompact) 10.sp else 11.sp, color = LernspaceTextSecondary)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(LernspaceDark))
+                                Text("Classes", fontSize = if (isCompact) 10.sp else 11.sp, color = LernspaceTextSecondary)
                             }
                         }
                     }
@@ -807,10 +812,11 @@ internal fun CalendarDeadlineFullView(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                calendarPanel(Modifier.fillMaxWidth().height(340.dp))
+                calendarPanel(Modifier.fillMaxWidth().height(380.dp))
                 HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
                 detailsPanel(Modifier.fillMaxWidth())
             }

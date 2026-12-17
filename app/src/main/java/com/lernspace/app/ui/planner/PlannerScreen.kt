@@ -96,69 +96,139 @@ fun PlannerScreen(
     var displayedCalendarMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDayAgendaOffset by remember { mutableIntStateOf(0) }
 
-    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Planner.route, selectedTab) {
+    val isCompactTopBar = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 600
+    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Planner.route, selectedTab to isCompactTopBar) {
         if (selectedTab == 3) {
-            OutlinedButton(
-                onClick = { showAddDayAgendaDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add Agenda", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-            }
-            Button(
-                onClick = { showHybridSuggestDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Auto-Study", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            if (isCompactTopBar) {
+                OutlinedButton(
+                    onClick = { showAddDayAgendaDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = "Add Agenda", modifier = Modifier.size(15.dp), tint = LernspaceDark)
+                }
+                Button(
+                    onClick = { showHybridSuggestDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Auto", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { showAddDayAgendaDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Agenda", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                }
+                Button(
+                    onClick = { showHybridSuggestDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Auto-Study", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
             }
         } else if (selectedTab == 2) {
-            OutlinedButton(
-                onClick = { showImportKrsDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Paste Schedule", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-            }
-            Button(
-                onClick = { showAddWeeklyClassDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add Class", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            if (isCompactTopBar) {
+                OutlinedButton(
+                    onClick = { showImportKrsDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.ContentPaste, contentDescription = "Paste Schedule", modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                }
+                Button(
+                    onClick = { showAddWeeklyClassDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Class", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { showImportKrsDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.ContentPaste, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Paste Schedule", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                }
+                Button(
+                    onClick = { showAddWeeklyClassDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Class", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
             }
         } else {
-            OutlinedButton(
-                onClick = { showAddWeeklyClassDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add Class", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-            }
-            Button(
-                onClick = { showAddTaskDialog = true },
-                shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = AccentBlue, contentColor = Color.White),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(imageVector = Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            if (isCompactTopBar) {
+                OutlinedButton(
+                    onClick = { showAddWeeklyClassDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Event, contentDescription = "Add Class", modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                }
+                Button(
+                    onClick = { showAddTaskDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.height(34.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(3.dp))
+                    Text("Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                }
+            } else {
+                OutlinedButton(
+                    onClick = { showAddWeeklyClassDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Class", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                }
+                Button(
+                    onClick = { showAddTaskDialog = true },
+                    shape = RoundedCornerShape(8.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = LernspaceSurfaceCard),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.AddAlert, contentDescription = null, modifier = Modifier.size(14.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }

@@ -126,8 +126,28 @@ class MainActivity : ComponentActivity() {
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
                     GoogleDriveSyncManager.init(applicationContext)
-                    kotlinx.coroutines.delay(3_000L)
-                    GoogleDriveSyncManager.tryAutoSyncSilently(applicationContext)
+                    kotlinx.coroutines.delay(2_500L)
+                    GoogleDriveSyncManager.tryAutoSyncSilently(applicationContext, minCooldownMs = 10_000L)
+                }
+
+                // Auto-sync silently on foreground resume (pull remote changes) and background pause (push edits)
+                val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+                androidx.compose.runtime.DisposableEffect(lifecycleOwner) {
+                    val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+                        when (event) {
+                            androidx.lifecycle.Lifecycle.Event.ON_RESUME -> {
+                                GoogleDriveSyncManager.scheduleBackgroundSync(delayMs = 1_200L, minCooldownMs = 15_000L)
+                            }
+                            androidx.lifecycle.Lifecycle.Event.ON_STOP -> {
+                                GoogleDriveSyncManager.scheduleBackgroundSync(delayMs = 300L, minCooldownMs = 8_000L)
+                            }
+                            else -> Unit
+                        }
+                    }
+                    lifecycleOwner.lifecycle.addObserver(observer)
+                    onDispose {
+                        lifecycleOwner.lifecycle.removeObserver(observer)
+                    }
                 }
 
                 val widgetIntent = pendingWidgetIntent.value

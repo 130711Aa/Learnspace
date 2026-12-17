@@ -46,8 +46,12 @@ object AcademicWorkspaceState {
         val closingNote = activeEditingNote
         activeEditingNote = null
         closingNote?.let {
-            com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(it)
+            com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(it, immediate = true)
             com.lernspace.app.data.local.AcademicDatabaseManager.evictExcessLoadedNotes()
+            com.lernspace.app.core.sync.GoogleDriveSyncManager.scheduleBackgroundSync(
+                delayMs = 800L,
+                bypassCooldown = true
+            )
         }
     }
 
@@ -388,11 +392,22 @@ object AcademicWorkspaceState {
     fun deleteTask(taskId: String) {
         tasks.removeAll { it.id == taskId }
         com.lernspace.app.data.local.AcademicDatabaseManager.deleteTask(taskId)
+        com.lernspace.app.core.sync.GoogleDriveSyncManager.scheduleBackgroundSync(
+            delayMs = 1_500L,
+            bypassCooldown = true
+        )
     }
 
-    fun deleteNote(noteId: String) {
+    fun deleteNote(noteId: String, recordSyncTombstone: Boolean = true) {
         notes.removeAll { it.id == noteId }
         com.lernspace.app.data.local.AcademicDatabaseManager.deleteNote(noteId)
+        if (recordSyncTombstone) {
+            com.lernspace.app.core.sync.GoogleDriveSyncManager.recordLocalNoteDeleted(noteId)
+            com.lernspace.app.core.sync.GoogleDriveSyncManager.scheduleBackgroundSync(
+                delayMs = 800L,
+                bypassCooldown = true
+            )
+        }
     }
 
     fun acceptHybridSuggestion(suggestionId: String) {

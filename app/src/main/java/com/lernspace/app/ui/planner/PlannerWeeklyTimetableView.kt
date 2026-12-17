@@ -196,12 +196,18 @@ internal fun WeeklyTimetableBuilderView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f, fill = false)
+                    ) {
                         Text(
-                            text = "Weekly Class Timetable",
+                            text = if (isCompact) "Timetable" else "Weekly Class Timetable",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
-                            color = LernspaceDark
+                            color = LernspaceDark,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Surface(
                             shape = RoundedCornerShape(999.dp),
@@ -213,6 +219,7 @@ internal fun WeeklyTimetableBuilderView(
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = LernspaceTextSecondary,
+                                maxLines = 1,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
@@ -232,18 +239,21 @@ internal fun WeeklyTimetableBuilderView(
                                         text = "${conflictingClassIds.size} Bentrok",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = Color(0xFFDC2626)
+                                        color = Color(0xFFDC2626),
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
                     }
 
-                    Text(
-                        text = "Tahan & seret blok kelas untuk pindah jam/hari (snap 15m)",
-                        fontSize = 11.sp,
-                        color = LernspaceTextSecondary
-                    )
+                    if (!isCompact) {
+                        Text(
+                            text = "Tahan & seret blok kelas untuk pindah jam/hari (snap 15m)",
+                            fontSize = 11.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
                 }
 
                 if (draggingClass != null) {

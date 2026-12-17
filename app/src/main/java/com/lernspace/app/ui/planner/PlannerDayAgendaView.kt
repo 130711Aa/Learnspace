@@ -280,9 +280,15 @@ internal fun DayAgendaView(
                 modifier = panelModifier.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Compact 7-Day Strip
+                // Compact 7-Day Strip (Horizontally scrollable on Mobile so day labels never crush)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = if (isCompact) {
+                        Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                    } else {
+                        Modifier.fillMaxWidth()
+                    },
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     dayOffsets.forEach { offset ->
@@ -303,7 +309,7 @@ internal fun DayAgendaView(
                         }
                         val topLabel = when (offset) {
                             0 -> "Today"
-                            1 -> "Tomorrow"
+                            1 -> if (isCompact) "Tmrw" else "Tomorrow"
                             else -> shortDay
                         }
                         val bottomLabel = if (offset <= 1) "$shortDay, ${targetDate.dayOfMonth}" else "${targetDate.dayOfMonth} $monthName"
@@ -313,8 +319,7 @@ internal fun DayAgendaView(
                             shape = RoundedCornerShape(8.dp),
                             color = if (isSelected) LernspaceDark else LernspaceSurfaceLow,
                             border = BorderStroke(1.dp, if (isSelected) LernspaceDark else LernspaceBorder),
-                            modifier = Modifier
-                                .weight(1f)
+                            modifier = (if (isCompact) Modifier.width(68.dp) else Modifier.weight(1f))
                                 .clickable { onSelectDayOffset(offset) }
                         ) {
                             Column(
@@ -325,44 +330,53 @@ internal fun DayAgendaView(
                                     text = topLabel,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = if (isSelected) Color.White.copy(alpha = 0.8f) else LernspaceTextSecondary
+                                    color = if (isSelected) LernspaceSurfaceCard.copy(alpha = 0.8f) else LernspaceTextSecondary,
+                                    maxLines = 1
                                 )
                                 Text(
                                     text = bottomLabel,
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) Color.White else LernspaceDark
+                                    color = if (isSelected) LernspaceSurfaceCard else LernspaceDark,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
                 }
 
-                // Category Filter Row + Timeline/List Mode Switch
+                // Category Filter Row + Timeline/List Mode Switch (Scrollable & non-overlapping on Mobile)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (viewMode == "LIST") {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             listOf(
                                 Triple("ALL", "All", allDayEntries.size),
                                 Triple("CLASSES", "Classes", dayClasses.size),
-                                Triple("STUDY", "Auto-Study", dayPlannerItems.size),
+                                Triple("STUDY", "Study", dayPlannerItems.size),
                                 Triple("TASKS", "Tasks", dayTasks.size)
                             ).forEach { (key, label, count) ->
                                 val isSelected = selectedFilter == key
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (isSelected) AccentBlue.copy(alpha = 0.12f) else Color.Transparent,
+                                    color = if (isSelected) LernspaceDark else Color.Transparent,
+                                    border = if (isSelected) null else BorderStroke(1.dp, LernspaceBorder.copy(alpha = 0.6f)),
                                     modifier = Modifier.clickable { selectedFilter = key }
                                 ) {
                                     Text(
                                         text = "$label ($count)",
                                         fontSize = 11.sp,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) AccentBlue else LernspaceTextSecondary,
+                                        color = if (isSelected) LernspaceSurfaceCard else LernspaceTextSecondary,
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                     )
                                 }
@@ -370,6 +384,7 @@ internal fun DayAgendaView(
                         }
                     } else {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -377,7 +392,9 @@ internal fun DayAgendaView(
                                 text = "${dayClasses.size} Classes · ${dayPlannerItems.size} Study · ${dayTasks.size} Tasks",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = LernspaceTextSecondary
+                                color = LernspaceTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             if (conflictingEntryIds.isNotEmpty()) {
                                 val isDark = LocalIsDarkTheme.current
@@ -391,6 +408,7 @@ internal fun DayAgendaView(
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.Bold,
                                         color = Color(0xFFDC2626),
+                                        maxLines = 1,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
@@ -398,14 +416,14 @@ internal fun DayAgendaView(
                         }
                     }
 
-                    // View Mode Switch (Timeline Drag vs List)
+                    // View Mode Switch (Timeline vs List)
                     Surface(
                         shape = RoundedCornerShape(8.dp),
                         color = LernspaceSurfaceLow,
                         border = BorderStroke(1.dp, LernspaceBorder)
                     ) {
                         Row(modifier = Modifier.padding(2.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            listOf("TIMELINE" to "Timeline (Drag)", "LIST" to "List").forEach { (mode, label) ->
+                            listOf("TIMELINE" to (if (isCompact) "Timeline" else "Timeline (Drag)"), "LIST" to "List").forEach { (mode, label) ->
                                 val active = viewMode == mode
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),

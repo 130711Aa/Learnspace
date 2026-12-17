@@ -406,8 +406,12 @@ object AcademicDatabaseManager {
         note: NoteUiModel,
         immediate: Boolean = false,
         dirtyPageIndices: Set<Int>? = null,
-        generateThumbnail: Boolean = true
+        generateThumbnail: Boolean = true,
+        fromCloudSync: Boolean = false
     ) {
+        if (!fromCloudSync) {
+            com.lernspace.app.core.sync.GoogleDriveSyncManager.markNoteLocallyModified(note.id)
+        }
         val database = db ?: return
         val storage = storageManager ?: return
 
