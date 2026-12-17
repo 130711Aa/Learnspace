@@ -52,6 +52,9 @@ fun InsightsScreen(
 
     val totalWeeklyHours = (weeklyClasses.size * 1.75f) + (AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
@@ -71,49 +74,109 @@ fun InsightsScreen(
 
         // ── 2. Top Inline KPI Metric Strip ──────────────────────────────────
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                KpiCard(
-                    title = "Beban Studi Mingguan",
-                    value = String.format(java.util.Locale.US, "%.1f", totalWeeklyHours) + " Jam",
-                    subtitle = "${weeklyClasses.size} Kelas + ${String.format(java.util.Locale.US, "%.1f", AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)} Jam Focus",
-                    icon = Icons.Filled.School,
-                    accentColor = AccentBlue,
-                    modifier = Modifier.weight(1f)
-                )
-                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
-                KpiCard(
-                    title = "Penguasaan Silabus",
-                    value = "${(masteryRate * 100).toInt()}%",
-                    subtitle = "$masteredTopics dari $totalTopics Topik Dikuasai",
-                    icon = Icons.Filled.TrendingUp,
-                    accentColor = LernspaceDark,
-                    modifier = Modifier.weight(1f)
-                )
-                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
-                KpiCard(
-                    title = "Penyelesaian Tugas",
-                    value = "$completedTasks / $totalTasks",
-                    subtitle = "${totalTasks - completedTasks} Tugas aktif",
-                    icon = Icons.Filled.CheckCircle,
-                    accentColor = Color(0xFF475569),
-                    modifier = Modifier.weight(1f)
-                )
-                VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
-                KpiCard(
-                    title = "Catatan & Canvas",
-                    value = "${notes.size} Dokumen",
-                    subtitle = "${notes.count { it.isScratchpad }} Scratchpad • ${notes.count { !it.isScratchpad }} Modul",
-                    icon = Icons.Filled.EditNote,
-                    accentColor = Color(0xFF8B5CF6),
-                    modifier = Modifier.weight(1f)
-                )
+            if (isCompact) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KpiCard(
+                            title = "Beban Studi Mingguan",
+                            value = String.format(java.util.Locale.US, "%.1f", totalWeeklyHours) + " Jam",
+                            subtitle = "${weeklyClasses.size} Kelas + ${String.format(java.util.Locale.US, "%.1f", AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)} Jam Focus",
+                            icon = Icons.Filled.School,
+                            accentColor = LernspaceDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp), thickness = 1.dp, color = LernspaceBorder)
+                        KpiCard(
+                            title = "Penguasaan Silabus",
+                            value = "${(masteryRate * 100).toInt()}%",
+                            subtitle = "$masteredTopics dari $totalTopics Topik Dikuasai",
+                            icon = Icons.Filled.TrendingUp,
+                            accentColor = LernspaceDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(IntrinsicSize.Min),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        KpiCard(
+                            title = "Penyelesaian Tugas",
+                            value = "$completedTasks / $totalTasks",
+                            subtitle = "${totalTasks - completedTasks} Tugas aktif",
+                            icon = Icons.Filled.CheckCircle,
+                            accentColor = Color(0xFF475569),
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 10.dp), thickness = 1.dp, color = LernspaceBorder)
+                        KpiCard(
+                            title = "Catatan & Canvas",
+                            value = "${notes.size} Dokumen",
+                            subtitle = "${notes.count { it.isScratchpad }} Scratchpad • ${notes.count { !it.isScratchpad }} Modul",
+                            icon = Icons.Filled.EditNote,
+                            accentColor = LernspaceDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    KpiCard(
+                        title = "Beban Studi Mingguan",
+                        value = String.format(java.util.Locale.US, "%.1f", totalWeeklyHours) + " Jam",
+                        subtitle = "${weeklyClasses.size} Kelas + ${String.format(java.util.Locale.US, "%.1f", AcademicWorkspaceState.totalFocusStudyMinutes.toFloat() / 60f)} Jam Focus",
+                        icon = Icons.Filled.School,
+                        accentColor = LernspaceDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
+                    KpiCard(
+                        title = "Penguasaan Silabus",
+                        value = "${(masteryRate * 100).toInt()}%",
+                        subtitle = "$masteredTopics dari $totalTopics Topik Dikuasai",
+                        icon = Icons.Filled.TrendingUp,
+                        accentColor = LernspaceDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
+                    KpiCard(
+                        title = "Penyelesaian Tugas",
+                        value = "$completedTasks / $totalTasks",
+                        subtitle = "${totalTasks - completedTasks} Tugas aktif",
+                        icon = Icons.Filled.CheckCircle,
+                        accentColor = Color(0xFF475569),
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(modifier = Modifier.fillMaxHeight().padding(horizontal = 14.dp), thickness = 1.dp, color = LernspaceBorder)
+                    KpiCard(
+                        title = "Catatan & Canvas",
+                        value = "${notes.size} Dokumen",
+                        subtitle = "${notes.count { it.isScratchpad }} Scratchpad • ${notes.count { !it.isScratchpad }} Modul",
+                        icon = Icons.Filled.EditNote,
+                        accentColor = LernspaceDark,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
 
@@ -139,69 +202,74 @@ fun InsightsScreen(
 
         // ── 4. Main Landscape Two-Pane Editorial Analytics Spread ─────────────
         item {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                // ── LEFT PANE (58%): Charts & Subject Mastery Progression ─────
+            val leftPaneContent: @Composable (Modifier) -> Unit = { paneMod ->
                 Column(
-                    modifier = Modifier.weight(0.58f),
+                    modifier = paneMod,
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    // Panel 1: Multi-Segment Syllabus Mastery Breakdown
                     SyllabusMasteryOverviewCard(
                         topics = topics,
                         subjects = subjects,
                         onNavigateToSyllabus = onNavigateToSyllabus
                     )
-
                     HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
-
-                    // Panel 2: Weekly Study Distribution by Subject
                     WeeklyStudyDistributionCard(
                         subjects = subjects,
                         weeklyClasses = weeklyClasses
                     )
                 }
+            }
 
-                VerticalDivider(
-                    modifier = Modifier.fillMaxHeight(),
-                    thickness = 1.dp,
-                    color = LernspaceBorder
-                )
-
-                // ── RIGHT PANE (42%): Smart Advisory, Deadlines & Notes ────────
+            val rightPaneContent: @Composable (Modifier) -> Unit = { paneMod ->
                 Column(
-                    modifier = Modifier.weight(0.42f),
+                    modifier = paneMod,
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    // Panel 3: Cognitive Health & Smart Advisory
                     SmartAdvisoryCard(
                         topics = topics,
                         tasks = tasks,
                         onNavigateToPlanner = onNavigateToPlanner
                     )
-
                     HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
-
-                    // Panel 4: Urgent Deadlines & Exam Readiness
                     UpcomingDeadlinesCard(
                         tasks = tasks,
                         onNavigateToPlanner = onNavigateToPlanner
                     )
-
                     HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
-
-                    // Panel 5: Quick Notes & Study Desk Link
                     RecentNotesActivityCard(
                         notes = notes,
                         onNavigateToWorkspace = onNavigateToWorkspace
                     )
                 }
             }
+
+            if (isCompact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(18.dp)
+                ) {
+                    leftPaneContent(Modifier.fillMaxWidth())
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                    rightPaneContent(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    leftPaneContent(Modifier.weight(0.58f))
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
+                    rightPaneContent(Modifier.weight(0.42f))
+                }
+            }
         }
+    }
     }
 }
 
@@ -349,15 +417,17 @@ fun SyllabusMasteryOverviewCard(
             }
 
             // Legend Chips
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                StatusLegendChip("Mastered", mastered, Color(0xFF7C3AED), Modifier.weight(1f))
-                StatusLegendChip("Comfortable", comfortable, Color(0xFF059669), Modifier.weight(1f))
-                StatusLegendChip("Learning", learning, Color(0xFF1D4ED8), Modifier.weight(1f))
-                StatusLegendChip("Review", needsReview, Color(0xFF64748B), Modifier.weight(1f))
-                StatusLegendChip("Pending", notStarted, Color(0xFF94A3B8), Modifier.weight(1f))
+                StatusLegendChip("Mastered", mastered, Color(0xFF7C3AED), Modifier.widthIn(min = 90.dp))
+                StatusLegendChip("Comfortable", comfortable, Color(0xFF059669), Modifier.widthIn(min = 90.dp))
+                StatusLegendChip("Learning", learning, Color(0xFF1D4ED8), Modifier.widthIn(min = 90.dp))
+                StatusLegendChip("Review", needsReview, Color(0xFF64748B), Modifier.widthIn(min = 90.dp))
+                StatusLegendChip("Pending", notStarted, Color(0xFF94A3B8), Modifier.widthIn(min = 90.dp))
             }
 
             HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.6f))
@@ -577,10 +647,10 @@ fun SmartAdvisoryCard(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(RoundedCornerShape(8.dp))
-                        .background(AccentBlue.copy(alpha = 0.12f)),
+                        .background(LernspaceSurfaceLow),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Filled.Lightbulb, contentDescription = null, tint = AccentBlue, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Filled.Lightbulb, contentDescription = null, tint = LernspaceDark, modifier = Modifier.size(16.dp))
                 }
                 Column {
                     Text(

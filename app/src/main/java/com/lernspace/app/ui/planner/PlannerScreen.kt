@@ -30,6 +30,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -83,16 +84,7 @@ fun PlannerScreen(
     val topics = AcademicWorkspaceState.topics
     val notes = AcademicWorkspaceState.notes
 
-    var selectedTab by remember { mutableIntStateOf(AcademicWorkspaceState.selectedPlannerTab) }
-    LaunchedEffect(AcademicWorkspaceState.selectedPlannerTab) {
-        selectedTab = AcademicWorkspaceState.selectedPlannerTab
-    }
-    val tabs = listOf(
-        Pair("Calendar & Deadlines", Icons.Filled.CalendarMonth),
-        Pair("Task List", Icons.Filled.Checklist),
-        Pair("Weekly Timetable", Icons.Filled.AccessTime),
-        Pair("Day Agenda & Auto-Study", Icons.Filled.Today)
-    )
+    val selectedTab = AcademicWorkspaceState.selectedPlannerTab
 
     var showAddTaskDialog by remember { mutableStateOf(false) }
     var showAddWeeklyClassDialog by remember { mutableStateOf(false) }
@@ -171,66 +163,15 @@ fun PlannerScreen(
         }
     }
 
-    Column(
-        modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+    Box(
+        modifier = Modifier.fillMaxSize()
     ) {
-        // ── Unified 4-View Editorial Underline Navigation Bar ─────────────────
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                tabs.forEachIndexed { index, (title, icon) ->
-                    val isSelected = selectedTab == index
-                    Column(
-                        modifier = Modifier
-                            .width(IntrinsicSize.Max)
-                            .clickable {
-                                selectedTab = index
-                                AcademicWorkspaceState.selectedPlannerTab = index
-                            }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)
-                        ) {
-                            Icon(
-                                imageVector = icon,
-                                contentDescription = null,
-                                tint = if (isSelected) AccentBlue else LernspaceTextSecondary,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = title,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) LernspaceDark else LernspaceTextSecondary,
-                                maxLines = 1
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(2.dp)
-                                .background(if (isSelected) AccentBlue else Color.Transparent)
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
-        }
-
-        // ── Main Viewport Switcher (Fills 100% of remaining vertical space!) ───
+        // ── Main Viewport Switcher (Fills 100% of vertical space below TopBar!) ───
         var pendingTopicNote by remember { mutableStateOf<Triple<com.lernspace.app.ui.learning.SubjectUi, TopicUi, String>?>(null) }
 
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
+                .fillMaxSize()
         ) {
             when (selectedTab) {
                 0 -> CalendarDeadlineFullView(

@@ -111,6 +111,9 @@ dependencies {
     implementation("com.google.mlkit:text-recognition:16.0.0")
     implementation("com.google.mlkit:digital-ink-recognition:18.1.0")
 
+    // Google Play Services Auth (for Google Drive OAuth AuthorizationClient)
+    implementation("com.google.android.gms:play-services-auth:21.3.0")
+
     testImplementation(libs.junit)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)

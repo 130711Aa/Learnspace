@@ -9,17 +9,19 @@ import androidx.compose.ui.layout.layout
 import com.lernspace.app.ui.practice.PracticeHubScreen
 import com.lernspace.app.ui.practice.PracticeHubState
 import com.lernspace.app.ui.practice.PracticeTab
-import com.lernspace.app.ui.agent.MimoAgentScreen
-import com.lernspace.app.ui.home.HomeScreen
+import com.lernspace.app.ui.agent.MimoOverlayState
+import com.lernspace.app.ui.home.HomeHubScreen
+import com.lernspace.app.ui.home.HomeHubState
+import com.lernspace.app.ui.home.HomeHubTab
 import com.lernspace.app.ui.home.HomeViewModel
-import com.lernspace.app.ui.handbook.HandbookScreen
-import com.lernspace.app.ui.insights.InsightsScreen
-import com.lernspace.app.ui.learning.LearningScreen
-import com.lernspace.app.ui.mimolab.MimoLabScreen
+import com.lernspace.app.ui.labs.LabsHubScreen
+import com.lernspace.app.ui.labs.LabsHubState
+import com.lernspace.app.ui.labs.LabsTab
 import com.lernspace.app.ui.planner.PlannerScreen
-import com.lernspace.app.ui.quiz.QuizScreen
 import com.lernspace.app.ui.settings.SettingsScreen
-import com.lernspace.app.ui.workspace.WorkspaceScreen
+import com.lernspace.app.ui.workspace.StudyHubScreen
+import com.lernspace.app.ui.workspace.StudyHubState
+import com.lernspace.app.ui.workspace.StudyHubTab
 
 /**
  * High-performance tab visibility modifier that keeps composables alive in memory (tab cache).
@@ -57,35 +59,41 @@ fun LernspaceTabHost(
     modifier: Modifier = Modifier,
     onQuickAdd: () -> Unit = {}
 ) {
+    LaunchedEffect(currentRoute) {
+        when (currentRoute) {
+            Screen.MimoAgent.route -> {
+                MimoOverlayState.isOpen = true
+                onNavigate(Screen.Home.route)
+            }
+            Screen.Insights.route -> HomeHubState.selectedTab = HomeHubTab.INSIGHTS
+            Screen.Learning.route -> StudyHubState.selectedTab = StudyHubTab.SYLLABUS
+            Screen.MimoLab.route -> LabsHubState.selectedTab = LabsTab.SIM_LAB
+            Screen.Handbook.route -> LabsHubState.selectedTab = LabsTab.HANDBOOK
+            Screen.Flashcards.route -> PracticeHubState.selectedTab = PracticeTab.FLASHCARDS
+            Screen.Quiz.route -> PracticeHubState.selectedTab = PracticeTab.QUIZ
+            Screen.BankSoal.route -> PracticeHubState.selectedTab = PracticeTab.BANK_SOAL
+        }
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
-        // Tab 1: Home
-        if (visitedTabs.contains(Screen.Home.route)) {
+        // Tab 1: Home Hub (Today + Insights)
+        val homeRoutes = listOf(Screen.Home.route, Screen.Insights.route)
+        val isHomeRoute = currentRoute in homeRoutes
+        val isHomeVisited = visitedTabs.any { it in homeRoutes }
+        if (isHomeVisited) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Home.route)
+                    .keepAliveTab(isHomeRoute)
             ) {
-                HomeScreen(
-                    onNavigateToScreen = onNavigate,
+                HomeHubScreen(
+                    onNavigate = onNavigate,
                     onQuickAddTask = onQuickAdd
                 )
             }
         }
 
-        // Tab 2: Mimo Agent (right above Planner)
-        if (visitedTabs.contains(Screen.MimoAgent.route)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.MimoAgent.route)
-            ) {
-                MimoAgentScreen(
-                    onNavigate = onNavigate
-                )
-            }
-        }
-
-        // Tab 3: Planner
+        // Tab 2: Planner
         if (visitedTabs.contains(Screen.Planner.route)) {
             Box(
                 modifier = Modifier
@@ -100,46 +108,32 @@ fun LernspaceTabHost(
             }
         }
 
-        // Tab 3: Learning / Syllabus
-        if (visitedTabs.contains(Screen.Learning.route)) {
+        // Tab 3: Study Hub (Unified Notes Workspace + Subjects & Syllabus)
+        val studyRoutes = listOf(Screen.Workspace.route, Screen.Learning.route)
+        val isStudyRoute = currentRoute in studyRoutes
+        val isStudyVisited = visitedTabs.any { it in studyRoutes }
+        if (isStudyVisited) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Learning.route)
+                    .keepAliveTab(isStudyRoute)
             ) {
-                LearningScreen(
-                    onNavigateToWorkspace = { _ ->
-                        onNavigate(Screen.Workspace.route)
-                    }
-                )
+                StudyHubScreen()
             }
         }
 
-        // Tab 4: Workspace
-        if (visitedTabs.contains(Screen.Workspace.route)) {
+        // Tab: Labs Hub (SimLab + Handbook; GeoNix 3D opens fullscreen from TopBar)
+        val labsRoutes = listOf(Screen.Labs.route, Screen.MimoLab.route, Screen.Handbook.route)
+        val isLabsRoute = currentRoute in labsRoutes
+        val isLabsVisited = visitedTabs.any { it in labsRoutes }
+        if (isLabsVisited) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Workspace.route)
+                    .keepAliveTab(isLabsRoute)
             ) {
-                WorkspaceScreen(
-                    onNavigateToSyllabus = { _ ->
-                        onNavigate(Screen.Learning.route)
-                    }
-                )
-            }
-        }
-
-        // Tab: Mimo Lab
-        if (visitedTabs.contains(Screen.MimoLab.route)) {
-            val isMimoVisible = currentRoute == Screen.MimoLab.route
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keepAliveTab(isMimoVisible)
-            ) {
-                MimoLabScreen(
-                    isVisible = isMimoVisible,
+                LabsHubScreen(
+                    isVisible = isLabsRoute,
                     onNavigateToWorkspace = {
                         onNavigate(Screen.Workspace.route)
                     }
@@ -147,71 +141,23 @@ fun LernspaceTabHost(
             }
         }
 
-        // Tab: Handbook (Reference & Interactive Periodic Table)
-        if (visitedTabs.contains(Screen.Handbook.route)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Handbook.route)
-            ) {
-                HandbookScreen()
-            }
-        }
-
-
         // Tab: Practice Hub (Unified Flashcards, Quiz, Bank Soal)
-        val isPracticeRoute = currentRoute in listOf(
+        val practiceRoutes = listOf(
             Screen.Practice.route,
             Screen.Flashcards.route,
             Screen.Quiz.route,
             Screen.BankSoal.route
         )
-        val isPracticeVisited = visitedTabs.any { it in listOf(
-            Screen.Practice.route,
-            Screen.Flashcards.route,
-            Screen.Quiz.route,
-            Screen.BankSoal.route
-        ) }
+        val isPracticeRoute = currentRoute in practiceRoutes
+        val isPracticeVisited = visitedTabs.any { it in practiceRoutes }
 
         if (isPracticeVisited) {
-            when (currentRoute) {
-                Screen.Flashcards.route -> PracticeHubState.selectedTab = PracticeTab.FLASHCARDS
-                Screen.Quiz.route -> PracticeHubState.selectedTab = PracticeTab.QUIZ
-                Screen.BankSoal.route -> PracticeHubState.selectedTab = PracticeTab.BANK_SOAL
-            }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .keepAliveTab(isPracticeRoute)
             ) {
                 PracticeHubScreen()
-            }
-        }
-
-        // Tab 5: Insights
-        if (visitedTabs.contains(Screen.Insights.route)) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .keepAliveTab(currentRoute == Screen.Insights.route)
-            ) {
-                InsightsScreen(
-                    onNavigateToSyllabus = { _ ->
-                        onNavigate(Screen.Learning.route)
-                    },
-                    onNavigateToPlanner = {
-                        onNavigate(Screen.Planner.route)
-                    },
-                    onNavigateToWorkspace = {
-                        onNavigate(Screen.Workspace.route)
-                    },
-                    onNavigateToBankSoal = {
-                        onNavigate(Screen.BankSoal.route)
-                    },
-                    onNavigateToFlashcards = {
-                        onNavigate(Screen.Flashcards.route)
-                    }
-                )
             }
         }
 

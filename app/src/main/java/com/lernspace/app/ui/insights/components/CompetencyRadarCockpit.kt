@@ -185,17 +185,23 @@ fun CompetencyRadarCockpitCard(
         }
     }
 
+    BoxWithConstraints(
+        modifier = modifier.fillMaxWidth()
+    ) {
+        val isCompact = maxWidth < 600.dp
+
     Column(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
             // ── Header & Minimal Mode Switcher ───────────────────────────────
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Column {
                     Text(
@@ -236,16 +242,9 @@ fun CompetencyRadarCockpitCard(
             }
 
             // ── Cockpit Split Layout (Chart + Analysis) ──────────────────────
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // ── Left: Minimal Spider Radar Canvas ────────────────────────
+            val radarBox: @Composable (Modifier) -> Unit = { boxMod ->
                 Box(
-                    modifier = Modifier
-                        .weight(0.48f)
-                        .height(300.dp),
+                    modifier = boxMod.height(if (isCompact) 280.dp else 300.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     SpiderRadarCanvas(
@@ -255,10 +254,11 @@ fun CompetencyRadarCockpitCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+            }
 
-                // ── Right: Minimalist Diagnostics & Action Panel ─────────────
+            val diagnosticsCol: @Composable (Modifier) -> Unit = { colMod ->
                 Column(
-                    modifier = Modifier.weight(0.52f),
+                    modifier = colMod,
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     // Persona Row
@@ -395,9 +395,11 @@ fun CompetencyRadarCockpitCard(
                     }
 
                     // Action Buttons (Clean Monochrome)
-                    Row(
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = {
@@ -412,12 +414,11 @@ fun CompetencyRadarCockpitCard(
                                 containerColor = LernspaceDark,
                                 contentColor = LernspaceSurfaceCard
                             ),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Filled.FolderCopy, contentDescription = null, modifier = Modifier.size(14.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Latihan Soal", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Latihan Soal", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -431,12 +432,11 @@ fun CompetencyRadarCockpitCard(
                             shape = RoundedCornerShape(8.dp),
                             border = BorderStroke(1.dp, LernspaceBorder),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = LernspaceDark),
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Filled.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
                             Spacer(Modifier.width(6.dp))
-                            Text("Buka Silabus", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Buka Silabus", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
 
                         FilledTonalButton(
@@ -453,17 +453,36 @@ fun CompetencyRadarCockpitCard(
                                 containerColor = LernspaceSurfaceLow,
                                 contentColor = LernspaceDark
                             ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                            modifier = Modifier.weight(1f)
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
                         ) {
                             Icon(Icons.Filled.Timer, contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
                             Spacer(Modifier.width(6.dp))
-                            Text("Fokus 25m", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Fokus 25m", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
                 }
             }
+
+            if (isCompact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    radarBox(Modifier.fillMaxWidth())
+                    diagnosticsCol(Modifier.fillMaxWidth())
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    radarBox(Modifier.weight(0.48f))
+                    diagnosticsCol(Modifier.weight(0.52f))
+                }
+            }
         }
+    }
 }
 
 // ── Minimalist Radar Canvas Implementation ───────────────────────────────────

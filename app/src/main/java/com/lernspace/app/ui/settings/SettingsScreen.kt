@@ -14,19 +14,30 @@ import com.lernspace.app.data.local.LernspaceDatabase
 import kotlinx.coroutines.Dispatchers
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -147,177 +158,253 @@ fun SettingsScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Column {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = l10n("Settings & Preferences", "Pengaturan & Preferensi"),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = LernspaceDark,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = LernspaceSurfaceLow,
-                        border = BorderStroke(1.dp, LernspaceBorder)
-                    ) {
-                        Text(
-                            text = "Tablet Workspace",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = AccentBlue,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                Text(
-                    text = l10n(
-                        "Customize writing ergonomics, language, and visual preferences",
-                        "Kustomisasi ergonomi menulis, bahasa, dan preferensi tampilan"
-                    ),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = LernspaceTextSecondary
-                )
-            }
+            Text(
+                text = l10n("Settings & Preferences", "Pengaturan & Preferensi"),
+                style = MaterialTheme.typography.headlineMedium,
+                color = LernspaceDark,
+                fontWeight = FontWeight.Bold
+            )
         }
 
         HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
 
-        // ── Landscape 2-Column Editorial Body ─────────────────────────────────
-        Row(
+        // ── Responsive Editorial Body (2-Col on Tablet, Master-Detail on Phone) ─
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
+                .weight(1f)
         ) {
-            // ── Left Column: Category Navigator (~300dp) ──────────────────────
-            LazyColumn(
-                modifier = Modifier
-                    .width(300.dp)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                    items(SettingsCategory.entries.size) { idx ->
-                        val cat = SettingsCategory.entries[idx]
-                        val isSelected = cat == selectedCategory
-                        val isDark = LocalIsDarkTheme.current
-                        val activeBg = if (isDark) Color.White else Color.Black
-                        val activeFg = if (isDark) Color.Black else Color.White
+            val isCompact = maxWidth < 640.dp
+            var showMobileDetail by remember { mutableStateOf(false) }
 
-                        Surface(
-                            onClick = { selectedCategory = cat },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) activeBg else Color.Transparent,
-                            border = if (isSelected) null else BorderStroke(1.dp, Color.Transparent),
-                            modifier = Modifier.fillMaxWidth()
+            val detailList: @Composable (Modifier) -> Unit = { listMod ->
+                AnimatedContent(
+                    targetState = selectedCategory,
+                    transitionSpec = {
+                        fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                    },
+                    modifier = listMod,
+                    label = "settingsCategoryDetail"
+                ) { activeCategory ->
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 4.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(20.dp)
+                    ) {
+                        when (activeCategory) {
+                            SettingsCategory.STYLUS_ERGONOMICS -> {
+                                item { StylusAndErgonomicsSection() }
+                            }
+                            SettingsCategory.GESTURES -> {
+                                item { CanvasGesturesSection() }
+                            }
+                            SettingsCategory.PLANNER_REMINDERS -> {
+                                item { PlannerAndRemindersSection() }
+                            }
+                            SettingsCategory.APPEARANCE -> {
+                                item { AppearanceSection() }
+                            }
+                            SettingsCategory.WORKSPACE_DEFAULTS -> {
+                                item { WorkspaceDefaultsSection() }
+                            }
+                            SettingsCategory.AI_PROVIDERS -> {
+                                item { AiProvidersSection() }
+                            }
+                            SettingsCategory.BACKUP_RESTORE -> {
+                                item { BackupRestoreSection() }
+                            }
+                            SettingsCategory.ABOUT -> {
+                                item { AboutAndSystemSection() }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (isCompact) {
+                AnimatedContent(
+                    targetState = showMobileDetail,
+                    transitionSpec = {
+                        if (targetState) {
+                            (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(200)))
+                                .togetherWith(slideOutHorizontally(tween(200)) { -it / 4 } + fadeOut(tween(150)))
+                        } else {
+                            (slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { -it / 3 } + fadeIn(tween(200)))
+                                .togetherWith(slideOutHorizontally(tween(200)) { it / 4 } + fadeOut(tween(150)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    label = "settingsMobileNav"
+                ) { isDetail ->
+                    if (!isDetail) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
+                            LazyColumn(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    .weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Box(
+                                items(SettingsCategory.entries.size) { idx ->
+                                    val cat = SettingsCategory.entries[idx]
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable {
+                                                selectedCategory = cat
+                                                showMobileDetail = true
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = l10n(cat.titleEn, cat.titleId),
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = LernspaceDark
+                                        )
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Version ${com.lernspace.app.BuildConfig.VERSION_NAME} | Build ${com.lernspace.app.BuildConfig.VERSION_CODE}",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LernspaceTextSecondary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp)
+                            )
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                IconButton(
+                                    onClick = { showMobileDetail = false },
                                     modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(if (isSelected) activeFg.copy(alpha = 0.15f) else LernspaceSurfaceLow),
-                                    contentAlignment = Alignment.Center
+                                        .align(Alignment.CenterStart)
+                                        .size(34.dp)
                                 ) {
                                     Icon(
-                                        imageVector = cat.icon,
-                                        contentDescription = null,
-                                        tint = if (isSelected) activeFg else LernspaceDark,
-                                        modifier = Modifier.size(18.dp)
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Back",
+                                        tint = LernspaceDark,
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
+                                Text(
+                                    text = l10n(selectedCategory.titleEn, selectedCategory.titleId),
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LernspaceDark,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier
+                                        .align(Alignment.Center)
+                                        .padding(horizontal = 42.dp)
+                                )
+                            }
+                            detailList(Modifier.fillMaxWidth().weight(1f))
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    horizontalArrangement = Arrangement.spacedBy(20.dp)
+                ) {
+                    // ── Left Column: Category Navigator (~300dp) ──────────────────────
+                    LazyColumn(
+                        modifier = Modifier
+                            .width(300.dp)
+                            .fillMaxHeight()
+                            .padding(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(SettingsCategory.entries.size) { idx ->
+                            val cat = SettingsCategory.entries[idx]
+                            val isSelected = cat == selectedCategory
+                            val isDark = LocalIsDarkTheme.current
+                            val activeBg = if (isDark) Color.White else Color.Black
+                            val activeFg = if (isDark) Color.Black else Color.White
 
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = l10n(cat.titleEn, cat.titleId),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isSelected) activeFg else LernspaceDark
-                                    )
-                                    Text(
-                                        text = l10n(cat.subtitleEn, cat.subtitleId),
-                                        fontSize = 11.sp,
-                                        color = if (isSelected) activeFg.copy(alpha = 0.75f) else LernspaceTextSecondary,
-                                        maxLines = 1
-                                    )
-                                }
+                            Surface(
+                                onClick = { selectedCategory = cat },
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) activeBg else Color.Transparent,
+                                border = if (isSelected) null else BorderStroke(1.dp, Color.Transparent),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) activeFg.copy(alpha = 0.15f) else LernspaceSurfaceLow),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = cat.icon,
+                                            contentDescription = null,
+                                            tint = if (isSelected) activeFg else LernspaceDark,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
 
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Filled.ChevronRight,
-                                        contentDescription = null,
-                                        tint = activeFg,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = l10n(cat.titleEn, cat.titleId),
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isSelected) activeFg else LernspaceDark
+                                        )
+                                        Text(
+                                            text = l10n(cat.subtitleEn, cat.subtitleId),
+                                            fontSize = 11.sp,
+                                            color = if (isSelected) activeFg.copy(alpha = 0.75f) else LernspaceTextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Filled.ChevronRight,
+                                            contentDescription = null,
+                                            tint = activeFg,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
-                }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
 
-            // ── Right Column: Detail Content (~Expanded) ──────────────────────
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                    when (selectedCategory) {
-                        SettingsCategory.STYLUS_ERGONOMICS -> {
-                            item {
-                                StylusAndErgonomicsSection()
-                            }
-                        }
-                        SettingsCategory.GESTURES -> {
-                            item {
-                                CanvasGesturesSection()
-                            }
-                        }
-                        SettingsCategory.PLANNER_REMINDERS -> {
-                            item {
-                                PlannerAndRemindersSection()
-                            }
-                        }
-                        SettingsCategory.APPEARANCE -> {
-                            item {
-                                AppearanceSection()
-                            }
-                        }
-                        SettingsCategory.WORKSPACE_DEFAULTS -> {
-                            item {
-                                WorkspaceDefaultsSection()
-                            }
-                        }
-                        SettingsCategory.AI_PROVIDERS -> {
-                            item {
-                                AiProvidersSection()
-                            }
-                        }
-                        SettingsCategory.BACKUP_RESTORE -> {
-                            item {
-                                BackupRestoreSection()
-                            }
-                        }
-                        SettingsCategory.ABOUT -> {
-                            item {
-                                AboutAndSystemSection()
-                            }
-                        }
-                    }
+                    // ── Right Column: Detail Content (~Expanded) ──────────────────────
+                    detailList(Modifier.weight(1f).fillMaxHeight())
                 }
+            }
         }
     }
 }

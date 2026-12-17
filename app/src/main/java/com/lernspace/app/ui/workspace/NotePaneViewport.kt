@@ -110,6 +110,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -158,6 +159,8 @@ import com.lernspace.app.ui.workspace.cover.CoverPalette
 import com.lernspace.app.ui.workspace.cover.CoverStyle
 import com.lernspace.app.ui.workspace.cover.NotebookCoverCanvas
 import com.lernspace.app.ui.workspace.components.AddPagePosition
+import com.lernspace.app.ui.workspace.components.AlignmentGuideHelper
+import com.lernspace.app.ui.workspace.components.AlignmentGuideLine
 import com.lernspace.app.ui.workspace.components.GoodnotesNavigationBar
 import com.lernspace.app.ui.workspace.components.GoodnotesFloatingToolOverlay
 import com.lernspace.app.ui.workspace.components.PaperBackground
@@ -571,6 +574,41 @@ private class LassoTransformState {
     var rotationPivot by mutableStateOf(Offset.Zero)
     var rectStart by mutableStateOf<Offset?>(null)
     var rectCurrent by mutableStateOf<Offset?>(null)
+    var activeAlignmentGuides by mutableStateOf<List<AlignmentGuideLine>>(emptyList())
+}
+
+private fun snapElementWithGuides(
+    state: NotePaneState,
+    lassoState: LassoTransformState,
+    movingRect: Rect,
+    excludeTextBoxIds: Set<String> = emptySet(),
+    excludeImageIds: Set<String> = emptySet()
+): Offset {
+    val otherRects = ArrayList<Rect>(state.textBoxes.size + state.imageElements.size)
+    for (tb in state.textBoxes) {
+        if (tb.id !in excludeTextBoxIds) {
+            otherRects.add(Rect(tb.x, tb.y, tb.x + tb.width, tb.y + tb.height))
+        }
+    }
+    for (im in state.imageElements) {
+        if (im.id !in excludeImageIds) {
+            otherRects.add(Rect(im.x, im.y, im.x + im.width, im.y + im.height))
+        }
+    }
+    val (pageW, pageH) = when (state.canvasType) {
+        NoteCanvasType.PAGED_NOTE -> state.note.resolvedPageWidth to state.note.resolvedPageHeight
+        NoteCanvasType.PDF_DOCUMENT -> state.pdfPageWorldWidth to state.pdfPageWorldHeight
+        NoteCanvasType.INFINITE_SCRATCHPAD, NoteCanvasType.DOC_DOCUMENT -> null to null
+    }
+    val res = AlignmentGuideHelper.computeSnap(
+        movingRect = movingRect,
+        otherRects = otherRects,
+        pageWidth = pageW,
+        pageHeight = pageH,
+        scale = state.scale
+    )
+    lassoState.activeAlignmentGuides = res.guides
+    return Offset(res.snappedX, res.snappedY)
 }
 
 private class CanvasLayerCallbacks(
@@ -610,7 +648,11 @@ internal fun NotePaneViewport(
     selectedShapeType: GeometricShapeType,
     isPageSidebarOpen: Boolean = false,
     onTogglePageSidebar: () -> Unit = {},
+    pageSidebarWidthDp: Dp = 168.dp,
+    onPageSidebarWidthChange: (Dp) -> Unit = {},
+    onPageSidebarDraggingChange: (Boolean) -> Unit = {},
     isRightToolBarOccupied: Boolean = false,
+    extraPageNavEndPadding: Dp = 0.dp,
     zoomBoxToggleCount: Int = 0,
     isReadOnlyMode: Boolean = false,
     onActivate: () -> Unit,
@@ -637,6 +679,8 @@ internal fun NotePaneViewport(
     val latestOnToggleRuler by rememberUpdatedState(onToggleRuler)
     var lastSingleTapTime by remember(state.note.id) { mutableLongStateOf(0L) }
     var lastSingleTapPos by remember(state.note.id) { mutableStateOf(Offset.Zero) }
+    var canvasContextMenuScreenPos by remember(state.note.id) { mutableStateOf<Offset?>(null) }
+    var canvasContextMenuWorldPos by remember(state.note.id) { mutableStateOf(Offset.Zero) }
     val doubleTapMaxDistPx = with(density) { 42.dp.toPx() }
     var showDeletePageDialog by remember { mutableStateOf(false) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
@@ -2116,6 +2160,13 @@ internal fun NotePaneViewport(
                                         )
                                         if (tryConvertExistingStrokeLoopToLasso(worldDown)) {
                                             convertedLoopToLasso = true
+                                        } else if (!isReadOnlyMode) {
+                                            canvasContextMenuScreenPos = down.position
+                                            canvasContextMenuWorldPos = worldDown
+                                            convertedLoopToLasso = true
+                                            try {
+                                                view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                                            } catch (_: Exception) {}
                                         }
                                         continue
                                     }
@@ -2141,7 +2192,7 @@ internal fun NotePaneViewport(
                                             executeCanvasGesture(AppSettingsManager.twoFingerTapAction)
                                         } else if (maxFingerCount >= 3 && !hasMultiFingerTransformed && isQuickTap) {
                                             executeCanvasGesture(AppSettingsManager.threeFingerTapAction)
-                                        } else if (!isTransforming && accumulatedPan.getDistance() < touchSlop) {
+                                        } else if (!isTransforming && !convertedLoopToLasso && accumulatedPan.getDistance() < touchSlop) {
                                             val worldTap = Offset(
                                                 (down.position.x - state.panX) / state.scale,
                                                 (down.position.y - state.panY) / state.scale
@@ -2565,7 +2616,11 @@ internal fun NotePaneViewport(
             },
             isPageSidebarOpen = isPageSidebarOpen,
             onTogglePageSidebar = onTogglePageSidebar,
+            pageSidebarWidthDp = pageSidebarWidthDp,
+            onPageSidebarWidthChange = onPageSidebarWidthChange,
+            onPageSidebarDraggingChange = onPageSidebarDraggingChange,
             isRightToolBarOccupied = isRightToolBarOccupied,
+            extraPageNavEndPadding = extraPageNavEndPadding,
             viewportSize = viewportSize,
             isRedPenMinimized = isRedPenMinimized,
             onSetRedPenMinimized = { isRedPenMinimized = it },
@@ -2594,6 +2649,211 @@ internal fun NotePaneViewport(
             onToggleZoomLock = { isZoomLocked = !isZoomLocked },
             shouldRejectFloatingTouch = shouldRejectFloatingTouch
         )
+
+        // ── 4. Canvas Long-Press Context Menu (Paste, Snip, Tag Page, Text, Sticky) ──
+        val menuAnchor = canvasContextMenuScreenPos
+        if (menuAnchor != null) {
+            val hasSnipClip = com.lernspace.app.ui.components.SnipClipboardManager.hasClip()
+            val isPageTagged = state.isPageBookmarked(state.currentPageIndex)
+
+            fun pasteBitmapAt(bmp: Bitmap, worldPos: Offset) {
+                coroutineScope.launch(Dispatchers.IO) {
+                    try {
+                        val imageId = UUID.randomUUID().toString()
+                        val baos = ByteArrayOutputStream()
+                        bmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                        val persisted = NoteStorageManager.saveImageBytesToInternal(
+                            context,
+                            baos.toByteArray(),
+                            imageId
+                        ) ?: bmp
+                        withContext(Dispatchers.Main) {
+                            state.deselectAll()
+                            state.pushUndoSnapshot()
+                            val aspect = persisted.height.toFloat() / persisted.width.coerceAtLeast(1).toFloat()
+                            val baseWidth = persisted.width.toFloat().coerceIn(220f, 520f)
+                            val baseHeight = (baseWidth * aspect).coerceIn(100f, 700f)
+                            state.imageElements.add(
+                                ImageElement(
+                                    id = imageId,
+                                    x = (worldPos.x - baseWidth / 2f).coerceAtLeast(24f),
+                                    y = (worldPos.y - baseHeight / 2f).coerceAtLeast(24f),
+                                    width = baseWidth,
+                                    height = baseHeight,
+                                    bitmap = persisted.asImageBitmap(),
+                                    isSelected = true
+                                )
+                            )
+                            AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                            state.saveActivePageData(immediate = true)
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+
+            // Tap outside to dismiss context menu
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .zIndex(40f)
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null
+                    ) { canvasContextMenuScreenPos = null }
+            )
+
+            val menuWidthPx = with(density) { 368.dp.toPx() }
+            val menuHeightPx = with(density) { 46.dp.toPx() }
+            val padPx = with(density) { 12.dp.toPx() }
+            val maxW = if (viewportSize.width > 0) viewportSize.width.toFloat() else 1200f
+            val maxH = if (viewportSize.height > 0) viewportSize.height.toFloat() else 800f
+            val menuX = (menuAnchor.x - menuWidthPx / 2f).coerceIn(padPx, (maxW - menuWidthPx - padPx).coerceAtLeast(padPx))
+            val aboveY = menuAnchor.y - menuHeightPx - with(density) { 18.dp.toPx() }
+            val belowY = menuAnchor.y + with(density) { 18.dp.toPx() }
+            val menuY = if (aboveY >= padPx) aboveY else belowY.coerceAtMost((maxH - menuHeightPx - padPx).coerceAtLeast(padPx))
+
+            val isDarkMenu = LocalIsDarkTheme.current
+            val menuBg = if (isDarkMenu) Color(0xF20F172A) else Color(0xFAFFFFFF)
+            val menuBorder = if (isDarkMenu) Color.White.copy(alpha = 0.16f) else LernspaceBorder
+            val menuFg = if (isDarkMenu) Color.White else LernspaceTextPrimary
+            val menuHighlightBg = if (isDarkMenu) Color.White else Color.Black
+            val menuHighlightFg = if (isDarkMenu) Color.Black else Color.White
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = menuBg,
+                border = BorderStroke(1.dp, menuBorder),
+                shadowElevation = 12.dp,
+                modifier = Modifier
+                    .zIndex(41f)
+                    .offset { IntOffset(menuX.roundToInt(), menuY.roundToInt()) }
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    @Composable
+                    fun ContextMenuPillItem(
+                        icon: androidx.compose.ui.graphics.vector.ImageVector,
+                        label: String,
+                        highlighted: Boolean = false,
+                        onClick: () -> Unit
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (highlighted) menuHighlightBg else Color.Transparent)
+                                .clickable(onClick = onClick)
+                                .padding(horizontal = 9.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = label,
+                                tint = if (highlighted) menuHighlightFg else menuFg,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = label,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (highlighted) menuHighlightFg else menuFg,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // 1. Paste (Image from SnipClipboardManager OR Text from Android Clipboard)
+                    ContextMenuPillItem(
+                        icon = Icons.Filled.ContentPaste,
+                        label = "Paste",
+                        highlighted = hasSnipClip,
+                        onClick = {
+                            val targetWorld = canvasContextMenuWorldPos
+                            canvasContextMenuScreenPos = null
+                            val snipped = com.lernspace.app.ui.components.SnipClipboardManager.copiedBitmap
+                            if (snipped != null) {
+                                pasteBitmapAt(snipped, targetWorld)
+                            } else {
+                                val clipText = clipboard.getText()?.text?.trim().orEmpty()
+                                if (clipText.isNotEmpty()) {
+                                    state.deselectAll()
+                                    state.pushUndoSnapshot()
+                                    state.textBoxes.add(
+                                        TextBoxElement(
+                                            x = (targetWorld.x - 180f).coerceAtLeast(24f),
+                                            y = (targetWorld.y - 40f).coerceAtLeast(24f),
+                                            width = 380f,
+                                            height = 120f,
+                                            text = clipText,
+                                            fontSize = 22f,
+                                            isSelected = true
+                                        )
+                                    )
+                                    AppSettingsManager.updateActiveTool(NoteTool.TEXT)
+                                    state.saveActivePageData(immediate = true)
+                                } else {
+                                    Toast.makeText(context, "Clipboard masih kosong — gunakan Snip dulu", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    )
+
+                    // 2. Partial Screenshot (Snip)
+                    ContextMenuPillItem(
+                        icon = Icons.Filled.Crop,
+                        label = "Snip",
+                        onClick = {
+                            val targetWorld = canvasContextMenuWorldPos
+                            canvasContextMenuScreenPos = null
+                            com.lernspace.app.ui.components.PartialScreenshotState.startCapture(
+                                context = context,
+                                onDirectPaste = { cropped -> pasteBitmapAt(cropped, targetWorld) }
+                            )
+                        }
+                    )
+
+                    // 3. Tag / Bookmark Page
+                    ContextMenuPillItem(
+                        icon = if (isPageTagged) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
+                        label = if (isPageTagged) "Tagged" else "Tag Page",
+                        onClick = {
+                            canvasContextMenuScreenPos = null
+                            state.togglePageBookmark()
+                            Toast.makeText(
+                                context,
+                                if (!isPageTagged) "Halaman ${state.currentPageIndex + 1} ditandai" else "Tanda halaman dihapus",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+
+                    // 4. Add Text Box
+                    ContextMenuPillItem(
+                        icon = Icons.Filled.TextFields,
+                        label = "Text",
+                        onClick = {
+                            val targetWorld = canvasContextMenuWorldPos
+                            canvasContextMenuScreenPos = null
+                            placeTextOrStickyAt(state, NoteTool.TEXT, targetWorld)
+                        }
+                    )
+
+                    // 5. Add Sticky Note
+                    ContextMenuPillItem(
+                        icon = Icons.Filled.StickyNote2,
+                        label = "Sticky",
+                        onClick = {
+                            val targetWorld = canvasContextMenuWorldPos
+                            canvasContextMenuScreenPos = null
+                            placeTextOrStickyAt(state, NoteTool.STICKY_NOTE, targetWorld)
+                        }
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -2935,6 +3195,17 @@ private fun BoxScope.NotePaneCanvasLayers(
                             state.imageElements[index] = state.imageElements[index].copy(x = newWorldX, y = newWorldY)
                             state.saveActivePageData()
                         }
+                    },
+                    onSnapMove = { candX, candY, candW, candH ->
+                        snapElementWithGuides(
+                            state = state,
+                            lassoState = lassoState,
+                            movingRect = Rect(candX, candY, candX + candW, candY + candH),
+                            excludeImageIds = setOf(img.id)
+                        )
+                    },
+                    onMoveEnd = {
+                        lassoState.activeAlignmentGuides = emptyList()
                     },
                     onCommitResize = { newWorldW, newWorldH ->
                         if (index < state.imageElements.size) {
@@ -3549,6 +3820,17 @@ private fun BoxScope.NotePaneCanvasLayers(
                             state.saveActivePageData()
                         }
                     },
+                    onSnapMove = { candX, candY, candW, candH ->
+                        snapElementWithGuides(
+                            state = state,
+                            lassoState = lassoState,
+                            movingRect = Rect(candX, candY, candX + candW, candY + candH),
+                            excludeTextBoxIds = setOf(boxElement.id)
+                        )
+                    },
+                    onMoveEnd = {
+                        lassoState.activeAlignmentGuides = emptyList()
+                    },
                     onCommitResize = { newWorldW, newWorldH ->
                         val idx = state.textBoxes.indexOfFirst { it.id == boxElement.id }
                         if (idx != -1) {
@@ -3587,6 +3869,51 @@ private fun BoxScope.NotePaneCanvasLayers(
                     livePillState = textBoxPillLiveState,
                     modifier = Modifier.zIndex(boxElement.zIndex)
                 )
+            }
+        }
+    }
+
+    // Alignment Guides Overlay (Shown while dragging text boxes, images, or lasso selections)
+    if (isActive && lassoState.activeAlignmentGuides.isNotEmpty()) {
+        val guideColor = Color(0xFFEC4899)
+        val guideDash = remember { androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f) }
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .zIndex(19f)
+        ) {
+            val scale = state.scale
+            val panX = state.panX
+            val panY = state.panY
+            for (g in lassoState.activeAlignmentGuides) {
+                if (g.isVertical) {
+                    val sx = g.worldPos * scale + panX
+                    val sy1 = g.startWorld * scale + panY
+                    val sy2 = g.endWorld * scale + panY
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(sx, sy1),
+                        end = Offset(sx, sy2),
+                        strokeWidth = 1.6f,
+                        pathEffect = guideDash
+                    )
+                    drawCircle(color = guideColor, radius = 3f, center = Offset(sx, sy1))
+                    drawCircle(color = guideColor, radius = 3f, center = Offset(sx, sy2))
+                } else {
+                    val sy = g.worldPos * scale + panY
+                    val sx1 = g.startWorld * scale + panX
+                    val sx2 = g.endWorld * scale + panX
+                    drawLine(
+                        color = guideColor,
+                        start = Offset(sx1, sy),
+                        end = Offset(sx2, sy),
+                        strokeWidth = 1.6f,
+                        pathEffect = guideDash
+                    )
+                    drawCircle(color = guideColor, radius = 3f, center = Offset(sx1, sy))
+                    drawCircle(color = guideColor, radius = 3f, center = Offset(sx2, sy))
+                }
             }
         }
     }
@@ -3968,6 +4295,7 @@ private fun BoxScope.NotePaneLassoLayer(
         }
     }
     val commitLassoMove: (LassoSelectionState?) -> Unit = { sel ->
+        lassoState.activeAlignmentGuides = emptyList()
         val totalDx = lassoState.dragOffset.x
         val totalDy = lassoState.dragOffset.y
         if (sel == null || (totalDx == 0f && totalDy == 0f)) {
@@ -4093,6 +4421,9 @@ private fun BoxScope.NotePaneLassoLayer(
                         if (isDragPointer && hitBounds.contains(screenPoint)) {
                             down.consume()
                             beginLassoMove(curSel)
+                            var rawDragOffset = lassoState.dragOffset
+                            val excludedBoxIds = curSel.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                            val excludedImgIds = curSel.selectedImages.mapTo(HashSet()) { it.id }
 
                             try {
                                 drag(down.id) { change ->
@@ -4102,7 +4433,19 @@ private fun BoxScope.NotePaneLassoLayer(
                                     val dy = delta.y / state.scale
 
                                     if (dx != 0f || dy != 0f) {
-                                        lassoState.dragOffset += Offset(dx, dy)
+                                        rawDragOffset += Offset(dx, dy)
+                                        val movingRect = curSel.bounds.translate(rawDragOffset.x, rawDragOffset.y)
+                                        val snappedPos = snapElementWithGuides(
+                                            state = state,
+                                            lassoState = lassoState,
+                                            movingRect = movingRect,
+                                            excludeTextBoxIds = excludedBoxIds,
+                                            excludeImageIds = excludedImgIds
+                                        )
+                                        lassoState.dragOffset = Offset(
+                                            snappedPos.x - curSel.bounds.left,
+                                            snappedPos.y - curSel.bounds.top
+                                        )
                                     }
                                 }
                             } finally {
@@ -4911,9 +5254,16 @@ private fun BoxScope.NotePaneLassoLayer(
                         horizontalArrangement = Arrangement.spacedBy(3.dp),
                         modifier = Modifier
                             .pointerInput(state.note.id, state.lassoSelection == null) {
+                                var rawDragOffset = Offset.Zero
+                                var excludedBoxIds: Set<String> = emptySet()
+                                var excludedImgIds: Set<String> = emptySet()
                                 detectDragGestures(
                                     onDragStart = {
-                                        state.lassoSelection?.let { beginLassoMove(it) }
+                                        val s = state.lassoSelection ?: return@detectDragGestures
+                                        beginLassoMove(s)
+                                        rawDragOffset = lassoState.dragOffset
+                                        excludedBoxIds = s.selectedTextBoxes.mapTo(HashSet()) { it.id }
+                                        excludedImgIds = s.selectedImages.mapTo(HashSet()) { it.id }
                                     },
                                     onDragEnd = {
                                         commitLassoMove(state.lassoSelection)
@@ -4927,14 +5277,29 @@ private fun BoxScope.NotePaneLassoLayer(
                                     val dx = dragAmount.x / state.scale
                                     val dy = dragAmount.y / state.scale
                                     if (dx != 0f || dy != 0f) {
-                                        lassoState.dragOffset += Offset(dx, dy)
+                                        val prevOffset = lassoState.dragOffset
+                                        rawDragOffset += Offset(dx, dy)
+                                        val movingRect = sel.bounds.translate(rawDragOffset.x, rawDragOffset.y)
+                                        val snappedPos = snapElementWithGuides(
+                                            state = state,
+                                            lassoState = lassoState,
+                                            movingRect = movingRect,
+                                            excludeTextBoxIds = excludedBoxIds,
+                                            excludeImageIds = excludedImgIds
+                                        )
+                                        val nextOffset = Offset(
+                                            snappedPos.x - sel.bounds.left,
+                                            snappedPos.y - sel.bounds.top
+                                        )
+                                        val step = nextOffset - prevOffset
+                                        lassoState.dragOffset = nextOffset
                                         for (box in sel.selectedTextBoxes) {
-                                            box.x += dx
-                                            box.y += dy
+                                            box.x += step.x
+                                            box.y += step.y
                                         }
                                         for (img in sel.selectedImages) {
-                                            img.x += dx
-                                            img.y += dy
+                                            img.x += step.x
+                                            img.y += step.y
                                         }
                                     }
                                 }
@@ -5994,7 +6359,11 @@ private fun BoxScope.NotePaneViewportOverlays(
     onRelinkPdf: () -> Unit,
     isPageSidebarOpen: Boolean,
     onTogglePageSidebar: () -> Unit,
+    pageSidebarWidthDp: Dp = 168.dp,
+    onPageSidebarWidthChange: (Dp) -> Unit = {},
+    onPageSidebarDraggingChange: (Boolean) -> Unit = {},
     isRightToolBarOccupied: Boolean,
+    extraPageNavEndPadding: Dp = 0.dp,
     viewportSize: IntSize,
     isRedPenMinimized: Boolean,
     onSetRedPenMinimized: (Boolean) -> Unit,
@@ -6134,6 +6503,9 @@ private fun BoxScope.NotePaneViewportOverlays(
                 state.goToPage(targetIdx)
                 onSetShowDeletePageDialog(true)
             },
+            sidebarWidthDp = pageSidebarWidthDp,
+            onSidebarWidthChange = onPageSidebarWidthChange,
+            onSidebarDraggingChange = onPageSidebarDraggingChange,
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxHeight()
@@ -6145,14 +6517,15 @@ private fun BoxScope.NotePaneViewportOverlays(
 
     // ── 3. Floating Page Navigator Bar (Right Edge, animates left when Active Tool Bar docks/previews on Right) ──
     if (state.canvasType != NoteCanvasType.INFINITE_SCRATCHPAD) {
-        val navBarEndPadding by animateDpAsState(
-            targetValue = if (isRightToolBarOccupied) 68.dp else 12.dp,
+        val toolBarEndPadding by animateDpAsState(
+            targetValue = if (isRightToolBarOccupied) 78.dp else 12.dp,
             animationSpec = spring(
                 dampingRatio = Spring.DampingRatioNoBouncy,
                 stiffness = Spring.StiffnessMedium
             ),
             label = "pageNavBarEndPadding"
         )
+        val navBarEndPadding = toolBarEndPadding + extraPageNavEndPadding
         PageNavigatorBar(
             currentPage = state.currentPageIndex + 1,
             totalPages = state.totalPages,

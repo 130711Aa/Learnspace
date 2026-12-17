@@ -58,6 +58,8 @@ fun DraggableImage(
     panYProvider: () -> Float = { 0f },
     liveLassoTransformProvider: () -> LiveLassoTransform? = { null },
     onCommitMove: (Float, Float) -> Unit,
+    onSnapMove: ((candidateX: Float, candidateY: Float, width: Float, height: Float) -> Offset)? = null,
+    onMoveEnd: (() -> Unit)? = null,
     onCommitResize: (Float, Float) -> Unit,
     onCommitRotate: (Float) -> Unit = {},
     onSelect: () -> Unit,
@@ -124,6 +126,8 @@ fun DraggableImage(
     val currentScaleProvider by rememberUpdatedState(scaleProvider)
     val currentLassoTransformProvider by rememberUpdatedState(liveLassoTransformProvider)
     val currentOnCommitMove by rememberUpdatedState(onCommitMove)
+    val currentOnSnapMove by rememberUpdatedState(onSnapMove)
+    val currentOnMoveEnd by rememberUpdatedState(onMoveEnd)
     val currentOnCommitResize by rememberUpdatedState(onCommitResize)
     val currentOnCommitRotate by rememberUpdatedState(onCommitRotate)
     val currentOnSelect by rememberUpdatedState(onSelect)
@@ -213,17 +217,31 @@ fun DraggableImage(
                     modifier = Modifier
                         .fillMaxSize()
                         .pointerInput(image.id) {
+                            var rawX = worldX
+                            var rawY = worldY
                             detectDragGestures(
-                                onDragEnd = { currentOnCommitMove(worldX, worldY) },
+                                onDragStart = {
+                                    rawX = worldX
+                                    rawY = worldY
+                                },
+                                onDragEnd = {
+                                    currentOnMoveEnd?.invoke()
+                                    currentOnCommitMove(worldX, worldY)
+                                },
                                 onDragCancel = {
+                                    currentOnMoveEnd?.invoke()
                                     worldX = image.x
                                     worldY = image.y
                                 },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     val worldDelta = rotateVector(dragAmount.x, dragAmount.y, worldRotation)
-                                    worldX += worldDelta.x
-                                    worldY += worldDelta.y
+                                    rawX += worldDelta.x
+                                    rawY += worldDelta.y
+                                    val snapped = currentOnSnapMove?.invoke(rawX, rawY, worldWidth, worldHeight)
+                                        ?: Offset(rawX, rawY)
+                                    worldX = snapped.x
+                                    worldY = snapped.y
                                 }
                             )
                         }

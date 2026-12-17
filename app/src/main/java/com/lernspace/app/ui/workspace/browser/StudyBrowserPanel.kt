@@ -65,6 +65,8 @@ fun StudyBrowserPanel(
     isVisible: Boolean = true,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
+    isDockedLeft: Boolean = false,
+    onToggleDockSide: (() -> Unit)? = null,
     onClose: () -> Unit,
     onSwitchToMimo: () -> Unit = {},
     onAskMimoAboutPage: (title: String, url: String, pageText: String) -> Unit = { _, _, _ -> },
@@ -85,21 +87,26 @@ fun StudyBrowserPanel(
         urlBarText = if (StudyBrowserState.isHomeUrl(StudyBrowserState.currentUrl)) "" else StudyBrowserState.currentUrl
     }
 
+    val isDark = LocalIsDarkTheme.current
+    val activePillBg = if (isDark) Color.White else Color.Black
+    val activePillFg = if (isDark) Color.Black else Color.White
+
     Surface(
-        color = Color.White,
+        color = LernspaceSurfaceCard,
         modifier = if (isVisible) modifier.fillMaxSize() else Modifier.size(0.dp)
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // ── 1. HEADER: Mimo <-> Browser Switcher + Expand + Close ──
+            // ── 1. HEADER: Unified Mimo <-> Browser Switcher + Actions + Expand + Close ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(LernspaceSurfaceCard)
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+                    .height(30.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Switcher Pill: Mimo | Browser
+                // Unified Switcher Pill: Mimo | Browser (1:1 identical with AiAssistantSidePanel)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
@@ -113,34 +120,35 @@ fun StudyBrowserPanel(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onSwitchToMimo)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Icon(Icons.Filled.AutoAwesome, null, tint = LernspaceTextSecondary, modifier = Modifier.size(13.dp))
-                        Text("Mimo", fontSize = 11.sp, fontWeight = FontWeight.Medium, color = LernspaceTextSecondary)
+                        Text("Mimo", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = LernspaceTextSecondary)
                     }
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(Color.White)
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .background(activePillBg)
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(Icons.Filled.Language, null, tint = AccentBlue, modifier = Modifier.size(13.dp))
-                        Text("Browser", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+                        Icon(Icons.Filled.Language, null, tint = activePillFg, modifier = Modifier.size(13.dp))
+                        Text("Browser", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = activePillFg)
                     }
                 }
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                // Ask Mimo about current page
+                // Ask Mimo about current page (icon-only)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = AccentBlue.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.3f)),
+                    color = LernspaceSurfaceLow,
+                    border = BorderStroke(1.dp, LernspaceBorder),
                     modifier = Modifier
+                        .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             coroutineScope.launch {
@@ -153,22 +161,45 @@ fun StudyBrowserPanel(
                             }
                         }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Filled.AutoAwesome, null, tint = AccentBlue, modifier = Modifier.size(13.dp))
-                        Text("Tanya Mimo", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentBlue)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Tanya Mimo",
+                            tint = LernspaceTextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
                     }
                 }
 
-                // Embed link/video card to active note
+                // Partial Screenshot / Snip (icon-only)
                 Surface(
                     shape = RoundedCornerShape(8.dp),
                     color = LernspaceSurfaceLow,
                     border = BorderStroke(1.dp, LernspaceBorder),
                     modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            com.lernspace.app.ui.components.PartialScreenshotState.startCapture(context)
+                        }
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Crop,
+                            contentDescription = "Snip",
+                            tint = LernspaceTextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
+                // Embed link/video card to active note (icon-only)
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = LernspaceSurfaceLow,
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    modifier = Modifier
+                        .size(28.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .clickable {
                             coroutineScope.launch {
@@ -185,13 +216,24 @@ fun StudyBrowserPanel(
                             }
                         }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(Icons.Filled.AddLink, null, tint = LernspaceDark, modifier = Modifier.size(13.dp))
-                        Text("Embed", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.AddLink,
+                            contentDescription = "Embed ke Catatan",
+                            tint = LernspaceTextPrimary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+
+                if (onToggleDockSide != null) {
+                    IconButton(onClick = onToggleDockSide, modifier = Modifier.size(28.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.SwapHoriz,
+                            contentDescription = if (isDockedLeft) "Pindah ke Kanan" else "Pindah ke Kiri",
+                            tint = LernspaceTextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
 
@@ -200,7 +242,7 @@ fun StudyBrowserPanel(
                         imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
                         contentDescription = if (isExpanded) "Perkecil" else "Perbesar",
                         tint = LernspaceTextSecondary,
-                        modifier = Modifier.size(15.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
                 IconButton(onClick = onClose, modifier = Modifier.size(28.dp)) {
@@ -208,7 +250,7 @@ fun StudyBrowserPanel(
                         imageVector = Icons.Filled.Close,
                         contentDescription = "Tutup Browser",
                         tint = LernspaceTextSecondary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(17.dp)
                     )
                 }
             }

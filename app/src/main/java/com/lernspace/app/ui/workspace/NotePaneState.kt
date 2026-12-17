@@ -196,17 +196,18 @@ data class PdfRenderedTile(
 // STATE HOLDER: Encapsulates all data and canvas state for one note pane
 // ─────────────────────────────────────────────────────────────────────────────
 class NotePaneState(
-    var note: NoteUiModel,
+    initialNote: NoteUiModel,
     private val context: android.content.Context,
     private val coroutineScope: CoroutineScope
 ) {
-    var noteTitle by mutableStateOf(note.title)
-    var paperStyle by mutableStateOf(note.paperStyle)
-    var paperColor by mutableStateOf(note.paperColor)
-    var paperLineSpacing by mutableFloatStateOf(note.paperLineSpacing)
-    var isDarkPaper by mutableStateOf(note.isDarkPaper)
-    var subject by mutableStateOf(note.subject)
-    var documentContent by mutableStateOf(note.documentContent)
+    var note by mutableStateOf(initialNote)
+    var noteTitle by mutableStateOf(initialNote.title)
+    var paperStyle by mutableStateOf(initialNote.paperStyle)
+    var paperColor by mutableStateOf(initialNote.paperColor)
+    var paperLineSpacing by mutableFloatStateOf(initialNote.paperLineSpacing)
+    var isDarkPaper by mutableStateOf(initialNote.isDarkPaper)
+    var subject by mutableStateOf(initialNote.subject)
+    var documentContent by mutableStateOf(initialNote.documentContent)
     var onInsertImageToDocument: ((Bitmap) -> Unit)? = null
     var onExportDocumentPdf: (() -> Unit)? = null
 
@@ -223,6 +224,10 @@ class NotePaneState(
         noteTitle = updated.title
         subject = updated.subject
         documentContent = updated.documentContent
+        paperStyle = updated.paperStyle
+        paperColor = updated.paperColor
+        paperLineSpacing = updated.paperLineSpacing
+        isDarkPaper = updated.isDarkPaper
     }
 
     fun toggleDarkPaper() {
@@ -1150,7 +1155,8 @@ class NotePaneState(
      */
     fun eraseWithScribble(scribbleStroke: Stroke): Boolean {
         val sBounds = getStrokeBounds(scribbleStroke) ?: return false
-        val pad = maxOf(10f, 16f / scale)
+        val safeScale = scale.coerceAtLeast(0.1f)
+        val pad = maxOf(10f, 16f / safeScale)
         val sLeft = sBounds[0] - pad
         val sTop = sBounds[1] - pad
         val sRight = sBounds[2] + pad
@@ -1235,10 +1241,46 @@ class NotePaneState(
 
         pushUndoSnapshot()
         if (strokesToRemove.isNotEmpty()) {
-            strokes.removeAll(strokesToRemove)
+            val removeStrokeSet = java.util.Collections.newSetFromMap(
+                java.util.IdentityHashMap<Stroke, Boolean>(strokesToRemove.size)
+            ).apply { addAll(strokesToRemove) }
+            val remainingStrokes = strokes.filter { it !in removeStrokeSet }
+            strokes.clear()
+            strokes.addAll(remainingStrokes)
+            for (s in strokesToRemove) {
+                strokeAudioTimestamps.remove(s)
+                strokeLineStyles.remove(s)
+            }
+            connectorBindings.removeAll { it.connectorStroke in removeStrokeSet }
+            lassoSelection?.let { sel ->
+                if (sel.selectedStrokes.any { it in removeStrokeSet }) {
+                    val keptStrokes = sel.selectedStrokes.filterTo(mutableListOf()) { it !in removeStrokeSet }
+                    lassoSelection = if (keptStrokes.isEmpty() && sel.selectedTextBoxes.isEmpty() && sel.selectedImages.isEmpty()) {
+                        null
+                    } else {
+                        sel.copy(selectedStrokes = keptStrokes)
+                    }
+                }
+            }
         }
         if (textBoxesToRemove.isNotEmpty()) {
-            textBoxes.removeAll(textBoxesToRemove)
+            val removeBoxIds = textBoxesToRemove.mapTo(HashSet(textBoxesToRemove.size)) { it.id }
+            val remainingBoxes = textBoxes.filter { it.id !in removeBoxIds }
+            textBoxes.clear()
+            textBoxes.addAll(remainingBoxes)
+            connectorBindings.removeAll {
+                it.startAnchor?.targetTextBoxId in removeBoxIds || it.endAnchor?.targetTextBoxId in removeBoxIds
+            }
+            lassoSelection?.let { sel ->
+                if (sel.selectedTextBoxes.any { it.id in removeBoxIds }) {
+                    val keptBoxes = sel.selectedTextBoxes.filterTo(mutableListOf()) { it.id !in removeBoxIds }
+                    lassoSelection = if (sel.selectedStrokes.isEmpty() && keptBoxes.isEmpty() && sel.selectedImages.isEmpty()) {
+                        null
+                    } else {
+                        sel.copy(selectedTextBoxes = keptBoxes)
+                    }
+                }
+            }
         }
         saveActivePageData()
         return true

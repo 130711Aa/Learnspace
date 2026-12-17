@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -138,41 +139,22 @@ fun FlashcardsScreen() {
 
     var isDeckSidebarCollapsed by remember { mutableStateOf(false) }
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+        var showMobileDeckDetail by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Compact Single-Row Toolbar: Sidebar Toggle + Search + Filters + Actions
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            IconButton(
-                onClick = { isDeckSidebarCollapsed = !isDeckSidebarCollapsed },
-                modifier = Modifier
-                    .size(38.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(LernspaceSurfaceCard)
-                    .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
-            ) {
-                Icon(
-                    imageVector = if (isDeckSidebarCollapsed) Icons.Filled.MenuOpen else Icons.Filled.ViewSidebar,
-                    contentDescription = if (isDeckSidebarCollapsed) "Tampilkan Daftar Deck" else "Sembunyikan Daftar Deck",
-                    tint = LernspaceDark,
-                    modifier = Modifier.size(18.dp)
-                )
-            }
-
+        val searchBox: @Composable (Modifier) -> Unit = { boxMod ->
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = LernspaceSurfaceLow,
                 border = BorderStroke(1.dp, LernspaceBorder),
-                modifier = Modifier
-                    .width(230.dp)
-                    .height(38.dp)
+                modifier = boxMod.height(38.dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -227,11 +209,13 @@ fun FlashcardsScreen() {
                     }
                 }
             }
+        }
 
+        val filterRow: @Composable (Modifier) -> Unit = { rowMod ->
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                modifier = rowMod
             ) {
                 item {
                     FilterChip(
@@ -270,50 +254,109 @@ fun FlashcardsScreen() {
                     )
                 }
             }
+        }
 
-            OutlinedButton(
-                onClick = { showAiGenerateDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, LernspaceBorder),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.height(38.dp)
+        if (isCompact) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.AutoAwesome,
-                    contentDescription = null,
-                    modifier = Modifier.size(15.dp),
-                    tint = LernspaceDark
-                )
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("AI Generate", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    searchBox(Modifier.weight(1f))
+                    OutlinedButton(
+                        onClick = { showAiGenerateDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, LernspaceBorder),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = LernspaceDark
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark, maxLines = 1)
+                    }
+                    Button(
+                        onClick = { showCreateDeckDialog = true },
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier.height(38.dp)
+                    ) {
+                        Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text("Deck", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
+                filterRow(Modifier.fillMaxWidth())
             }
-
-            Button(
-                onClick = { showCreateDeckDialog = true },
-                shape = RoundedCornerShape(10.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                modifier = Modifier.height(38.dp)
+        } else {
+            // Compact Single-Row Toolbar: Sidebar Toggle + Search + Filters + Actions
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Deck", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                IconButton(
+                    onClick = { isDeckSidebarCollapsed = !isDeckSidebarCollapsed },
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(LernspaceSurfaceCard)
+                        .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                ) {
+                    Icon(
+                        imageVector = if (isDeckSidebarCollapsed) Icons.Filled.MenuOpen else Icons.Filled.ViewSidebar,
+                        contentDescription = if (isDeckSidebarCollapsed) "Tampilkan Daftar Deck" else "Sembunyikan Daftar Deck",
+                        tint = LernspaceDark,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
+                searchBox(Modifier.width(230.dp))
+                filterRow(Modifier.weight(1f))
+
+                OutlinedButton(
+                    onClick = { showAiGenerateDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(15.dp),
+                        tint = LernspaceDark
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    Text("AI Generate", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                }
+
+                Button(
+                    onClick = { showCreateDeckDialog = true },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.height(38.dp)
+                ) {
+                    Icon(imageVector = Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Deck", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 
-        // Main 2-Column Tablet Viewport (Maximized for Active Deck & Cards)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            if (!isDeckSidebarCollapsed) {
+        val deckListPanel: @Composable (Modifier) -> Unit = { listMod ->
             Column(
-                modifier = Modifier
-                    .weight(0.58f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier = listMod.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                     Row(
@@ -384,7 +427,10 @@ fun FlashcardsScreen() {
                                     dueCards = dueCount,
                                     masteredCards = masteredCount,
                                     isSelected = activeDeck?.id == deck.id,
-                                    onClick = { selectedDeckId = deck.id },
+                                    onClick = {
+                                        selectedDeckId = deck.id
+                                        if (isCompact) showMobileDeckDetail = true
+                                    },
                                     onDelete = {
                                         AcademicWorkspaceState.deleteFlashcardDeck(deck.id)
                                         if (selectedDeckId == deck.id) {
@@ -396,20 +442,11 @@ fun FlashcardsScreen() {
                         }
                     }
             }
+        }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
-            }
-
-            // Right Column: Selected Deck Detail & Cards
+        val deckDetailPanel: @Composable (Modifier) -> Unit = { detailMod ->
             Box(
-                modifier = Modifier
-                    .weight(1.42f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp)
+                modifier = detailMod.padding(vertical = 4.dp)
             ) {
                 if (activeDeck == null) {
                     Box(
@@ -459,17 +496,12 @@ fun FlashcardsScreen() {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(20.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                            .padding(if (isCompact) 12.dp else 20.dp),
+                        verticalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 14.dp)
                     ) {
-                        // Deck Header
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.Top
-                        ) {
+                        val headerInfo: @Composable (Modifier) -> Unit = { infoMod ->
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = infoMod,
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Row(
@@ -495,7 +527,9 @@ fun FlashcardsScreen() {
                                                 text = activeDeck.subjectName,
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = subjectColor
+                                                color = subjectColor,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
@@ -508,6 +542,8 @@ fun FlashcardsScreen() {
                                                 text = activeDeck.topicName,
                                                 fontSize = 11.sp,
                                                 color = LernspaceTextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                             )
                                         }
@@ -516,7 +552,7 @@ fun FlashcardsScreen() {
 
                                 Text(
                                     text = activeDeck.title,
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    style = if (isCompact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineSmall,
                                     fontWeight = FontWeight.Bold,
                                     color = LernspaceDark
                                 )
@@ -528,37 +564,95 @@ fun FlashcardsScreen() {
                                     )
                                 }
                             }
+                        }
 
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { showAddCardDialog = true },
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        // Deck Header (Stacked on Mobile so buttons never crush the title)
+                        if (isCompact) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                headerInfo(Modifier.fillMaxWidth())
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Tambah Kartu", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    OutlinedButton(
+                                        onClick = { showAddCardDialog = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Tambah Kartu", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    }
+
+                                    Button(
+                                        enabled = activeDeckCards.isNotEmpty(),
+                                        onClick = {
+                                            studyDeck = activeDeck
+                                            studyCards = if (dueCards.isNotEmpty()) dueCards else activeDeckCards
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LernspaceDark,
+                                            contentColor = LernspaceSurfaceCard
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (dueCards.isNotEmpty()) "Review (${dueCards.size})" else "Latihan Semua",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1
+                                        )
+                                    }
                                 }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                headerInfo(Modifier.weight(1f))
 
-                                Button(
-                                    enabled = activeDeckCards.isNotEmpty(),
-                                    onClick = {
-                                        studyDeck = activeDeck
-                                        studyCards = if (dueCards.isNotEmpty()) dueCards else activeDeckCards
-                                    },
-                                    shape = RoundedCornerShape(8.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (dueCards.isNotEmpty()) AccentBlue else LernspaceDark
-                                    ),
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                                ) {
-                                    Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(17.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (dueCards.isNotEmpty()) "Review (${dueCards.size})" else "Latihan Semua",
-                                        fontSize = 12.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = { showAddCardDialog = true },
+                                        shape = RoundedCornerShape(8.dp),
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Tambah Kartu", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    }
+
+                                    Button(
+                                        enabled = activeDeckCards.isNotEmpty(),
+                                        onClick = {
+                                            studyDeck = activeDeck
+                                            studyCards = if (dueCards.isNotEmpty()) dueCards else activeDeckCards
+                                        },
+                                        shape = RoundedCornerShape(8.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = LernspaceDark,
+                                            contentColor = LernspaceSurfaceCard
+                                        ),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                                    ) {
+                                        Icon(Icons.Filled.PlayArrow, null, modifier = Modifier.size(17.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (dueCards.isNotEmpty()) "Review (${dueCards.size})" else "Latihan Semua",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -577,13 +671,13 @@ fun FlashcardsScreen() {
                             DeckMetricChip(
                                 label = "Perlu Review",
                                 value = "${dueCards.size}",
-                                accent = if (dueCards.isNotEmpty()) AccentAmber else LernspaceTextSecondary,
+                                accent = if (dueCards.isNotEmpty()) LernspaceDark else LernspaceTextSecondary,
                                 modifier = Modifier.weight(1f)
                             )
                             DeckMetricChip(
                                 label = "Dikuasai",
                                 value = "$masteredCards",
-                                accent = AccentTeal,
+                                accent = LernspaceDark,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -632,7 +726,7 @@ fun FlashcardsScreen() {
                                             onClick = { showAiGenerateDialog = true },
                                             shape = RoundedCornerShape(8.dp)
                                         ) {
-                                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp), tint = AccentBlue)
+                                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp), tint = LernspaceDark)
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Text("Dari Catatan")
                                         }
@@ -650,6 +744,7 @@ fun FlashcardsScreen() {
                                     FlashcardRowItem(
                                         card = card,
                                         isDue = card.nextReviewAt <= nowMs,
+                                        isCompact = isCompact,
                                         onEdit = { cardToEdit = card },
                                         onDelete = { AcademicWorkspaceState.deleteFlashcard(card.id) }
                                     )
@@ -660,6 +755,79 @@ fun FlashcardsScreen() {
                 }
             }
         }
+
+        if (isCompact) {
+            if (!showMobileDeckDetail) {
+                deckListPanel(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(LernspaceSurfaceLow)
+                            .clickable { showMobileDeckDetail = false }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali ke Decks",
+                            tint = LernspaceDark,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Decks (${filteredDecks.size})",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark
+                        )
+                    }
+                    deckDetailPanel(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        } else {
+            // Main 2-Column Tablet Viewport (Maximized for Active Deck & Cards)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!isDeckSidebarCollapsed) {
+                    deckListPanel(
+                        Modifier
+                            .weight(0.58f)
+                            .fillMaxHeight()
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.fillMaxHeight(),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
+                }
+                deckDetailPanel(
+                    Modifier
+                        .weight(1.42f)
+                        .fillMaxHeight()
+                )
+            }
+        }
+    }
     }
 
     // â”€â”€ Fullscreen Flip-Card Review Session â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -829,15 +997,16 @@ private fun DeckListItem(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (dueCards > 0) {
+                        val isDark = LocalIsDarkTheme.current
                         Surface(
                             shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFFFEF3C7)
+                            color = if (isDark) Color(0xFFF59E0B).copy(alpha = 0.18f) else Color(0xFFFEF3C7)
                         ) {
                             Text(
                                 text = "$dueCards due",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFFB45309),
+                                color = if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309),
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -927,6 +1096,7 @@ private fun DeckMetricChip(
 private fun FlashcardRowItem(
     card: FlashcardUi,
     isDue: Boolean,
+    isCompact: Boolean = false,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -935,15 +1105,16 @@ private fun FlashcardRowItem(
         card.repetitions == 1 -> "Belajar"
         else -> "Baru"
     }
+    val isDark = LocalIsDarkTheme.current
     val statusBg = when {
-        card.repetitions >= 2 -> Color(0xFFD1FAE5)
-        card.repetitions == 1 -> Color(0xFFDBEAFE)
-        else -> Color(0xFFF1F5F9)
+        card.repetitions >= 2 -> LernspaceDark
+        card.repetitions == 1 -> LernspaceSurfaceCard
+        else -> LernspaceSurfaceLow
     }
     val statusFg = when {
-        card.repetitions >= 2 -> Color(0xFF059669)
-        card.repetitions == 1 -> Color(0xFF1D4ED8)
-        else -> Color(0xFF475569)
+        card.repetitions >= 2 -> LernspaceSurfaceCard
+        card.repetitions == 1 -> LernspaceDark
+        else -> LernspaceTextSecondary
     }
 
     Surface(
@@ -952,17 +1123,57 @@ private fun FlashcardRowItem(
         border = BorderStroke(1.dp, LernspaceBorder),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier.padding(14.dp),
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            // Front
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("PERTANYAAN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
+        if (isCompact) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("PERTANYAAN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        if (isDue) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder)
+                            ) {
+                                Text(
+                                    text = "Due",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LernspaceDark,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(6.dp), color = statusBg) {
+                            Text(
+                                text = statusLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = statusFg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                        IconButton(onClick = onEdit, modifier = Modifier.size(26.dp)) {
+                            Icon(painterResource(R.drawable.ic_fn_pencil), "Edit kartu", tint = LernspaceTextSecondary, modifier = Modifier.size(14.dp))
+                        }
+                        IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Filled.Delete, null, tint = AccentRed, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+
                 MarkdownLatexContent(
                     markdown = card.front,
-                    baseFontSize = 13.sp,
+                    baseFontSize = 13.5.sp,
                     textColor = LernspaceDark,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -973,12 +1184,9 @@ private fun FlashcardRowItem(
                         color = LernspaceTextSecondary
                     )
                 }
-            }
 
-            VerticalDivider(modifier = Modifier.height(48.dp), color = LernspaceBorder)
+                HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.7f))
 
-            // Back
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("JAWABAN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
                 MarkdownLatexContent(
                     markdown = card.back,
@@ -987,41 +1195,82 @@ private fun FlashcardRowItem(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-
-            // Status & Actions
-            Column(
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+        } else {
+            Row(
+                modifier = Modifier.padding(14.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    if (isDue) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = Color(0xFFFEF3C7)) {
-                            Text(
-                                text = "Due",
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = Color(0xFFB45309),
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
-                    }
-                    Surface(shape = RoundedCornerShape(6.dp), color = statusBg) {
+                // Front
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("PERTANYAAN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
+                    MarkdownLatexContent(
+                        markdown = card.front,
+                        baseFontSize = 13.sp,
+                        textColor = LernspaceDark,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (card.hint.isNotBlank()) {
                         Text(
-                            text = statusLabel,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = statusFg,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            text = "Hint: ${card.hint}",
+                            fontSize = 11.sp,
+                            color = LernspaceTextSecondary
                         )
                     }
                 }
 
-                Row {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
-                        Icon(painterResource(R.drawable.ic_fn_pencil), "Edit kartu", tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
+                VerticalDivider(modifier = Modifier.height(48.dp), color = LernspaceBorder)
+
+                // Back
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("JAWABAN", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = LernspaceTextSecondary)
+                    MarkdownLatexContent(
+                        markdown = card.back,
+                        baseFontSize = 13.sp,
+                        textColor = LernspaceTextPrimary,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                // Status & Actions
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        if (isDue) {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder)
+                            ) {
+                                Text(
+                                    text = "Due",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = LernspaceDark,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Surface(shape = RoundedCornerShape(6.dp), color = statusBg) {
+                            Text(
+                                text = statusLabel,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = statusFg,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                        Icon(Icons.Filled.Delete, null, tint = AccentRed, modifier = Modifier.size(15.dp))
+
+                    Row {
+                        IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
+                            Icon(painterResource(R.drawable.ic_fn_pencil), "Edit kartu", tint = LernspaceTextSecondary, modifier = Modifier.size(15.dp))
+                        }
+                        IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Filled.Delete, null, tint = AccentRed, modifier = Modifier.size(15.dp))
+                        }
                     }
                 }
             }

@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -48,6 +49,8 @@ import com.lernspace.app.core.ai.agent.PendingAgentAction
 import com.lernspace.app.core.mimolab.MimoEnginePresets
 import com.lernspace.app.core.mimolab.MimoLabActiveSession
 import com.lernspace.app.ui.agent.AgentActionPreviewCard
+import com.lernspace.app.ui.agent.MimoAttachedContext
+import com.lernspace.app.ui.agent.MimoComposerBox
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.components.MarkdownLatexContent
 import kotlinx.coroutines.Job
@@ -141,6 +144,8 @@ fun AiAssistantSidePanel(
     canvasTypeTitle: String,
     isExpanded: Boolean = false,
     onToggleExpand: () -> Unit = {},
+    isDockedLeft: Boolean = false,
+    onToggleDockSide: (() -> Unit)? = null,
     onClose: () -> Unit,
     onCapturePageSnapshot: suspend () -> Bitmap?,
     onExtractPageText: () -> String,
@@ -178,6 +183,7 @@ fun AiAssistantSidePanel(
         activePanelTab = tab
     }
     var inputText by remember { mutableStateOf("") }
+    val attachedContexts = remember(noteId) { mutableStateListOf<MimoAttachedContext>() }
     var isGenerating by remember { mutableStateOf(false) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
 
@@ -618,61 +624,128 @@ fun AiAssistantSidePanel(
         }
     }
 
-    Surface(
-        modifier = modifier.fillMaxSize(),
-        color = LernspaceSurfaceCard,
-        shape = RoundedCornerShape(0.dp)
+    val isDark = LocalIsDarkTheme.current
+    val panelCornerShape = if (isExpanded) RoundedCornerShape(0.dp) else RoundedCornerShape(24.dp)
+    val liquidGlassBg = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xA60F172A),
+                Color(0x941E293B),
+                Color(0xA30F172A)
+            )
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color(0xA3FFFFFF),
+                Color(0x8CF1F5F9),
+                Color(0x9EFFFFFF)
+            )
+        )
+    }
+    val liquidGlassBorder = if (isDark) {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.28f),
+                Color.White.copy(alpha = 0.08f)
+            )
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.96f),
+                Color.White.copy(alpha = 0.50f),
+                Color.Black.copy(alpha = 0.08f)
+            )
+        )
+    }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(liquidGlassBg)
+            .border(1.2.dp, liquidGlassBorder, panelCornerShape)
     ) {
         Column(
             modifier = Modifier.fillMaxSize()
         ) {
-            // ── Header Bar (2 clean rows so controls never crowd) ──
+            // ── Header Bar (Aligned 1:1 with StudyBrowserPanel, Liquid Glass transparent) ──
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(LernspaceSurfaceCard)
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .background(Color.Transparent)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(30.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = null,
-                        tint = AccentBlue,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Text(
-                        text = "Mimo",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = LernspaceTextPrimary
-                    )
+                    // Unified Switcher Pill: Mimo | Browser (1:1 identical with StudyBrowserPanel)
+                    val activePillBg = if (isDark) Color.White else Color.Black
+                    val activePillFg = if (isDark) Color.Black else Color.White
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LernspaceSurfaceLow)
+                            .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                            .padding(2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(activePillBg)
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, tint = activePillFg, modifier = Modifier.size(13.dp))
+                            Text("Mimo", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = activePillFg)
+                        }
+                        if (onSwitchToBrowser != null) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onSwitchToBrowser)
+                                    .padding(horizontal = 9.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.Filled.Language, null, tint = LernspaceTextSecondary, modifier = Modifier.size(13.dp))
+                                Text("Browser", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = LernspaceTextSecondary)
+                            }
+                        }
+                    }
+
                     Text(
                         text = if (isOnCoverPage) {
-                            "· Cover ($displayTotalPages hal)"
+                            "Cover ($displayTotalPages)"
                         } else {
-                            "· Hal $displayPageNumber/$displayTotalPages"
+                            "Hal $displayPageNumber/$displayTotalPages"
                         },
-                        fontSize = 11.5.sp,
+                        fontSize = 11.sp,
                         color = LernspaceTextSecondary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 2.dp)
                     )
 
-                    if (onSwitchToBrowser != null) {
+                    if (onToggleDockSide != null) {
                         IconButton(
-                            onClick = onSwitchToBrowser,
+                            onClick = onToggleDockSide,
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = "Buka Study Browser",
-                                tint = AccentBlue,
+                                imageVector = Icons.Filled.SwapHoriz,
+                                contentDescription = if (isDockedLeft) "Pindah ke Kanan" else "Pindah ke Kiri",
+                                tint = LernspaceTextSecondary,
                                 modifier = Modifier.size(16.dp)
                             )
                         }
@@ -685,7 +758,7 @@ fun AiAssistantSidePanel(
                         Icon(
                             imageVector = if (isExpanded) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
                             contentDescription = if (isExpanded) "Perkecil Panel" else "Perbesar Fullscreen",
-                            tint = LernspaceTextPrimary,
+                            tint = LernspaceTextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -697,8 +770,8 @@ fun AiAssistantSidePanel(
                         Icon(
                             imageVector = Icons.Filled.Close,
                             contentDescription = "Tutup Panel",
-                            tint = LernspaceTextPrimary,
-                            modifier = Modifier.size(18.dp)
+                            tint = LernspaceTextSecondary,
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }
@@ -986,175 +1059,60 @@ fun AiAssistantSidePanel(
                 }
             }
 
-            // ── 5. BOTTOM INPUT BAR ──
-            Surface(
-                color = LernspaceSurfaceCard,
-                border = BorderStroke(1.dp, LernspaceBorder),
-                modifier = Modifier.fillMaxWidth()
+            // ── 5. BOTTOM INPUT BAR (Liquid Glass MimoComposerBox with + Skills & @ Mentions) ──
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 10.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = {
-                            Text(
-                                if (isOnCoverPage) {
-                                    "Tanya Mimo tentang cover catatan..."
-                                } else {
-                                    "Tanya Mimo tentang halaman $displayPageNumber..."
-                                },
-                                fontSize = 12.5.sp,
-                                color = LernspaceTextSecondary
-                            )
-                        },
-                        maxLines = 4,
-                        textStyle = androidx.compose.ui.text.TextStyle(
-                            fontSize = 13.5.sp,
-                            color = LernspaceTextPrimary
-                        ),
-                        shape = RoundedCornerShape(20.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = AccentBlue,
-                            unfocusedBorderColor = LernspaceBorder,
-                            focusedContainerColor = LernspaceSurfaceLow,
-                            unfocusedContainerColor = LernspaceSurfaceLow
-                        ),
-                        trailingIcon = {
-                            if (inputText.isNotEmpty()) {
-                                IconButton(
-                                    onClick = { inputText = "" },
-                                    modifier = Modifier.size(24.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Hapus teks",
-                                        tint = LernspaceTextSecondary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        },
-                        keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
-                            imeAction = androidx.compose.ui.text.input.ImeAction.Send
-                        ),
-                        keyboardActions = androidx.compose.foundation.text.KeyboardActions(
-                            onSend = {
-                                if (inputText.isNotBlank() && !isGenerating) {
-                                    sendMessage(inputText)
-                                }
-                            }
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-
-                    if (isAgentMode) {
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { showAutonomyMenu = true }
-                                    .padding(horizontal = 6.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(3.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Shield,
-                                    contentDescription = null,
-                                    tint = LernspaceTextSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Text(
-                                    text = autonomyMode.shortLabel,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = LernspaceTextSecondary,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowDown,
-                                    contentDescription = "Pilih Level Kebebasan",
-                                    tint = LernspaceTextSecondary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showAutonomyMenu,
-                                onDismissRequest = { showAutonomyMenu = false },
-                                containerColor = Color.White
-                            ) {
-                                MimoAutonomyMode.entries.forEach { mode ->
-                                    val isSel = mode == autonomyMode
-                                    DropdownMenuItem(
-                                        text = {
-                                            Column(modifier = Modifier.widthIn(max = 240.dp)) {
-                                                Text(
-                                                    text = mode.label,
-                                                    fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                    color = if (isSel) AccentBlue else LernspaceTextPrimary,
-                                                    fontSize = 13.sp
-                                                )
-                                                Text(
-                                                    text = mode.description,
-                                                    fontSize = 11.sp,
-                                                    color = LernspaceTextSecondary
-                                                )
-                                            }
-                                        },
-                                        trailingIcon = if (isSel) {
-                                            { Icon(Icons.Filled.Check, null, tint = AccentBlue, modifier = Modifier.size(16.dp)) }
-                                        } else null,
-                                        onClick = {
-                                            showAutonomyMenu = false
-                                            autonomyMode = mode
+                MimoComposerBox(
+                    inputText = inputText,
+                    onInputChange = { inputText = it },
+                    autonomyMode = autonomyMode,
+                    onSelectAutonomyMode = { autonomyMode = it },
+                    isRunning = isGenerating,
+                    onSend = {
+                        val contextsSnapshot = attachedContexts.toList()
+                        val raw = inputText.trim()
+                        if (raw.isNotEmpty() || contextsSnapshot.isNotEmpty()) {
+                            attachedContexts.clear()
+                            val combined = buildString {
+                                if (contextsSnapshot.isNotEmpty()) {
+                                    append("[KONTEKS & SKILL AKTIF]\n")
+                                    contextsSnapshot.forEach { ctx ->
+                                        when (ctx) {
+                                            is MimoAttachedContext.NoteRef -> append("- Catatan: \"${ctx.title}\" (noteId=${ctx.noteId}, ${if (ctx.isDoc) ".doc" else "Note"})\n")
+                                            is MimoAttachedContext.DateRef -> append("- Tanggal: ${ctx.label} (isoDate=${ctx.isoDate}, dayOffset=${ctx.dayOffset})\n")
+                                            is MimoAttachedContext.SkillRef -> append("- Skill [${ctx.label}]: ${ctx.instruction}\n")
                                         }
-                                    )
+                                    }
+                                    append("\n")
                                 }
+                                append(raw.ifEmpty { "Bantu aku sesuai konteks yang dilampirkan." })
                             }
+                            sendMessage(combined)
                         }
-                    }
-
-                    if (isGenerating) {
-                        FilledIconButton(
-                            onClick = {
-                                activeJob?.cancel()
-                                isGenerating = false
-                            },
-                            colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color(0xFFEF4444)),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Stop,
-                                contentDescription = "Hentikan",
-                                tint = Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
+                    },
+                    attachedContexts = attachedContexts,
+                    onAttachContext = { ctx ->
+                        if (attachedContexts.none { it.chipKey == ctx.chipKey }) {
+                            attachedContexts.add(ctx)
                         }
+                    },
+                    onRemoveContext = { key ->
+                        attachedContexts.removeAll { it.chipKey == key }
+                    },
+                    isFloatingPanel = true,
+                    onStop = {
+                        activeJob?.cancel()
+                        isGenerating = false
+                    },
+                    placeholderText = if (isOnCoverPage) {
+                        "Ask Mimo · ketik @ catatan / tanggal"
                     } else {
-                        FilledIconButton(
-                            onClick = { sendMessage(inputText) },
-                            enabled = inputText.isNotBlank(),
-                            colors = IconButtonDefaults.filledIconButtonColors(
-                                containerColor = AccentBlue,
-                                disabledContainerColor = AccentBlue.copy(alpha = 0.35f)
-                            ),
-                            modifier = Modifier.size(42.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Send,
-                                contentDescription = "Kirim",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
+                        "Tanya hal $displayPageNumber · ketik @ catatan / tanggal"
                     }
-                }
+                )
             }
             }
         }

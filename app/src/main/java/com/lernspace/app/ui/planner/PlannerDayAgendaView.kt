@@ -272,18 +272,14 @@ internal fun DayAgendaView(
             .take(3)
     }
 
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // ── Left 8 Cols: 7-Day Strip + Category Filters + Dense Timeline ──────
-        Column(
-            modifier = Modifier
-                .weight(8f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 560.dp
+
+        val agendaPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            Column(
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 // Compact 7-Day Strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -384,10 +380,11 @@ internal fun DayAgendaView(
                                 color = LernspaceTextSecondary
                             )
                             if (conflictingEntryIds.isNotEmpty()) {
+                                val isDark = LocalIsDarkTheme.current
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = Color(0xFFFEE2E2),
-                                    border = BorderStroke(1.dp, Color(0xFFFCA5A5))
+                                    color = if (isDark) Color(0xFFEF4444).copy(alpha = 0.18f) else Color(0xFFFEE2E2),
+                                    border = BorderStroke(1.dp, if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFCA5A5))
                                 ) {
                                     Text(
                                         text = "${conflictingEntryIds.size} Bentrok",
@@ -412,7 +409,7 @@ internal fun DayAgendaView(
                                 val active = viewMode == mode
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = if (active) Color.White else Color.Transparent,
+                                    color = if (active) LernspaceSurfaceCard else Color.Transparent,
                                     shadowElevation = if (active) 1.dp else 0.dp,
                                     modifier = Modifier.clickable { viewMode = mode }
                                 ) {
@@ -449,15 +446,27 @@ internal fun DayAgendaView(
                             }
                         },
                         onDeleteItem = onDeleteItem,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
+                        modifier = if (isCompact) {
+                            Modifier
+                                .fillMaxWidth()
+                                .height(360.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        }
                     )
                 } else if (filteredEntries.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                        modifier = if (isCompact) {
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        },
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -486,9 +495,15 @@ internal fun DayAgendaView(
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                        modifier = if (isCompact) {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 360.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        },
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredEntries, key = { it.entryId }) { entry ->
@@ -554,22 +569,14 @@ internal fun DayAgendaView(
                         }
                     }
                 }
+            }
         }
 
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = LernspaceBorder
-        )
-
-        // ── Right 4 Cols: Target Belajar Hari Ini + Saran Auto-Schedule ───────
-        Column(
-            modifier = Modifier
-                .weight(4f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        val rightPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            Column(
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             // Section 1: Daily Study Target
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -608,9 +615,7 @@ internal fun DayAgendaView(
 
             // Section 2: Smart Auto-Schedule Recommendations
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                modifier = if (isCompact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                     Row(
@@ -633,9 +638,15 @@ internal fun DayAgendaView(
                         )
                     } else {
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
+                            modifier = if (isCompact) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 260.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            },
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(smartRecommendations, key = { it.id }) { task ->
@@ -646,7 +657,7 @@ internal fun DayAgendaView(
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Color.White,
+                                    color = LernspaceSurfaceCard,
                                     border = BorderStroke(1.dp, LernspaceBorder),
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
@@ -703,9 +714,36 @@ internal fun DayAgendaView(
                                         }
                                     }
                                 }
+                                }
                             }
                         }
                     }
+                }
+            }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                agendaPanel(Modifier.fillMaxWidth())
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                rightPanel(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                agendaPanel(Modifier.weight(8f).fillMaxHeight())
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                rightPanel(Modifier.weight(4f).fillMaxHeight())
             }
         }
     }

@@ -159,18 +159,14 @@ internal fun TaskListView(
     var quickDay by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)) }
     val progressRatio = if (totalCount > 0) completedCount.toFloat() / totalCount.toFloat() else 0f
 
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // ── Left 8 Cols: Consolidated Filters + Dense Task List ───────────────
-        Column(
-            modifier = Modifier
-                .weight(8f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 560.dp
+
+        val listPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            Column(
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 // Single Consolidated Filter & Sort Row
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -192,7 +188,7 @@ internal fun TaskListView(
                                 val selected = selectedStatusFilter == key
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
-                                    color = if (selected) Color.White else Color.Transparent,
+                                    color = if (selected) LernspaceSurfaceCard else Color.Transparent,
                                     shadowElevation = if (selected) 1.dp else 0.dp,
                                     modifier = Modifier.clickable { selectedStatusFilter = key }
                                 ) {
@@ -282,9 +278,15 @@ internal fun TaskListView(
                 // Dense Task Rows
                 if (filteredTasks.isEmpty()) {
                     Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                        modifier = if (isCompact) {
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 24.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        },
                         contentAlignment = Alignment.Center
                     ) {
                         Column(
@@ -313,9 +315,15 @@ internal fun TaskListView(
                     }
                 } else {
                     LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
+                        modifier = if (isCompact) {
+                            Modifier
+                                .fillMaxWidth()
+                                .heightIn(max = 380.dp)
+                        } else {
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        },
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(filteredTasks, key = { it.id }) { task ->
@@ -450,22 +458,14 @@ internal fun TaskListView(
                         }
                     }
                 }
+            }
         }
 
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = LernspaceBorder
-        )
-
-        // ── Right 4 Cols: Progress Summary + Inline Quick Add Form ────────────
-        Column(
-            modifier = Modifier
-                .weight(4f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+        val sidebarPanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            Column(
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
             // Section 1: Progress Overview
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -558,8 +558,8 @@ internal fun TaskListView(
                         singleLine = true,
                         shape = RoundedCornerShape(8.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White,
+                            focusedContainerColor = LernspaceSurfaceCard,
+                            unfocusedContainerColor = LernspaceSurfaceCard,
                             focusedBorderColor = AccentBlue,
                             unfocusedBorderColor = LernspaceBorder
                         ),
@@ -572,7 +572,7 @@ internal fun TaskListView(
                                 val selected = quickSubject?.id == s.id
                                 Surface(
                                     shape = RoundedCornerShape(999.dp),
-                                    color = if (selected) s.color else Color.White,
+                                    color = if (selected) s.color else LernspaceSurfaceCard,
                                     border = androidx.compose.foundation.BorderStroke(1.dp, if (selected) s.color else LernspaceBorder),
                                     modifier = Modifier.clickable { quickSubject = s }
                                 ) {
@@ -595,7 +595,7 @@ internal fun TaskListView(
                     ) {
                         Surface(
                             shape = RoundedCornerShape(8.dp),
-                            color = Color.White,
+                            color = LernspaceSurfaceCard,
                             border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
                             modifier = Modifier.weight(1f)
                         ) {
@@ -666,6 +666,33 @@ internal fun TaskListView(
                         Spacer(modifier = Modifier.width(6.dp))
                         Text("Add Task", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
+                }
+            }
+        }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                listPanel(Modifier.fillMaxWidth())
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                sidebarPanel(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                listPanel(Modifier.weight(8f).fillMaxHeight())
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                sidebarPanel(Modifier.weight(4f).fillMaxHeight())
             }
         }
     }
@@ -692,12 +719,14 @@ private fun TaskListItemCard(
     val displayDue = PlannerDateUtils.formatDueDateDisplay(task.dueDate, task.dueDayNumber, todayDate)
     var showStatusMenu by remember { mutableStateOf(false) }
 
+    val isDark = LocalIsDarkTheme.current
+
     Surface(
         shape = RoundedCornerShape(12.dp),
         color = when {
-            isDone -> Color(0xFFF8FAFC)
-            isOverdue -> Color(0xFFFEF2F2).copy(alpha = 0.65f)
-            else -> Color.White
+            isDone -> LernspaceSurfaceLow
+            isOverdue -> if (isDark) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFFFEF2F2).copy(alpha = 0.65f)
+            else -> LernspaceSurfaceCard
         },
         border = androidx.compose.foundation.BorderStroke(
             width = if (isDone) 1.dp else 1.5.dp,
@@ -759,14 +788,14 @@ private fun TaskListItemCard(
                     ) {
                         // Priority Badge
                         val priorityBg = when (task.priority.uppercase()) {
-                            "HIGH" -> Color(0xFFFEE2E2)
-                            "MEDIUM" -> Color(0xFFF1F5F9)
-                            else -> Color(0xFFDBEAFE)
+                            "HIGH" -> if (isDark) Color(0xFFEF4444).copy(alpha = 0.20f) else Color(0xFFFEE2E2)
+                            "MEDIUM" -> LernspaceSurfaceLow
+                            else -> if (isDark) AccentBlue.copy(alpha = 0.20f) else Color(0xFFDBEAFE)
                         }
                         val priorityFg = when (task.priority.uppercase()) {
-                            "HIGH" -> Color(0xFFDC2626)
-                            "MEDIUM" -> Color(0xFF475569)
-                            else -> Color(0xFF2563EB)
+                            "HIGH" -> if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+                            "MEDIUM" -> LernspaceTextSecondary
+                            else -> if (isDark) Color(0xFF93C5FD) else Color(0xFF2563EB)
                         }
 
                         Surface(
@@ -812,14 +841,14 @@ private fun TaskListItemCard(
                                 else -> "To Do"
                             }
                             val statusBg = when (task.status.uppercase()) {
-                                "IN_PROGRESS" -> Color(0xFFDBEAFE)
-                                "COMPLETED" -> Color(0xFFD1FAE5)
-                                "CANCELLED" -> Color(0xFFF1F5F9)
+                                "IN_PROGRESS" -> if (isDark) AccentBlue.copy(alpha = 0.20f) else Color(0xFFDBEAFE)
+                                "COMPLETED" -> if (isDark) Color(0xFF10B981).copy(alpha = 0.20f) else Color(0xFFD1FAE5)
+                                "CANCELLED" -> LernspaceSurfaceLow
                                 else -> LernspaceSurfaceLow
                             }
                             val statusFg = when (task.status.uppercase()) {
-                                "IN_PROGRESS" -> Color(0xFF1D4ED8)
-                                "COMPLETED" -> Color(0xFF059669)
+                                "IN_PROGRESS" -> if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+                                "COMPLETED" -> if (isDark) Color(0xFF6EE7B7) else Color(0xFF059669)
                                 "CANCELLED" -> LernspaceTextSecondary
                                 else -> LernspaceDark
                             }
@@ -864,8 +893,8 @@ private fun TaskListItemCard(
                             color = when {
                                 isDone -> LernspaceSurfaceLow
                                 isOverdue -> Color(0xFFDC2626)
-                                isNearDue -> Color(0xFFFEF2F2)
-                                else -> Color(0xFFEFF6FF)
+                                isNearDue -> if (isDark) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFFFEF2F2)
+                                else -> if (isDark) AccentBlue.copy(alpha = 0.16f) else Color(0xFFEFF6FF)
                             },
                             border = androidx.compose.foundation.BorderStroke(
                                 1.dp,

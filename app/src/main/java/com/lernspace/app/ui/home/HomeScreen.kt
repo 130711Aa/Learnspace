@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -108,7 +109,8 @@ fun HomeScreen(
     }
 
     // Smart Upcoming Schedule Item (ala live timetable)
-    val nextUpSchedule = remember(weeklyClasses.toList(), todayClasses, currentDayOfWeek, currentMinutes) {
+    val monochromeAccent = LernspaceDark
+    val nextUpSchedule = remember(weeklyClasses.toList(), todayClasses, currentDayOfWeek, currentMinutes, monochromeAccent) {
         // 1. Ongoing class right now
         val ongoingToday = todayClasses.firstOrNull { c ->
             val startM = parseTimeToMinutes(c.startTime)
@@ -134,7 +136,7 @@ fun HomeScreen(
                 weeklyClass = upcomingToday,
                 status = ClassTimingStatus.UPCOMING_TODAY,
                 badgeLabel = "${upcomingToday.startTime} · UPCOMING CLASS HARI INI",
-                badgeColor = AccentTeal,
+                badgeColor = monochromeAccent,
                 dayLabel = "Hari Ini ($currentDayName)"
             )
         }
@@ -162,7 +164,7 @@ fun HomeScreen(
                     weeklyClass = nextClass,
                     status = ClassTimingStatus.UPCOMING_NEXT_DAY,
                     badgeLabel = "$targetDayName, ${nextClass.startTime} · JADWAL TERDEKAT",
-                    badgeColor = AccentBlue,
+                    badgeColor = monochromeAccent,
                     dayLabel = relativeLabel
                 )
             }
@@ -206,40 +208,48 @@ fun HomeScreen(
         notes.take(4)
     }
 
-    com.lernspace.app.ui.components.RegisterTopBarActions(com.lernspace.app.navigation.Screen.Home.route, isDark) {
-        OutlinedButton(
-            onClick = {
-                val newScratchpad = AcademicWorkspaceState.createScratchpad()
-                AcademicWorkspaceState.openNoteEditor(newScratchpad)
-            },
-            shape = RoundedCornerShape(8.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-            Spacer(modifier = Modifier.width(5.dp))
-            Text("Quick Note", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-        }
+    com.lernspace.app.ui.components.RegisterTopBarActions(
+        com.lernspace.app.navigation.Screen.Home.route,
+        Pair(isDark, HomeHubState.selectedTab)
+    ) {
+        if (HomeHubState.selectedTab == HomeHubTab.TODAY) {
+            OutlinedButton(
+                onClick = {
+                    val newScratchpad = AcademicWorkspaceState.createScratchpad()
+                    AcademicWorkspaceState.openNoteEditor(newScratchpad)
+                },
+                shape = RoundedCornerShape(8.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_fn_pencil), null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Quick Note", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+            }
 
-        Button(
-            onClick = { showAddTaskDialog = true },
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AccentBlue,
-                contentColor = Color.White
-            ),
-            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-        ) {
-            Icon(painterResource(R.drawable.ic_fn_pencil_ruler), null, modifier = Modifier.size(14.dp))
-            Spacer(modifier = Modifier.width(5.dp))
-            Text("Add Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { showAddTaskDialog = true },
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = LernspaceDark,
+                    contentColor = LernspaceSurfaceCard
+                ),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+            ) {
+                Icon(painterResource(R.drawable.ic_fn_pencil_ruler), null, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(5.dp))
+                Text("Add Task", fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+            }
         }
     }
 
-    // ── 2-Column Editorial & Agenda Layout (60 / 40, No Bento Grid) ─────────
+    // ── Responsive Editorial & Agenda Layout (2-Col on Tablet, 1-Col on Phone) ─
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 560.dp
+
     Column(
         modifier = Modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 16.dp)
     ) {
         // Top Bar: Date & Inline Study Summary Strip
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -251,72 +261,114 @@ fun HomeScreen(
                 color = LernspaceTextSecondary
             )
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                HomeMetricItem(
-                    label = "Mata Kuliah",
-                    value = "${subjects.size} Mapel",
-                    modifier = Modifier.weight(1f)
-                )
-                VerticalDivider(
-                    modifier = Modifier.height(26.dp),
-                    thickness = 1.dp,
-                    color = LernspaceBorder
-                )
-                HomeMetricItem(
-                    label = "Silabus Dikuasai",
-                    value = "$masteredTopicsCount/${topics.size}",
+            if (isCompact) {
+                Column(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 16.dp)
-                )
-                VerticalDivider(
-                    modifier = Modifier.height(26.dp),
-                    thickness = 1.dp,
-                    color = LernspaceBorder
-                )
-                HomeMetricItem(
-                    label = "Tugas Pending",
-                    value = "${pendingTasks.size} Tugas",
+                        .fillMaxWidth()
+                        .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HomeMetricItem(
+                            label = "Mata Kuliah",
+                            value = "${subjects.size} Mapel",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(
+                            modifier = Modifier.height(26.dp),
+                            thickness = 1.dp,
+                            color = LernspaceBorder
+                        )
+                        HomeMetricItem(
+                            label = "Silabus Dikuasai",
+                            value = "$masteredTopicsCount/${topics.size}",
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp)
+                        )
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        HomeMetricItem(
+                            label = "Tugas Pending",
+                            value = "${pendingTasks.size} Tugas",
+                            modifier = Modifier.weight(1f)
+                        )
+                        VerticalDivider(
+                            modifier = Modifier.height(26.dp),
+                            thickness = 1.dp,
+                            color = LernspaceBorder
+                        )
+                        HomeMetricItem(
+                            label = "Total Catatan",
+                            value = "${notes.size} Notes",
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(start = 12.dp)
+                        )
+                    }
+                }
+            } else {
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 16.dp)
-                )
-                VerticalDivider(
-                    modifier = Modifier.height(26.dp),
-                    thickness = 1.dp,
-                    color = LernspaceBorder
-                )
-                HomeMetricItem(
-                    label = "Total Catatan",
-                    value = "${notes.size} Notes",
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = 16.dp)
-                )
+                        .fillMaxWidth()
+                        .background(LernspaceSurfaceLow, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HomeMetricItem(
+                        label = "Mata Kuliah",
+                        value = "${subjects.size} Mapel",
+                        modifier = Modifier.weight(1f)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(26.dp),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
+                    HomeMetricItem(
+                        label = "Silabus Dikuasai",
+                        value = "$masteredTopicsCount/${topics.size}",
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(26.dp),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
+                    HomeMetricItem(
+                        label = "Tugas Pending",
+                        value = "${pendingTasks.size} Tugas",
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp)
+                    )
+                    VerticalDivider(
+                        modifier = Modifier.height(26.dp),
+                        thickness = 1.dp,
+                        color = LernspaceBorder
+                    )
+                    HomeMetricItem(
+                        label = "Total Catatan",
+                        value = "${notes.size} Notes",
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(start = 16.dp)
+                    )
+                }
             }
         }
 
-        // Main 2-Column Editorial Spread (60% Primary Agenda / 40% Workspace & Reference)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            // ── Left Column (~60%): Next Up + Today's Schedule + Urgent Tasks ──
-            LazyColumn(
-                modifier = Modifier
-                    .weight(1.35f)
-                    .fillMaxHeight(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
+        val addLeftColumnItems: LazyListScope.() -> Unit = {
 
         // 2. Next Up Spotlight (Clean Left-Accent Editorial Callout)
         item {
@@ -347,6 +399,7 @@ fun HomeScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
@@ -360,15 +413,21 @@ fun HomeScreen(
                                 text = nextUpSchedule.badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = LernspaceDark
+                                color = LernspaceDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+
+                        Spacer(modifier = Modifier.width(8.dp))
 
                         Text(
                             text = (nextUpClass?.subjectName ?: "LERNSPACE").uppercase(),
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
-                            color = LernspaceTextSecondary
+                            color = LernspaceTextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
 
@@ -399,9 +458,11 @@ fun HomeScreen(
                         )
                     }
 
-                    Row(
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = {
@@ -448,7 +509,7 @@ fun HomeScreen(
                         ) {
                             Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(15.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Buka Catatan Canvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Buka Catatan Canvas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
 
                         OutlinedButton(
@@ -474,7 +535,8 @@ fun HomeScreen(
                                 text = if (nextUpTopic != null) "Lihat di Silabus" else "Lihat di Jadwal Kuliah",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = LernspaceDark
+                                color = LernspaceDark,
+                                maxLines = 1
                             )
                         }
                     }
@@ -652,8 +714,8 @@ fun HomeScreen(
                         if (overdueTasksCount > 0) {
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFFEE2E2),
-                                border = BorderStroke(1.dp, Color(0xFFFCA5A5))
+                                color = if (isDark) Color(0xFFEF4444).copy(alpha = 0.18f) else Color(0xFFFEE2E2),
+                                border = BorderStroke(1.dp, if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFCA5A5))
                             ) {
                                 Text(
                                     text = "$overdueTasksCount Overdue",
@@ -710,8 +772,8 @@ fun HomeScreen(
                                     .fillMaxWidth()
                                     .then(
                                         when {
-                                            task.isCompleted -> Modifier.background(Color(0xFFF8FAFC), RoundedCornerShape(6.dp))
-                                            isOverdue -> Modifier.background(Color(0xFFFEF2F2), RoundedCornerShape(6.dp))
+                                            task.isCompleted -> Modifier.background(LernspaceSurfaceLow, RoundedCornerShape(6.dp))
+                                            isOverdue -> Modifier.background(if (isDark) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFFFEF2F2), RoundedCornerShape(6.dp))
                                             else -> Modifier
                                         }
                                     )
@@ -773,26 +835,34 @@ fun HomeScreen(
                                     } else if (isDueToday) {
                                         Surface(
                                             shape = RoundedCornerShape(4.dp),
-                                            color = AccentTeal.copy(alpha = 0.16f)
+                                            color = LernspaceDark
                                         ) {
                                             Text(
                                                 text = "TODAY",
                                                 fontSize = 8.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = AccentTeal,
+                                                color = LernspaceSurfaceCard,
                                                 modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                             )
                                         }
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(4.dp),
-                                        color = if (task.priority.uppercase() == "HIGH") Color(0xFFFEE2E2) else Color(0xFFFEF3C7)
+                                        color = if (task.priority.uppercase() == "HIGH") {
+                                            if (isDark) Color(0xFFEF4444).copy(alpha = 0.20f) else Color(0xFFFEE2E2)
+                                        } else {
+                                            if (isDark) Color(0xFFF59E0B).copy(alpha = 0.20f) else Color(0xFFFEF3C7)
+                                        }
                                     ) {
                                         Text(
                                             text = task.priority.uppercase(),
                                             fontSize = 9.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = if (task.priority.uppercase() == "HIGH") Color(0xFFDC2626) else Color(0xFFD97706),
+                                            color = if (task.priority.uppercase() == "HIGH") {
+                                                if (isDark) Color(0xFFFCA5A5) else Color(0xFFDC2626)
+                                            } else {
+                                                if (isDark) Color(0xFFFCD34D) else Color(0xFFD97706)
+                                            },
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
                                     }
@@ -806,22 +876,9 @@ fun HomeScreen(
                 }
             }
         }
-            }
+        }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
-
-            // ── Right Column (~40%): Mimo Lab + Recent Notes + Subjects ───────
-            LazyColumn(
-                modifier = Modifier
-                    .weight(0.95f)
-                    .fillMaxHeight(),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
+        val addRightColumnItems: LazyListScope.() -> Unit = {
         // 5. Mimo Lab (Interactive STEM Strip)
         item {
             Row(
@@ -1036,8 +1093,57 @@ fun HomeScreen(
                 }
             }
         }
+        }
+
+        if (isCompact) {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                addLeftColumnItems()
+                addRightColumnItems()
+            }
+        } else {
+            // Main 2-Column Editorial Spread (60% Primary Agenda / 40% Workspace & Reference)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(20.dp)
+            ) {
+                // ── Left Column (~60%): Next Up + Today's Schedule + Urgent Tasks ──
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1.35f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    addLeftColumnItems()
+                }
+
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+
+                // ── Right Column (~40%): Mimo Lab + Recent Notes + Subjects ───────
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .fillMaxHeight(),
+                    contentPadding = PaddingValues(bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(22.dp)
+                ) {
+                    addRightColumnItems()
+                }
             }
         }
+    }
     }
 
     // ── Dialog: Input Tugas & Set Deadline ────────────────────────────────────
@@ -1108,6 +1214,7 @@ private fun HomeSectionHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
+            modifier = Modifier.weight(1f, fill = false),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -1115,7 +1222,10 @@ private fun HomeSectionHeader(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = LernspaceDark
+                color = LernspaceDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
             )
             if (badgeText != null) {
                 Surface(

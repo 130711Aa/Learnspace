@@ -7,6 +7,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -277,37 +278,57 @@ fun QuizScreen() {
         }
     }
 
-    Column(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(LernspaceSurface)
-            .padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
-        // 2-Column Tablet Layout (Config auto-collapses during active quiz for 100% focus)
+        val isCompact = maxWidth < 700.dp
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = if (isCompact) 4.dp else 12.dp, vertical = 8.dp)
+    ) {
+        // Responsive Layout: Full-width single column on Mobile (<700dp), 2-Column on Tablet
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(if (isCompact) 0.dp else 10.dp)
         ) {
             if (showSourcePanel) {
-            // Left Column: Source & Generator Config
+            // Left Column: Source & Generator Config (100% width on Mobile!)
             Column(
                 modifier = Modifier
-                    .weight(0.75f)
+                    .weight(if (isCompact) 1f else 0.75f)
                     .fillMaxHeight()
-                    .padding(vertical = 4.dp)
+                    .padding(horizontal = if (isCompact) 8.dp else 0.dp, vertical = 4.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                    Text(
-                        text = "Sumber Materi",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Sumber Materi",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        if (isCompact && quizQuestions.isNotEmpty()) {
+                            TextButton(onClick = { showSourcePanel = false }) {
+                                Text("Kembali ke Kuis", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                            }
+                        }
+                    }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf(0 to "Catatan", 1 to "Sub-bab", 2 to "Manual / Dokumen").forEach { (idx, label) ->
                             FilterChip(
                                 selected = sourceMode == idx,
@@ -582,7 +603,7 @@ fun QuizScreen() {
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            Icon(Icons.Filled.CloudUpload, null, modifier = Modifier.size(16.dp), tint = AccentBlue)
+                            Icon(Icons.Filled.CloudUpload, null, modifier = Modifier.size(16.dp), tint = LernspaceDark)
                             Text("Simpan ke Bank Soal Cloud", fontSize = 12.sp, fontWeight = FontWeight.Medium, color = LernspaceDark)
                         }
                         com.lernspace.app.ui.components.LernspaceSwitch(
@@ -737,7 +758,12 @@ fun QuizScreen() {
                         if (isGenerating) {
                             CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = LernspaceSurfaceCard)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text(generationStatusText, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                text = generationStatusText,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         } else {
                             Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(8.dp))
@@ -746,17 +772,20 @@ fun QuizScreen() {
                     }
             }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
+            if (!isCompact) {
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+            }
             }
 
-            // Right Column: Interactive Quiz Viewport (Expands to 100% when source panel collapsed)
+            // Right Column: Interactive Quiz Viewport (Hidden on Mobile while editing Source Config so neither is squished!)
+            if (!isCompact || !showSourcePanel) {
             Box(
                 modifier = Modifier
-                    .weight(1.25f)
+                    .weight(if (isCompact) 1f else 1.25f)
                     .fillMaxHeight()
                     .padding(vertical = 4.dp)
             ) {
@@ -765,11 +794,12 @@ fun QuizScreen() {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .padding(horizontal = if (isCompact) 10.dp else 14.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Row(
+                            modifier = Modifier.weight(1f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
@@ -791,10 +821,11 @@ fun QuizScreen() {
                                     text = if (showSourcePanel) "Tutup Sumber" else "Sumber Materi",
                                     fontSize = 11.5.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = LernspaceDark
+                                    color = LernspaceDark,
+                                    maxLines = 1
                                 )
                             }
-                            if (quizQuestions.isNotEmpty() && activeQuizTitle.isNotBlank()) {
+                            if (!isCompact && quizQuestions.isNotEmpty() && activeQuizTitle.isNotBlank()) {
                                 Text(
                                     text = activeQuizTitle,
                                     fontSize = 13.sp,
@@ -826,7 +857,7 @@ fun QuizScreen() {
                             ) {
                                 Icon(Icons.Filled.Refresh, null, tint = LernspaceDark, modifier = Modifier.size(14.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text("Kuis Baru", fontSize = 11.5.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
+                                Text("Kuis Baru", fontSize = 11.5.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             }
                         }
                     }
@@ -863,26 +894,30 @@ fun QuizScreen() {
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(24.dp)
+                                .padding(if (isCompact) 14.dp else 24.dp)
                                 .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                            verticalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 14.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = activeQuizTitle,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Medium,
-                                    color = LernspaceTextSecondary
+                                    color = LernspaceTextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                                 Text(
                                     text = "Soal ${currentIndex + 1} / ${quizQuestions.size}",
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = LernspaceDark
+                                    color = LernspaceDark,
+                                    maxLines = 1
                                 )
                             }
 
@@ -895,21 +930,21 @@ fun QuizScreen() {
 
                             if (!detectedCanonicalSubject.isNullOrBlank()) {
                                 Surface(
-                                    color = AccentBlue.copy(alpha = 0.08f),
+                                    color = LernspaceSurfaceLow,
                                     shape = RoundedCornerShape(8.dp),
-                                    border = BorderStroke(1.dp, AccentBlue.copy(alpha = 0.2f))
+                                    border = BorderStroke(1.dp, LernspaceBorder)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(13.dp), tint = AccentBlue)
+                                        Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(13.dp), tint = LernspaceTextSecondary)
                                         Text(
                                             text = "Taksonomi: $detectedCanonicalSubject › $detectedCanonicalTopic › $detectedCanonicalSubtopic",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Medium,
-                                            color = AccentBlue
+                                            color = LernspaceTextSecondary
                                         )
                                     }
                                 }
@@ -1077,6 +1112,8 @@ fun QuizScreen() {
                 }
                 }
             }
+            }
         }
+    }
     }
 }

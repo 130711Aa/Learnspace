@@ -13,7 +13,9 @@ import com.lernspace.app.core.notifications.ReminderScheduler
 import com.lernspace.app.data.local.LernspaceDatabase
 import kotlinx.coroutines.Dispatchers
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import com.lernspace.app.core.sync.GoogleDriveSyncManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,11 +131,14 @@ internal fun BackupRestoreSection() {
                 fontWeight = FontWeight.Bold
             )
             Text(
-                text = "Simpan seluruh catatan tulisan tangan, jadwal, dokumen, dan pengaturan ke file arsip .lernspace (ZIP) agar data aman saat ganti perangkat.",
+                text = "Sinkronkan catatan secara incremental ke Google Drive pribadi atau simpan cadangan lokal .lernspace (ZIP).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = LernspaceTextSecondary
             )
         }
+
+        // Google Drive Incremental Cloud Sync Card
+        GoogleDriveIncrementalSyncCard(dateTimeFormatter = dateTimeFormatter)
 
         // Status Card
         if (statusMessage != null) {
@@ -964,5 +969,300 @@ internal fun PlannerAndRemindersSection() {
         }
     }
 }
+
+@Composable
+private fun GoogleDriveIncrementalSyncCard(
+    dateTimeFormatter: SimpleDateFormat
+) {
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+
+    LaunchedEffect(Unit) {
+        GoogleDriveSyncManager.init(context)
+    }
+
+    val isConnected = GoogleDriveSyncManager.isConnected
+    val connectedEmail = GoogleDriveSyncManager.connectedEmail
+    val isSyncing = GoogleDriveSyncManager.isSyncing
+    val progressText = GoogleDriveSyncManager.syncProgressText
+    val lastSyncAtMs = GoogleDriveSyncManager.lastSyncAtMs
+    val lastSyncSummary = GoogleDriveSyncManager.lastSyncSummary
+    val lastSyncError = GoogleDriveSyncManager.lastSyncError
+    val syncedNoteCount = GoogleDriveSyncManager.syncedNoteCount
+    val autoSyncEnabled = GoogleDriveSyncManager.autoSyncEnabled
+    val includePdfInSync = GoogleDriveSyncManager.includePdfInSync
+
+    val driveAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            coroutineScope.launch {
+                val parsed = GoogleDriveSyncManager.parseAuthorizationResultFromIntent(context, activityResult.data)
+                parsed.onSuccess { authRes ->
+                    val token = authRes.accessToken
+                    if (!token.isNullOrBlank()) {
+                        GoogleDriveSyncManager.syncNow(context, token)
+                    } else {
+                        Toast.makeText(context, "Token Google Drive tidak ditemukan.", Toast.LENGTH_SHORT).show()
+                    }
+                }.onFailure { err ->
+                    Toast.makeText(context, "Otorisasi dibatalkan: ${err.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    fun startAuthorizeAndSync() {
+        coroutineScope.launch {
+            val authReq = GoogleDriveSyncManager.requestAuthorization(context)
+            authReq.onSuccess { authRes ->
+                if (authRes.hasResolution() && authRes.pendingIntent != null) {
+                    val intentSenderReq = IntentSenderRequest.Builder(authRes.pendingIntent!!.intentSender).build()
+                    driveAuthLauncher.launch(intentSenderReq)
+                } else {
+                    val token = authRes.accessToken
+                    if (!token.isNullOrBlank()) {
+                        GoogleDriveSyncManager.syncNow(context, token)
+                    } else {
+                        Toast.makeText(context, "Gagal mendapatkan token Google Drive.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    "Gagal hubungkan Google Drive: ${err.localizedMessage ?: err.message}",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = LernspaceSurfaceCard,
+        border = BorderStroke(1.dp, LernspaceBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            // Header Row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = LernspaceSurfaceLow,
+                        border = BorderStroke(1.dp, LernspaceBorder),
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.CloudSync,
+                                contentDescription = null,
+                                tint = LernspaceDark,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Google Drive Sync (Incremental)",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceDark
+                        )
+                        Text(
+                            text = if (isConnected && !connectedEmail.isNullOrBlank()) {
+                                connectedEmail
+                            } else if (isConnected) {
+                                "Terhubung ke Google Drive pribadi"
+                            } else {
+                                "Hanya unggah catatan yang berubah ke Drive pribadimu"
+                            },
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(6.dp),
+                    color = if (isConnected) LernspaceDark else LernspaceSurfaceLow,
+                    border = if (isConnected) null else BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Text(
+                        text = if (isConnected) "Terhubung" else "Offline",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isConnected) LernspaceSurfaceCard else LernspaceTextSecondary,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            // Live Progress Bar
+            if (isSyncing) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = LernspaceDark,
+                        trackColor = LernspaceBorder
+                    )
+                    if (!progressText.isNullOrBlank()) {
+                        Text(
+                            text = progressText,
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                }
+            }
+
+            // Last Sync Summary or Error
+            if (!lastSyncError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = AccentRed.copy(alpha = 0.08f),
+                    border = BorderStroke(1.dp, AccentRed.copy(alpha = 0.3f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = lastSyncError,
+                        fontSize = 12.sp,
+                        color = AccentRed,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    )
+                }
+            } else if (lastSyncAtMs > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = LernspaceSurfaceLow,
+                    border = BorderStroke(1.dp, LernspaceBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "Terakhir sinkron: ${dateTimeFormatter.format(Date(lastSyncAtMs))} • $syncedNoteCount catatan di Drive",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark
+                        )
+                        if (!lastSyncSummary.isNullOrBlank()) {
+                            Text(
+                                text = lastSyncSummary,
+                                fontSize = 11.5.sp,
+                                color = LernspaceTextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Action Buttons
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Button(
+                    onClick = { startAuthorizeAndSync() },
+                    enabled = !isSyncing,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = LernspaceDark,
+                        contentColor = LernspaceSurfaceCard
+                    ),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = if (isConnected) Icons.Filled.Sync else Icons.Filled.CloudUpload,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isSyncing) "Menyinkronkan..." else if (isConnected) "Sync Sekarang" else "Hubungkan Google Drive",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (isConnected) {
+                    OutlinedButton(
+                        onClick = { GoogleDriveSyncManager.disconnect(context) },
+                        enabled = !isSyncing,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, LernspaceBorder)
+                    ) {
+                        Text(
+                            text = "Putuskan",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceTextSecondary
+                        )
+                    }
+                }
+            }
+
+            HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.7f))
+
+            // Toggles: Auto-Sync & Include PDF
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Auto-Sync Otomatis", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                    Text(
+                        text = "Sinkronkan catatan yang berubah otomatis di latar belakang",
+                        fontSize = 11.5.sp,
+                        color = LernspaceTextSecondary
+                    )
+                }
+                com.lernspace.app.ui.components.LernspaceSwitch(
+                    checked = autoSyncEnabled,
+                    onCheckedChange = { GoogleDriveSyncManager.setAutoSync(context, it) }
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Sertakan File PDF", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
+                    Text(
+                        text = "Matikan agar hemat kuota; coretan & teks tetap tersinkron",
+                        fontSize = 11.5.sp,
+                        color = LernspaceTextSecondary
+                    )
+                }
+                com.lernspace.app.ui.components.LernspaceSwitch(
+                    checked = includePdfInSync,
+                    onCheckedChange = { GoogleDriveSyncManager.setIncludePdf(context, it) }
+                )
+            }
+        }
+    }
+}
+
 
 

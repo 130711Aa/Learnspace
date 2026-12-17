@@ -1,13 +1,21 @@
 package com.lernspace.app.ui.components
 
+import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.PorterDuff
 import android.graphics.RenderNode
 import android.os.Build
+import android.view.Choreographer
 import android.view.MotionEvent
+import android.view.Surface
+import android.view.SurfaceHolder
+import android.view.SurfaceView
 import android.view.View
 import androidx.annotation.RequiresApi
 import androidx.compose.foundation.Canvas
@@ -21,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.setFrom
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -46,6 +55,7 @@ import androidx.ink.brush.InputToolType
 import androidx.ink.brush.StockBrushes
 import androidx.ink.brush.compose.createWithComposeColor
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
+import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
 import androidx.input.motionprediction.MotionEventPredictor
@@ -61,6 +71,7 @@ import java.util.WeakHashMap
 import java.util.concurrent.Executors
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.hypot
 
 val LocalIsInMultiWindowMode = staticCompositionLocalOf { false }
 
@@ -1516,41 +1527,6 @@ private fun ActiveInkingOverlay(
     panXProvider: () -> Float,
     panYProvider: () -> Float
 ) {
-    val currentScaleProvider by rememberUpdatedState(scaleProvider)
-    val currentPanXProvider by rememberUpdatedState(panXProvider)
-    val currentPanYProvider by rememberUpdatedState(panYProvider)
-
-    val identityComposeMatrix = remember { androidx.compose.ui.graphics.Matrix() }
-    var pointerEventToWorldMatrix by remember {
-        mutableStateOf(
-            computeInverseTransformMatrix(currentScaleProvider(), currentPanXProvider(), currentPanYProvider())
-        )
-    }
-
-    // Debounce 120ms so InProgressStrokes NEVER updates/recomposes mid-pan on 60Hz or 90Hz displays!
-    LaunchedEffect(Unit) {
-        var first = true
-        snapshotFlow {
-            Triple(currentScaleProvider(), currentPanXProvider(), currentPanYProvider())
-        }.collectLatest { (s, px, py) ->
-            if (!first) delay(120L)
-            first = false
-            pointerEventToWorldMatrix = computeInverseTransformMatrix(s, px, py)
-        }
-    }
-
-    val effectiveCurrentBrush = remember(currentBrush, isDarkPaper) {
-        if (isDarkPaper && isDarkInkColor(currentBrush.colorIntArgb)) {
-            Brush.createWithColorIntArgb(
-                family = currentBrush.family,
-                colorIntArgb = 0xFFF8FAFC.toInt(),
-                size = currentBrush.size,
-                epsilon = currentBrush.epsilon
-            )
-        } else {
-            currentBrush
-        }
-    }
     val effectiveGetNextBrush = remember(onGetNextBrush, isDarkPaper) {
         {
             val b = onGetNextBrush()
@@ -1594,7 +1570,7 @@ private fun ActiveInkingOverlay(
 
     key(isInMultiWindowMode) {
         DirectInProgressStrokesView(
-            useHighLatency = isInMultiWindowMode,
+            useHighLatency = false,
             onGetNextBrush = effectiveGetNextBrush,
             isFingerDrawingEnabled = isFingerDrawingEnabled,
             transformGeneration = transformGeneration,
@@ -1603,6 +1579,672 @@ private fun ActiveInkingOverlay(
             panYProvider = panYProvider,
             onStrokesFinished = normalizeAndDispatchFinishedStrokes
         )
+    }
+}
+
+@Composable
+private fun MultiWindowFastInkOverlay(
+    onGetNextBrush: () -> Brush,
+    isFingerDrawingEnabled: Boolean,
+    transformGeneration: Int,
+    scaleProvider: () -> Float,
+    panXProvider: () -> Float,
+    panYProvider: () -> Float,
+    onStrokesFinished: (List<Stroke>) -> Unit
+) {
+    val currentGetNextBrush by rememberUpdatedState(onGetNextBrush)
+    val currentIsFingerDrawing by rememberUpdatedState(isFingerDrawingEnabled)
+    val currentScaleProvider by rememberUpdatedState(scaleProvider)
+    val currentPanXProvider by rememberUpdatedState(panXProvider)
+    val currentPanYProvider by rememberUpdatedState(panYProvider)
+    val currentOnStrokesFinished by rememberUpdatedState(onStrokesFinished)
+
+    var viewRef by remember { mutableStateOf<FastWetInkSurfaceView?>(null) }
+
+    LaunchedEffect(transformGeneration) {
+        viewRef?.cancelActiveStroke()
+    }
+
+    AndroidView(
+        modifier = Modifier.fillMaxSize().graphicsLayer().clipToBounds(),
+        factory = { context ->
+            FastWetInkSurfaceView(context).apply {
+                getNextBrushProvider = { currentGetNextBrush() }
+                isFingerDrawingProvider = { currentIsFingerDrawing }
+                scaleProviderRef = { currentScaleProvider() }
+                panXProviderRef = { currentPanXProvider() }
+                panYProviderRef = { currentPanYProvider() }
+                onStrokeCommitted = { stroke -> currentOnStrokesFinished(listOf(stroke)) }
+                viewRef = this
+            }
+        },
+        onRelease = { view ->
+            view.cancelActiveStroke()
+            if (viewRef === view) {
+                viewRef = null
+            }
+        }
+    )
+}
+
+/**
+ * Dedicated hardware-accelerated `SurfaceView` wet-ink renderer for OS split-screen / multi-window.
+ * Renders directly to its own SurfaceFlinger layer via `holder.lockHardwareCanvas()` + GPU
+ * `canvas.drawLines()` inside `Choreographer.FrameCallback`, completely decoupling active ink from
+ * MainWindow's Compose traversals, RenderThread `SyncStart`, and Skia `SW Path Mask` uploads.
+ */
+private class FastWetInkSurfaceView(context: Context) :
+    SurfaceView(context),
+    SurfaceHolder.Callback,
+    Choreographer.FrameCallback {
+
+    var getNextBrushProvider: (() -> Brush)? = null
+    var isFingerDrawingProvider: (() -> Boolean)? = null
+    var scaleProviderRef: (() -> Float)? = null
+    var panXProviderRef: (() -> Float)? = null
+    var panYProviderRef: (() -> Float)? = null
+    var onStrokeCommitted: ((Stroke) -> Unit)? = null
+
+    private val predictor = MotionEventPredictor.newInstance(this)
+    private var surfaceReady: Boolean = false
+    private var frameCallbackPosted: Boolean = false
+
+    private val activePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+    }
+    private val handoffPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+
+    private var activePointerId: Int = -1
+    private var activeToolType: InputToolType = InputToolType.STYLUS
+    private var activeBrush: Brush? = null
+    private var downEventTimeMs: Long = 0L
+    private var lastElapsedMs: Long = -1L
+    private var activeScale: Float = 1f
+    private var activePanX: Float = 0f
+    private var activePanY: Float = 0f
+    private var activeAlpha: Int = 255
+
+    private var lastScreenX: Float = 0f
+    private var lastScreenY: Float = 0f
+    private var lastMidX: Float = 0f
+    private var lastMidY: Float = 0f
+    private var lastRenderX: Float = 0f
+    private var lastRenderY: Float = 0f
+    private var hasMoved: Boolean = false
+    private var dotRadiusPx: Float = 1f
+    private var activeMinX: Float = 0f
+    private var activeMinY: Float = 0f
+    private var activeMaxX: Float = 0f
+    private var activeMaxY: Float = 0f
+
+    // Screen-space line segments [x0, y0, x1, y1, ...] for GPU drawLines (zero SW Path Mask)
+    private var lineFloatCapacity = 4096
+    private var lineFloatCount = 0
+    private var linePts = FloatArray(lineFloatCapacity)
+
+    private var handoffLinePts = FloatArray(lineFloatCapacity)
+    private var handoffLineCount = 0
+    private var handoffAlpha = 255
+    private var handoffMinX = 0f
+    private var handoffMinY = 0f
+    private var handoffMaxX = 0f
+    private var handoffMaxY = 0f
+    private var handoffGeneration: Int = 0
+    private var handoffIsDot: Boolean = false
+    private var handoffDotX: Float = 0f
+    private var handoffDotY: Float = 0f
+    private var handoffDotRadius: Float = 1f
+
+    // Primitive world-space sample buffers: zero JNI & zero object allocation per ACTION_MOVE
+    private var sampleCapacity = 512
+    private var sampleCount = 0
+    private var sampleX = FloatArray(sampleCapacity)
+    private var sampleY = FloatArray(sampleCapacity)
+    private var sampleTime = LongArray(sampleCapacity)
+    private var samplePressure = FloatArray(sampleCapacity)
+    private var sampleTilt = FloatArray(sampleCapacity)
+    private var sampleOrient = FloatArray(sampleCapacity)
+
+    init {
+        setZOrderOnTop(true)
+        holder.setFormat(PixelFormat.TRANSPARENT)
+        holder.addCallback(this)
+        setWillNotDraw(true)
+    }
+
+    override fun surfaceCreated(holder: SurfaceHolder) {
+        surfaceReady = true
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            runCatching {
+                holder.surface.setFrameRate(
+                    90f,
+                    Surface.FRAME_RATE_COMPATIBILITY_DEFAULT,
+                    Surface.CHANGE_FRAME_RATE_ALWAYS
+                )
+            }
+        }
+        drawFrameToSurface()
+    }
+
+    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        surfaceReady = true
+        drawFrameToSurface()
+    }
+
+    override fun surfaceDestroyed(holder: SurfaceHolder) {
+        surfaceReady = false
+        if (frameCallbackPosted) {
+            Choreographer.getInstance().removeFrameCallback(this)
+            frameCallbackPosted = false
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        cancelActiveStroke()
+    }
+
+    private fun scheduleSurfaceDraw() {
+        if (surfaceReady && !frameCallbackPosted) {
+            frameCallbackPosted = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    override fun doFrame(frameTimeNanos: Long) {
+        frameCallbackPosted = false
+        drawFrameToSurface()
+    }
+
+    private fun isAllowedTool(toolType: Int, buttonState: Int): Boolean {
+        if (toolType == MotionEvent.TOOL_TYPE_ERASER) return false
+        if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+            val secondaryMask = MotionEvent.BUTTON_SECONDARY or MotionEvent.BUTTON_STYLUS_PRIMARY
+            return (buttonState and secondaryMask) == 0
+        }
+        return (isFingerDrawingProvider?.invoke() == true) && toolType == MotionEvent.TOOL_TYPE_FINGER
+    }
+
+    fun cancelActiveStroke() {
+        handoffGeneration++
+        activePointerId = -1
+        activeBrush = null
+        lineFloatCount = 0
+        handoffLineCount = 0
+        handoffIsDot = false
+        sampleCount = 0
+        hasMoved = false
+        lastElapsedMs = -1L
+        if (surfaceReady) {
+            drawFrameToSurface()
+        }
+    }
+
+    override fun onTouchEvent(event: MotionEvent): Boolean {
+        val actionMasked = event.actionMasked
+        val actionIndex = event.actionIndex
+
+        when (actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (activePointerId != -1) return false
+                val toolType = event.getToolType(actionIndex)
+                if (!isAllowedTool(toolType, event.buttonState)) {
+                    return false
+                }
+
+                val brush = getNextBrushProvider?.invoke() ?: return false
+                val scale = (scaleProviderRef?.invoke() ?: 1f).coerceAtLeast(0.05f)
+                val panX = panXProviderRef?.invoke() ?: 0f
+                val panY = panYProviderRef?.invoke() ?: 0f
+
+                handoffGeneration++
+                handoffLineCount = 0
+                handoffIsDot = false
+
+                activePointerId = event.getPointerId(actionIndex)
+                activeToolType = if (toolType == MotionEvent.TOOL_TYPE_STYLUS) {
+                    InputToolType.STYLUS
+                } else {
+                    InputToolType.TOUCH
+                }
+                activeBrush = brush
+                activeScale = scale
+                activePanX = panX
+                activePanY = panY
+                downEventTimeMs = event.eventTime
+                lastElapsedMs = -1L
+                sampleCount = 0
+                lineFloatCount = 0
+                hasMoved = false
+
+                val argb = brush.colorIntArgb
+                activeAlpha = android.graphics.Color.alpha(argb)
+                val opaqueColor = argb or 0xFF000000.toInt()
+                val isHighlighter = activeAlpha < 250
+                val cap = if (isHighlighter) Paint.Cap.SQUARE else Paint.Cap.ROUND
+                val strokeWidthPx = (brush.size * scale).coerceAtLeast(1.2f)
+
+                activePaint.color = if (isHighlighter) opaqueColor else argb
+                activePaint.strokeCap = cap
+                activePaint.strokeWidth = strokeWidthPx
+                dotFillPaint.color = argb
+                dotRadiusPx = (strokeWidthPx * 0.5f).coerceAtLeast(0.8f)
+
+                val sx = event.getX(actionIndex)
+                val sy = event.getY(actionIndex)
+                lastScreenX = sx
+                lastScreenY = sy
+                lastMidX = sx
+                lastMidY = sy
+                lastRenderX = sx
+                lastRenderY = sy
+                activeMinX = sx
+                activeMinY = sy
+                activeMaxX = sx
+                activeMaxY = sy
+
+                predictor.record(event)
+                recordPrimitiveSample(
+                    sx = sx,
+                    sy = sy,
+                    eventTimeMs = event.eventTime,
+                    rawPressure = event.getPressure(actionIndex),
+                    rawTilt = event.getAxisValue(MotionEvent.AXIS_TILT, actionIndex),
+                    rawOrientation = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, actionIndex)
+                )
+                drawFrameToSurface()
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                if (activePointerId == -1) return false
+                val pIdx = event.findPointerIndex(activePointerId)
+                if (pIdx < 0) return false
+
+                predictor.record(event)
+                val historySize = event.historySize
+                for (h in 0 until historySize) {
+                    appendSegmentAndSample(
+                        sx = event.getHistoricalX(pIdx, h),
+                        sy = event.getHistoricalY(pIdx, h),
+                        eventTimeMs = event.getHistoricalEventTime(h),
+                        rawPressure = event.getHistoricalPressure(pIdx, h),
+                        rawTilt = event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, pIdx, h),
+                        rawOrientation = event.getHistoricalAxisValue(MotionEvent.AXIS_ORIENTATION, pIdx, h)
+                    )
+                }
+
+                appendSegmentAndSample(
+                    sx = event.getX(pIdx),
+                    sy = event.getY(pIdx),
+                    eventTimeMs = event.eventTime,
+                    rawPressure = event.getPressure(pIdx),
+                    rawTilt = event.getAxisValue(MotionEvent.AXIS_TILT, pIdx),
+                    rawOrientation = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pIdx)
+                )
+
+                scheduleSurfaceDraw()
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                if (activePointerId == -1) return false
+                val pointerId = event.getPointerId(actionIndex)
+                if (pointerId != activePointerId) return false
+
+                val pIdx = event.findPointerIndex(activePointerId)
+                if (pIdx >= 0) {
+                    predictor.record(event)
+                    appendSegmentAndSample(
+                        sx = event.getX(pIdx),
+                        sy = event.getY(pIdx),
+                        eventTimeMs = event.eventTime,
+                        rawPressure = event.getPressure(pIdx),
+                        rawTilt = event.getAxisValue(MotionEvent.AXIS_TILT, pIdx),
+                        rawOrientation = event.getAxisValue(MotionEvent.AXIS_ORIENTATION, pIdx)
+                    )
+                }
+                commitStrokeWithHandoff()
+                return true
+            }
+
+            MotionEvent.ACTION_CANCEL -> {
+                if (activePointerId != -1) {
+                    cancelActiveStroke()
+                    return true
+                }
+                return false
+            }
+
+            else -> return false
+        }
+    }
+
+    private fun pushLineSegment(x0: Float, y0: Float, x1: Float, y1: Float) {
+        if (lineFloatCount + 4 > lineFloatCapacity) {
+            lineFloatCapacity *= 2
+            linePts = linePts.copyOf(lineFloatCapacity)
+        }
+        val i = lineFloatCount
+        linePts[i] = x0
+        linePts[i + 1] = y0
+        linePts[i + 2] = x1
+        linePts[i + 3] = y1
+        lineFloatCount = i + 4
+        if (x1 < activeMinX) activeMinX = x1
+        if (x1 > activeMaxX) activeMaxX = x1
+        if (y1 < activeMinY) activeMinY = y1
+        if (y1 > activeMaxY) activeMaxY = y1
+    }
+
+    private fun appendSegmentAndSample(
+        sx: Float,
+        sy: Float,
+        eventTimeMs: Long,
+        rawPressure: Float,
+        rawTilt: Float,
+        rawOrientation: Float
+    ) {
+        if (!sx.isFinite() || !sy.isFinite()) return
+        val dist = hypot(sx - lastScreenX, sy - lastScreenY)
+        if (dist >= 0.4f) {
+            hasMoved = true
+            val midX = (lastScreenX + sx) * 0.5f
+            val midY = (lastScreenY + sy) * 0.5f
+            val segSpan = hypot(midX - lastRenderX, midY - lastRenderY)
+            if (segSpan > 7f) {
+                // Evaluate quadratic midpoint so fast curves remain silky smooth with drawLines
+                val qx = 0.25f * lastRenderX + 0.5f * lastScreenX + 0.25f * midX
+                val qy = 0.25f * lastRenderY + 0.5f * lastScreenY + 0.25f * midY
+                pushLineSegment(lastRenderX, lastRenderY, qx, qy)
+                pushLineSegment(qx, qy, midX, midY)
+            } else {
+                pushLineSegment(lastRenderX, lastRenderY, midX, midY)
+            }
+            lastRenderX = midX
+            lastRenderY = midY
+            lastScreenX = sx
+            lastScreenY = sy
+            lastMidX = midX
+            lastMidY = midY
+        }
+        recordPrimitiveSample(sx, sy, eventTimeMs, rawPressure, rawTilt, rawOrientation)
+    }
+
+    private fun recordPrimitiveSample(
+        sx: Float,
+        sy: Float,
+        eventTimeMs: Long,
+        rawPressure: Float,
+        rawTilt: Float,
+        rawOrientation: Float
+    ) {
+        val wx = (sx - activePanX) / activeScale
+        val wy = (sy - activePanY) / activeScale
+        if (!wx.isFinite() || !wy.isFinite()) return
+
+        val rawDt = (eventTimeMs - downEventTimeMs).coerceAtLeast(0L)
+        val safeTime = if (rawDt <= lastElapsedMs) lastElapsedMs + 1L else rawDt
+        lastElapsedMs = safeTime
+
+        val isStylus = activeToolType == InputToolType.STYLUS
+        val pressure = if (isStylus) {
+            rawPressure.takeIf { it.isFinite() && it >= 0f }?.coerceIn(0f, 1f) ?: StrokeInput.NO_PRESSURE
+        } else {
+            StrokeInput.NO_PRESSURE
+        }
+        val tilt = if (isStylus) {
+            rawTilt.takeIf { it.isFinite() && it > 0f }?.coerceIn(0f, (Math.PI / 2.0).toFloat())
+                ?: StrokeInput.NO_TILT
+        } else {
+            StrokeInput.NO_TILT
+        }
+        val orientation = if (tilt != StrokeInput.NO_TILT && rawOrientation.isFinite()) {
+            val twoPi = (Math.PI * 2.0).toFloat()
+            ((rawOrientation % twoPi) + twoPi) % twoPi
+        } else {
+            StrokeInput.NO_ORIENTATION
+        }
+
+        if (sampleCount >= sampleCapacity) {
+            val nextCap = sampleCapacity * 2
+            sampleX = sampleX.copyOf(nextCap)
+            sampleY = sampleY.copyOf(nextCap)
+            sampleTime = sampleTime.copyOf(nextCap)
+            samplePressure = samplePressure.copyOf(nextCap)
+            sampleTilt = sampleTilt.copyOf(nextCap)
+            sampleOrient = sampleOrient.copyOf(nextCap)
+            sampleCapacity = nextCap
+        }
+
+        val idx = sampleCount++
+        sampleX[idx] = wx
+        sampleY[idx] = wy
+        sampleTime[idx] = safeTime
+        samplePressure[idx] = pressure
+        sampleTilt[idx] = tilt
+        sampleOrient[idx] = orientation
+    }
+
+    private fun computeClampedPrediction(): Pair<Float, Float>? {
+        if (!hasMoved || activePointerId == -1) return null
+        val predicted = predictor.predict() ?: return null
+        return try {
+            val pIdx = predicted.findPointerIndex(activePointerId)
+            if (pIdx < 0) return null
+            val px = predicted.getX(pIdx)
+            val py = predicted.getY(pIdx)
+            if (!px.isFinite() || !py.isFinite()) return null
+
+            val dx = px - lastScreenX
+            val dy = py - lastScreenY
+            val dist = hypot(dx, dy)
+            val maxLookahead = maxOf(22f, activePaint.strokeWidth * 3.5f)
+            if (dist < 1f) return null
+
+            val scaleFactor = if (dist > maxLookahead) maxLookahead / dist else 1f
+            (lastScreenX + dx * scaleFactor) to (lastScreenY + dy * scaleFactor)
+        } finally {
+            predicted.recycle()
+        }
+    }
+
+    private fun commitStrokeWithHandoff() {
+        val brush = activeBrush
+        if (brush != null) {
+            if (!hasMoved && sampleCount == 1) {
+                val wx = ((lastScreenX + 0.15f) - activePanX) / activeScale
+                val wy = ((lastScreenY + 0.15f) - activePanY) / activeScale
+                val safeTime = (lastElapsedMs + 1L).coerceAtLeast(1L)
+                if (wx.isFinite() && wy.isFinite()) {
+                    if (sampleCount >= sampleCapacity) {
+                        val nextCap = sampleCapacity * 2
+                        sampleX = sampleX.copyOf(nextCap)
+                        sampleY = sampleY.copyOf(nextCap)
+                        sampleTime = sampleTime.copyOf(nextCap)
+                        samplePressure = samplePressure.copyOf(nextCap)
+                        sampleTilt = sampleTilt.copyOf(nextCap)
+                        sampleOrient = sampleOrient.copyOf(nextCap)
+                        sampleCapacity = nextCap
+                    }
+                    val idx = sampleCount++
+                    sampleX[idx] = wx
+                    sampleY[idx] = wy
+                    sampleTime[idx] = safeTime
+                    samplePressure[idx] = StrokeInput.NO_PRESSURE
+                    sampleTilt[idx] = StrokeInput.NO_TILT
+                    sampleOrient[idx] = StrokeInput.NO_ORIENTATION
+                }
+            }
+
+            if (hasMoved) {
+                pushLineSegment(lastRenderX, lastRenderY, lastScreenX, lastScreenY)
+            }
+
+            val batch = MutableStrokeInputBatch()
+            for (i in 0 until sampleCount) {
+                batch.add(
+                    type = activeToolType,
+                    x = sampleX[i],
+                    y = sampleY[i],
+                    elapsedTimeMillis = sampleTime[i],
+                    pressure = samplePressure[i],
+                    tiltRadians = sampleTilt[i],
+                    orientationRadians = sampleOrient[i]
+                )
+            }
+            val committed = runCatching { Stroke(brush, batch) }.getOrNull()
+
+            if (handoffLinePts.size < lineFloatCount) {
+                handoffLinePts = FloatArray(lineFloatCount)
+            }
+            if (lineFloatCount > 0) {
+                System.arraycopy(linePts, 0, handoffLinePts, 0, lineFloatCount)
+            }
+            handoffLineCount = lineFloatCount
+            handoffPaint.set(activePaint)
+            handoffAlpha = activeAlpha
+            handoffMinX = activeMinX
+            handoffMinY = activeMinY
+            handoffMaxX = activeMaxX
+            handoffMaxY = activeMaxY
+            handoffIsDot = !hasMoved
+            handoffDotX = lastScreenX
+            handoffDotY = lastScreenY
+            handoffDotRadius = dotRadiusPx
+            val gen = ++handoffGeneration
+
+            activePointerId = -1
+            activeBrush = null
+            lineFloatCount = 0
+            sampleCount = 0
+            hasMoved = false
+            lastElapsedMs = -1L
+
+            if (committed != null) {
+                onStrokeCommitted?.invoke(committed)
+            }
+
+            drawFrameToSurface()
+            // Wait 2 MainWindow VSync frames so Layer 1 renders the committed stroke before clearing
+            postOnAnimation {
+                if (handoffGeneration == gen && activePointerId == -1) {
+                    postOnAnimation {
+                        if (handoffGeneration == gen && activePointerId == -1) {
+                            handoffLineCount = 0
+                            handoffIsDot = false
+                            drawFrameToSurface()
+                        }
+                    }
+                }
+            }
+        } else {
+            cancelActiveStroke()
+        }
+    }
+
+    private fun drawLinesWithAlpha(
+        canvas: AndroidCanvas,
+        pts: FloatArray,
+        floatCount: Int,
+        paint: Paint,
+        alpha: Int,
+        minX: Float,
+        minY: Float,
+        maxX: Float,
+        maxY: Float,
+        predX: Float?,
+        predY: Float?,
+        tailX: Float,
+        tailY: Float
+    ) {
+        val pad = paint.strokeWidth + 8f
+        val needsLayer = alpha < 250
+        if (needsLayer) {
+            val l = minOf(minX, predX ?: minX) - pad
+            val t = minOf(minY, predY ?: minY) - pad
+            val r = maxOf(maxX, predX ?: maxX) + pad
+            val b = maxOf(maxY, predY ?: maxY) + pad
+            canvas.saveLayerAlpha(l, t, r, b, alpha)
+        }
+        if (floatCount >= 4) {
+            canvas.drawLines(pts, 0, floatCount, paint)
+        }
+        if (predX != null && predY != null) {
+            canvas.drawLine(tailX, tailY, predX, predY, paint)
+        }
+        if (needsLayer) {
+            canvas.restore()
+        }
+    }
+
+    private fun drawFrameToSurface() {
+        if (!surfaceReady) return
+        val canvas = runCatching { holder.lockHardwareCanvas() }.getOrNull() ?: return
+        try {
+            canvas.drawColor(0, PorterDuff.Mode.CLEAR)
+
+            if (handoffIsDot) {
+                dotFillPaint.color = if (handoffAlpha < 250) {
+                    (handoffPaint.color and 0x00FFFFFF) or (handoffAlpha shl 24)
+                } else {
+                    handoffPaint.color
+                }
+                canvas.drawCircle(handoffDotX, handoffDotY, handoffDotRadius, dotFillPaint)
+            } else if (handoffLineCount >= 4) {
+                drawLinesWithAlpha(
+                    canvas = canvas,
+                    pts = handoffLinePts,
+                    floatCount = handoffLineCount,
+                    paint = handoffPaint,
+                    alpha = handoffAlpha,
+                    minX = handoffMinX,
+                    minY = handoffMinY,
+                    maxX = handoffMaxX,
+                    maxY = handoffMaxY,
+                    predX = null,
+                    predY = null,
+                    tailX = 0f,
+                    tailY = 0f
+                )
+            }
+
+            if (activePointerId != -1) {
+                if (!hasMoved) {
+                    canvas.drawCircle(lastScreenX, lastScreenY, dotRadiusPx, dotFillPaint)
+                } else {
+                    val pred = computeClampedPrediction()
+                    if (lineFloatCount >= 4 || pred != null) {
+                        drawLinesWithAlpha(
+                            canvas = canvas,
+                            pts = linePts,
+                            floatCount = lineFloatCount,
+                            paint = activePaint,
+                            alpha = activeAlpha,
+                            minX = activeMinX,
+                            minY = activeMinY,
+                            maxX = activeMaxX,
+                            maxY = activeMaxY,
+                            predX = pred?.first,
+                            predY = pred?.second,
+                            tailX = lastRenderX,
+                            tailY = lastRenderY
+                        )
+                    }
+                }
+            }
+        } finally {
+            runCatching { holder.unlockCanvasAndPost(canvas) }
+        }
     }
 }
 
@@ -1639,7 +2281,7 @@ private fun DirectInProgressStrokesView(
     }
 
     AndroidView(
-        modifier = Modifier.fillMaxSize().clipToBounds(),
+        modifier = Modifier.fillMaxSize().graphicsLayer().clipToBounds(),
         factory = { context ->
             val view = InProgressStrokesView(context).apply {
                 @Suppress("DEPRECATION", "RestrictedApi")

@@ -29,6 +29,7 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -70,18 +71,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
@@ -89,6 +95,9 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke as DrawStroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
@@ -102,6 +111,7 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -115,6 +125,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
@@ -416,8 +427,7 @@ fun NoteEditorScreen(
 
     fun handleCloseSplit() {
         stopActiveAudioSession()
-        secondaryState?.saveActivePageData(immediate = true)
-        secondaryNote?.let { AcademicDatabaseManager.persistNote(it, immediate = true) }
+        secondaryState?.saveActivePageData(immediate = false, skipThumbnail = true)
         tabSecondaryNotes.remove(currentTabNote.id)
         tabSwapped.remove(currentTabNote.id)
         activeNoteId = primaryState.note.id
@@ -439,13 +449,19 @@ fun NoteEditorScreen(
     var aiSplitRatio by remember { mutableFloatStateOf(0.40f) }
     var isDraggingAiSplit by remember { mutableStateOf(false) }
     var isAiPanelExpanded by remember { mutableStateOf(false) }
+    var isAiPanelOnLeft by remember { mutableStateOf(false) }
     var showHandbookWindow by remember { mutableStateOf(false) }
     var pendingAiAction by remember { mutableStateOf<AiQuickAction?>(null) }
     var pendingMimoImagePrompt by remember { mutableStateOf<PendingMimoImagePrompt?>(null) }
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     var isPageSidebarOpen by remember { mutableStateOf(false) }
+    var pageSidebarWidthDp by remember { mutableStateOf(168.dp) }
+    var isDraggingPageSidebar by remember { mutableStateOf(false) }
     var isActiveToolBarOnRight by remember { mutableStateOf(false) }
     var isActiveToolBarOnBottom by remember { mutableStateOf(false) }
+    var activeToolDockPosition by remember {
+        mutableStateOf(com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.TOP)
+    }
     var editorRootWindowPos by remember { mutableStateOf(Offset.Zero) }
     var editorRootSize by remember { mutableStateOf(IntSize.Zero) }
     var draggedTabNote by remember { mutableStateOf<NoteUiModel?>(null) }
@@ -805,8 +821,8 @@ fun NoteEditorScreen(
                     InteractiveModuleElement(
                         x = maxOf(40f, screenCenterX),
                         y = maxOf(80f, screenCenterY),
-                        width = if (isYt) 800f else 540f,
-                        height = if (isYt) 450f else 210f,
+                        width = if (isYt) 800f else 660f,
+                        height = if (isYt) 450f else 420f,
                         moduleType = InteractiveModuleType.EMBEDDED_LINK,
                         equation = url,
                         title = title,
@@ -838,6 +854,8 @@ fun NoteEditorScreen(
                         isVisible = showBrowserPanel,
                         isExpanded = isAiPanelExpanded,
                         onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                        isDockedLeft = isAiPanelOnLeft,
+                        onToggleDockSide = { isAiPanelOnLeft = !isAiPanelOnLeft },
                         onClose = {
                             isAiPanelExpanded = false
                             showBrowserPanel = false
@@ -885,24 +903,10 @@ fun NoteEditorScreen(
                         onOpenNoteInSplit = { targetNote ->
                             isAiPanelExpanded = false
                             showSecondBrainPanel = false
-                            isLoadingSplitNote = true
-                            coroutineScope.launch {
-                                try {
-                                    primaryState.saveActivePageData()
-                                    val pages = withContext(Dispatchers.IO) {
-                                        AcademicDatabaseManager.loadPagesForNote(targetNote.id)
-                                    }
-                                    if (pages != null && pages.isNotEmpty()) {
-                                        targetNote.pages.clear()
-                                        targetNote.pages.addAll(pages)
-                                    }
-                                    tabSecondaryNotes[currentTabNote.id] = targetNote
-                                    tabSwapped[currentTabNote.id] = false
-                                    activeNoteId = targetNote.id
-                                } finally {
-                                    isLoadingSplitNote = false
-                                }
-                            }
+                            primaryState.saveActivePageData(immediate = false)
+                            tabSecondaryNotes[currentTabNote.id] = targetNote
+                            tabSwapped[currentTabNote.id] = false
+                            activeNoteId = targetNote.id
                         },
                         onSynthesizeClusterWithAi = {
                             if (secondaryNote != null) handleCloseSplit()
@@ -929,6 +933,8 @@ fun NoteEditorScreen(
                         canvasTypeTitle = activeState.canvasType.title,
                         isExpanded = isAiPanelExpanded,
                         onToggleExpand = { isAiPanelExpanded = !isAiPanelExpanded },
+                        isDockedLeft = isAiPanelOnLeft,
+                        onToggleDockSide = { isAiPanelOnLeft = !isAiPanelOnLeft },
                         onClose = {
                             isAiPanelExpanded = false
                             showAiAssistantPanel = false
@@ -1127,6 +1133,47 @@ fun NoteEditorScreen(
                 },
                 isAiAssistantOpen = showAiAssistantPanel,
                 isSecondBrainOpen = showSecondBrainPanel,
+                onPartialScreenshot = {
+                    com.lernspace.app.ui.components.PartialScreenshotState.startCapture(
+                        context = context,
+                        onDirectPaste = { croppedBmp ->
+                            coroutineScope.launch(Dispatchers.IO) {
+                                try {
+                                    val imageId = UUID.randomUUID().toString()
+                                    val baos = ByteArrayOutputStream()
+                                    croppedBmp.compress(Bitmap.CompressFormat.PNG, 100, baos)
+                                    val persisted = NoteStorageManager.saveImageBytesToInternal(
+                                        context,
+                                        baos.toByteArray(),
+                                        imageId
+                                    ) ?: croppedBmp
+                                    withContext(Dispatchers.Main) {
+                                        activeState.deselectAll()
+                                        activeState.pushUndoSnapshot()
+                                        val aspect = persisted.height.toFloat() / persisted.width.coerceAtLeast(1).toFloat()
+                                        val baseWidth = persisted.width.toFloat().coerceIn(220f, 560f)
+                                        val baseHeight = (baseWidth * aspect).coerceIn(100f, 760f)
+                                        val spawnX = ((-activeState.panX + 260f) / activeState.scale).coerceAtLeast(40f)
+                                        val spawnY = ((-activeState.panY + 200f) / activeState.scale).coerceAtLeast(60f)
+                                        activeState.imageElements.add(
+                                            ImageElement(
+                                                id = imageId,
+                                                x = spawnX,
+                                                y = spawnY,
+                                                width = baseWidth,
+                                                height = baseHeight,
+                                                bitmap = persisted.asImageBitmap(),
+                                                isSelected = true
+                                            )
+                                        )
+                                        AppSettingsManager.updateActiveTool(NoteTool.IMAGE)
+                                        activeState.saveActivePageData(immediate = true)
+                                    }
+                                } catch (_: Exception) {}
+                            }
+                        }
+                    )
+                },
                 onOpenSecondBrain = {
                     if (showSecondBrainPanel) {
                         isAiPanelExpanded = false
@@ -1314,8 +1361,10 @@ fun NoteEditorScreen(
                     canRedo = activeState.canRedo,
                     onRedo = { activeState.redo() },
                     isPageSidebarOpen = isPageSidebarOpen,
+                    pageSidebarWidthDp = pageSidebarWidthDp,
                     onRightDockOccupiedChange = { isActiveToolBarOnRight = it },
                     onBottomDockOccupiedChange = { isActiveToolBarOnBottom = it },
+                    onDockPositionChange = { activeToolDockPosition = it },
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(top = topBarBottomDp)
@@ -1324,401 +1373,374 @@ fun NoteEditorScreen(
             }
         }
 
-        // ── 1. CANVASES: Full Screen, AI Split Screen, or Dual-Note Split View ──
-        if (secondaryNote == null || rightState == null) {
-            // SINGLE NOTE MODE (Full Width or Docked Resizable AI Split Screen)
-            val renderPrimaryPane: @Composable (Modifier) -> Unit = { paneModifier ->
-                Box(modifier = paneModifier) {
-                    key(primaryState.note.id) {
-                        if (primaryState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                            DocumentEditorViewport(
-                                title = primaryState.noteTitle,
-                                onTitleChange = { newTitle ->
-                                    primaryState.noteTitle = newTitle
-                                    primaryState.note.title = newTitle
-                                    AcademicDatabaseManager.persistNote(primaryState.note)
-                                },
-                                subject = primaryState.subject,
-                                content = primaryState.documentContent,
-                                onContentChange = { newContent ->
-                                    primaryState.updateDocumentContent(newContent)
-                                },
-                                isDarkTheme = primaryState.isDarkPaper,
-                                isReadOnlyMode = isReadOnlyMode,
-                                isActive = true,
-                                onRegisterToolbar = { activeDocToolbar = it },
-                                onTriggerCheatSheet = {
-                                    showAiAssistantPanel = true
-                                    pendingAiAction = AiQuickAction.CHEAT_SHEET
-                                },
-                                onTriggerSummary = {
-                                    showAiAssistantPanel = true
-                                    pendingAiAction = AiQuickAction.SUMMARIZE
-                                },
-                                onExportPdf = { handleExportPdf() },
-                                onOpenGraph = {
-                                    activeNoteId = primaryState.note.id
-                                    showInteractiveGraphDialog = true
-                                    interactiveGraphFunction = ""
-                                },
-                                onRegisterInsertImage = { handler ->
-                                    primaryState.onInsertImageToDocument = handler
-                                },
-                                onRegisterExportPdf = { handler ->
-                                    primaryState.onExportDocumentPdf = handler
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .padding(top = topBarBottomDp)
-                            )
-                        } else {
-                            NotePaneViewport(
-                                state = primaryState,
-                                isActive = true,
-                                activeTool = activeTool,
-                                currentBrush = currentBrush,
-                                selectedColor = activeColor,
-                                selectedThickness = activeThickness,
-                                selectedShapeType = selectedShapeType,
-                                isPageSidebarOpen = isPageSidebarOpen,
-                                onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
-                                isRightToolBarOccupied = effectiveToolBarOnRight,
-                                zoomBoxToggleCount = zoomBoxToggleCount,
-                                isReadOnlyMode = isReadOnlyMode,
-                                onActivate = { activeNoteId = primaryState.note.id },
-                                onOpenGraph = { eq ->
-                                    interactiveGraphFunction = eq
-                                    showInteractiveGraphDialog = true
-                                },
-                                onOpen3DLab = { eq ->
-                                    math3DInitialEquation = eq
-                                    showMath3DDialog = true
-                                },
-                                onOpenInBrowser = openUrlInStudyBrowser,
-                                rulerState = rulerState,
-                                onUpdateRulerState = { rulerState = it },
-                                onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
-                                audioRecordingElapsedMsProvider = { audioController.currentRecordingElapsedMs },
-                                isAudioSyncTapMode = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
-                                isAudioPlaybackHighlightActive = showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
-                                audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
-                                onSeekAudioToTimestamp = { tsMs ->
-                                    audioController.seekAndPlay(tsMs.toInt())
-                                },
-                                onSendLassoToMimo = { req ->
-                                    activeNoteId = primaryState.note.id
-                                    pendingMimoImagePrompt = req
-                                    showAiAssistantPanel = true
-                                    bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
-                                },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .clipToBounds()
-                            )
-                        }
-                    }
+        // ── 1. CANVASES: Unified Tree for Full Screen, AI Split Screen, and Dual-Note Split View ──
+        val isDualSplit = secondaryNote != null && rightState != null
+        val isAiDocked = !isDualSplit && showAnimatedDockedSplit
+
+        val renderNotePane: @Composable (NotePaneState, Boolean, Dp) -> Unit = { paneState, isRightmostPane, extraPageNavEndDp ->
+            key(paneState.note.id) {
+                val isPaneActive = !isDualSplit || activeNoteId == paneState.note.id
+                if (paneState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
+                    DocumentEditorViewport(
+                        title = paneState.noteTitle,
+                        onTitleChange = { newTitle ->
+                            paneState.noteTitle = newTitle
+                            paneState.note.title = newTitle
+                            AcademicDatabaseManager.persistNote(paneState.note)
+                        },
+                        subject = paneState.subject,
+                        content = paneState.documentContent,
+                        onContentChange = { newContent ->
+                            paneState.updateDocumentContent(newContent)
+                        },
+                        isDarkTheme = paneState.isDarkPaper,
+                        isReadOnlyMode = isReadOnlyMode,
+                        isActive = isPaneActive,
+                        onRegisterToolbar = { activeDocToolbar = it },
+                        onTriggerCheatSheet = {
+                            showAiAssistantPanel = true
+                            pendingAiAction = AiQuickAction.CHEAT_SHEET
+                        },
+                        onTriggerSummary = {
+                            showAiAssistantPanel = true
+                            pendingAiAction = AiQuickAction.SUMMARIZE
+                        },
+                        onExportPdf = { handleExportPdf() },
+                        onOpenGraph = {
+                            activeNoteId = paneState.note.id
+                            showInteractiveGraphDialog = true
+                            interactiveGraphFunction = ""
+                        },
+                        onRegisterInsertImage = { handler ->
+                            paneState.onInsertImageToDocument = handler
+                        },
+                        onRegisterExportPdf = { handler ->
+                            paneState.onExportDocumentPdf = handler
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = topBarBottomDp)
+                    )
+                } else {
+                    NotePaneViewport(
+                        state = paneState,
+                        isActive = isPaneActive,
+                        activeTool = activeTool,
+                        currentBrush = currentBrush,
+                        selectedColor = activeColor,
+                        selectedThickness = activeThickness,
+                        selectedShapeType = selectedShapeType,
+                        isPageSidebarOpen = isPageSidebarOpen,
+                        onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
+                        pageSidebarWidthDp = pageSidebarWidthDp,
+                        onPageSidebarWidthChange = { pageSidebarWidthDp = it },
+                        onPageSidebarDraggingChange = { isDraggingPageSidebar = it },
+                        isRightToolBarOccupied = if (isRightmostPane) effectiveToolBarOnRight else false,
+                        extraPageNavEndPadding = if (isRightmostPane) extraPageNavEndDp else 0.dp,
+                        zoomBoxToggleCount = zoomBoxToggleCount,
+                        isReadOnlyMode = isReadOnlyMode,
+                        onActivate = { activeNoteId = paneState.note.id },
+                        onOpenGraph = { eq ->
+                            interactiveGraphFunction = eq
+                            showInteractiveGraphDialog = true
+                        },
+                        onOpen3DLab = { eq ->
+                            math3DInitialEquation = eq
+                            showMath3DDialog = true
+                        },
+                        onOpenInBrowser = openUrlInStudyBrowser,
+                        rulerState = rulerState,
+                        onUpdateRulerState = { rulerState = it },
+                        onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
+                        audioRecordingElapsedMsProvider = {
+                            if (isPaneActive) audioController.currentRecordingElapsedMs else -1L
+                        },
+                        isAudioSyncTapMode = isPaneActive && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
+                        isAudioPlaybackHighlightActive = isPaneActive && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
+                        audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
+                        onSeekAudioToTimestamp = { tsMs ->
+                            audioController.seekAndPlay(tsMs.toInt())
+                        },
+                        onSendLassoToMimo = { req ->
+                            activeNoteId = paneState.note.id
+                            pendingMimoImagePrompt = req
+                            showAiAssistantPanel = true
+                            bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clipToBounds()
+                    )
                 }
             }
+        }
 
-            if (showAnimatedDockedSplit) {
-                BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    val totalWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-                    val safeAiWeight = animatedAiSplitRatio.coerceIn(0.001f, 0.68f)
-                    val safeLeftWeight = (1f - safeAiWeight).coerceIn(0.32f, 0.999f)
-                    val panelProgress = (animatedAiSplitRatio / aiSplitRatio.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
-                    Row(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                        Box(
-                            modifier = Modifier
-                                .weight(safeLeftWeight)
-                                .fillMaxHeight()
-                                .clipToBounds()
-                        ) {
-                            renderPrimaryPane(Modifier.fillMaxSize())
-                            renderEditorChrome()
-                        }
-                        // Draggable Split Divider (Wide touch target + clear grip pill)
-                        if (animatedAiSplitRatio > 0.05f) {
-                            Box(
-                                modifier = Modifier
-                                    .width(22.dp)
-                                    .fillMaxHeight()
-                                    .background(LernspaceSurfaceCard)
-                                    .pointerInput(totalWidthPx) {
-                                        detectDragGestures(
-                                            onDragStart = { isDraggingAiSplit = true },
-                                            onDragEnd = { isDraggingAiSplit = false },
-                                            onDragCancel = { isDraggingAiSplit = false }
-                                        ) { change, dragAmount ->
-                                            change.consume()
-                                            aiSplitRatio = (aiSplitRatio - dragAmount.x / totalWidthPx)
-                                                .coerceIn(0.26f, 0.68f)
-                                        }
-                                    }
-                                    .pointerInput(Unit) {
-                                        detectTapGestures(onDoubleTap = { aiSplitRatio = 0.42f })
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .width(1.dp)
-                                        .fillMaxHeight()
-                                        .background(LernspaceBorder)
-                                )
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (isDraggingAiSplit) AccentBlue else Color(0xFFE2E8F0),
-                                    shadowElevation = 2.dp,
-                                    modifier = Modifier
-                                        .width(14.dp)
-                                        .height(54.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DragIndicator,
-                                            contentDescription = "Geser ukuran panel",
-                                            tint = if (isDraggingAiSplit) Color.White else Color(0xFF64748B),
-                                            modifier = Modifier.size(14.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(safeAiWeight)
-                                .fillMaxHeight()
-                                .graphicsLayer { alpha = panelProgress }
-                                .background(LernspaceSurfaceCard)
-                                .statusBarsPadding()
-                                .navigationBarsPadding()
-                                .imePadding()
-                        ) {
-                            renderAiPanel(Modifier.fillMaxSize())
-                        }
-                    }
+        var containerWidthPx by remember { mutableFloatStateOf(1f) }
+        val currentContainerWidthPx by rememberUpdatedState(containerWidthPx)
+        val safeAiWeight = animatedAiSplitRatio.coerceIn(0.001f, 0.68f)
+        val leftWeight = when {
+            isDualSplit -> splitRatio
+            isAiDocked -> (1f - safeAiWeight).coerceIn(0.32f, 0.999f)
+            else -> 1f
+        }
+
+        if (isDualSplit && rightState != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(splitRatio)
+                        .fillMaxHeight()
+                        .clipToBounds()
+                ) {
+                    renderNotePane(leftState, false, 0.dp)
                 }
-            } else {
-                renderPrimaryPane(Modifier.fillMaxSize())
+
+                // MIDDLE DRAGGABLE DIVIDER (Double-tap to Swap notes!)
+                SplitScreenDivider(
+                    onDrag = { dragDeltaPx ->
+                        val ratioDelta = dragDeltaPx / currentContainerWidthPx
+                        splitRatio = (splitRatio + ratioDelta).coerceIn(0.20f, 0.80f)
+                    },
+                    onDoubleTap = {
+                        tabSwapped[currentTabNote.id] = !isSwapped
+                    },
+                    onSwap = {
+                        tabSwapped[currentTabNote.id] = !isSwapped
+                    },
+                    onSwitchSecondaryNote = {
+                        showSplitNoteDialog = true
+                    },
+                    modifier = Modifier.zIndex(2f)
+                )
+
+                Box(
+                    modifier = Modifier
+                        .weight(1f - splitRatio)
+                        .fillMaxHeight()
+                        .clipToBounds()
+                ) {
+                    renderNotePane(rightState, true, 0.dp)
+                }
             }
         } else {
-            // DUAL-NOTE SPLIT SCREEN MODE (Clean canvas, double-tap divider to swap!)
-            BoxWithConstraints(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                val totalWidthPx = constraints.maxWidth.toFloat()
+            // Floating Liquid Glass Overlay layout:
+            // Canvas stays 100% full-width underneath; GPU GraphicsLayer records it so the floating sheet
+            // renders a true real-time Gaussian backdrop blur (Apple Liquid Glass).
+            // Right-docked panel sits on the far right (12dp) and PageNavigatorBar shifts smoothly to its left!
+            val noteBackdropLayer = rememberGraphicsLayer()
+            var containerRootPos by remember { mutableStateOf(Offset.Zero) }
+            var panelRootPos by remember { mutableStateOf(Offset.Zero) }
 
-                Row(modifier = Modifier.fillMaxSize().clipToBounds()) {
-                    // LEFT PANE (Strictly clipped & keyed by note ID)
-                    Box(
-                        modifier = Modifier
-                            .weight(splitRatio)
-                            .fillMaxHeight()
-                            .clipToBounds()
-                    ) {
-                        key(leftState.note.id) {
-                            if (leftState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                                DocumentEditorViewport(
-                                    title = leftState.noteTitle,
-                                    onTitleChange = { newTitle ->
-                                        leftState.noteTitle = newTitle
-                                        leftState.note.title = newTitle
-                                        AcademicDatabaseManager.persistNote(leftState.note)
-                                    },
-                                    subject = leftState.subject,
-                                    content = leftState.documentContent,
-                                    onContentChange = { newContent ->
-                                        leftState.updateDocumentContent(newContent)
-                                    },
-                                    isDarkTheme = leftState.isDarkPaper,
-                                    isReadOnlyMode = isReadOnlyMode,
-                                    isActive = activeNoteId == leftState.note.id,
-                                    onRegisterToolbar = { activeDocToolbar = it },
-                                    onTriggerCheatSheet = {
-                                        showAiAssistantPanel = true
-                                        pendingAiAction = AiQuickAction.CHEAT_SHEET
-                                    },
-                                    onTriggerSummary = {
-                                        showAiAssistantPanel = true
-                                        pendingAiAction = AiQuickAction.SUMMARIZE
-                                    },
-                                    onExportPdf = { handleExportPdf() },
-                                    onOpenGraph = {
-                                        activeNoteId = leftState.note.id
-                                        showInteractiveGraphDialog = true
-                                        interactiveGraphFunction = ""
-                                    },
-                                    onRegisterInsertImage = { handler ->
-                                        leftState.onInsertImageToDocument = handler
-                                    },
-                                    onRegisterExportPdf = { handler ->
-                                        leftState.onExportDocumentPdf = handler
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(top = topBarBottomDp)
-                                )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .onGloballyPositioned { coords ->
+                        containerRootPos = coords.positionInRoot()
+                    }
+                    .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
+            ) {
+                val panelShape = RoundedCornerShape(24.dp)
+                val topClearanceDp = if (showFloatingToolOverlay &&
+                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.TOP
+                ) 66.dp else 10.dp
+                val bottomClearanceDp = if (showFloatingToolOverlay &&
+                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.BOTTOM
+                ) 72.dp else 12.dp
+                val pageSidebarClearanceDp = if (isPageSidebarOpen) pageSidebarWidthDp + 22.dp else 12.dp
+                val leftSafeMarginDp = if (showFloatingToolOverlay &&
+                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.LEFT
+                ) pageSidebarClearanceDp + 64.dp else pageSidebarClearanceDp
+                val rightSafeMarginDp = if (showFloatingToolOverlay &&
+                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.RIGHT
+                ) 78.dp else 12.dp
+
+                val panelTopPadding = topBarBottomDp + topClearanceDp
+                val maxAvailableWidthDp = (maxWidth - leftSafeMarginDp - rightSafeMarginDp - 56.dp).coerceAtLeast(240.dp)
+                val targetPanelWidthDp = (maxWidth * aiSplitRatio.coerceIn(0.28f, 0.58f))
+                    .coerceIn(260.dp.coerceAtMost(maxAvailableWidthDp), maxAvailableWidthDp)
+
+                // Shift PageNavigatorBar synchronously on the exact same frame as the right-docked AI panel (0ms lag!)
+                val desiredPageNavShift = if (isAiDocked && !isAiPanelOnLeft) {
+                    targetPanelWidthDp + 10.dp
+                } else {
+                    0.dp
+                }
+
+                // Slot 1: Full-width Note Pane recorded into GPU GraphicsLayer for real backdrop blur
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clipToBounds()
+                        .drawWithContent {
+                            if (isAiDocked && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                                noteBackdropLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(noteBackdropLayer)
                             } else {
-                                NotePaneViewport(
-                                    state = leftState,
-                                    isActive = activeNoteId == leftState.note.id,
-                                    activeTool = activeTool,
-                                    currentBrush = currentBrush,
-                                    selectedColor = activeColor,
-                                    selectedThickness = activeThickness,
-                                    selectedShapeType = selectedShapeType,
-                                    isPageSidebarOpen = isPageSidebarOpen,
-                                    onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
-                                    zoomBoxToggleCount = zoomBoxToggleCount,
-                                    isReadOnlyMode = isReadOnlyMode,
-                                    onActivate = { activeNoteId = leftState.note.id },
-                                    onOpenGraph = { eq ->
-                                        interactiveGraphFunction = eq
-                                        showInteractiveGraphDialog = true
-                                    },
-                                    onOpen3DLab = { eq ->
-                                        math3DInitialEquation = eq
-                                        showMath3DDialog = true
-                                    },
-                                    onOpenInBrowser = openUrlInStudyBrowser,
-                                    rulerState = rulerState,
-                                    onUpdateRulerState = { rulerState = it },
-                                    onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
-                                    audioRecordingElapsedMsProvider = {
-                                        if (activeNoteId == leftState.note.id) audioController.currentRecordingElapsedMs else -1L
-                                    },
-                                    isAudioSyncTapMode = activeNoteId == leftState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
-                                    isAudioPlaybackHighlightActive = activeNoteId == leftState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
-                                    audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
-                                    onSeekAudioToTimestamp = { tsMs ->
-                                        audioController.seekAndPlay(tsMs.toInt())
-                                    },
-                                    onSendLassoToMimo = { req ->
-                                        activeNoteId = leftState.note.id
-                                        pendingMimoImagePrompt = req
-                                        showAiAssistantPanel = true
-                                        bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clipToBounds()
-                                )
+                                drawContent()
                             }
                         }
-                    }
+                ) {
+                    renderNotePane(leftState, true, desiredPageNavShift)
+                }
 
-                    // MIDDLE DRAGGABLE DIVIDER (Double-tap to Swap notes!)
-                    SplitScreenDivider(
-                        onDrag = { dragDeltaPx ->
-                            val ratioDelta = dragDeltaPx / totalWidthPx
-                            splitRatio = (splitRatio + ratioDelta).coerceIn(0.20f, 0.80f)
+                // Slot 2: Single Unified Editor Top Bar & Floating Tools (full width)
+                if (isAiDocked) {
+                    renderEditorChrome()
+                }
+
+                // Slot 3: Floating Liquid Glass AI / Browser Sheet
+                // Positioned with animated X/top/bottom so switching Left<->Right or sidebar clearance glides smoothly,
+                // while manual edge resize stays 1:1 instant (snap()).
+                if (isAiDocked) {
+                    val panelProgress = (animatedAiSplitRatio / aiSplitRatio.coerceAtLeast(0.1f)).coerceIn(0f, 1f)
+                    val isDarkUi = LocalIsDarkTheme.current
+                    val blurOffsetX = panelRootPos.x - containerRootPos.x
+                    val blurOffsetY = panelRootPos.y - containerRootPos.y
+                    var resizeHandleCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+
+                    val targetPanelX = if (isAiPanelOnLeft) {
+                        leftSafeMarginDp
+                    } else {
+                        (maxWidth - rightSafeMarginDp - targetPanelWidthDp).coerceAtLeast(leftSafeMarginDp)
+                    }
+                    val animatedPanelX by animateDpAsState(
+                        targetValue = targetPanelX,
+                        animationSpec = if (isDraggingAiSplit || isDraggingPageSidebar) {
+                            snap()
+                        } else {
+                            spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            )
                         },
-                        onDoubleTap = {
-                            tabSwapped[currentTabNote.id] = !isSwapped
-                        },
-                        onSwap = {
-                            tabSwapped[currentTabNote.id] = !isSwapped
-                        },
-                        onSwitchSecondaryNote = {
-                            showSplitNoteDialog = true
-                        },
-                        modifier = Modifier.zIndex(2f)
+                        label = "floatingPanelSlideX"
+                    )
+                    val animatedPanelTop by animateDpAsState(
+                        targetValue = panelTopPadding,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "floatingPanelTop"
+                    )
+                    val animatedPanelBottom by animateDpAsState(
+                        targetValue = bottomClearanceDp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "floatingPanelBottom"
                     )
 
-                    // RIGHT PANE (Strictly clipped & keyed by note ID)
                     Box(
                         modifier = Modifier
-                            .weight(1f - splitRatio)
+                            .align(Alignment.TopStart)
+                            .offset(x = animatedPanelX)
+                            .padding(
+                                top = animatedPanelTop,
+                                bottom = animatedPanelBottom
+                            )
+                            .navigationBarsPadding()
+                            .imePadding()
+                            .width(targetPanelWidthDp)
                             .fillMaxHeight()
-                            .clipToBounds()
-                    ) {
-                        key(rightState.note.id) {
-                            if (rightState.canvasType == NoteCanvasType.DOC_DOCUMENT) {
-                                DocumentEditorViewport(
-                                    title = rightState.noteTitle,
-                                    onTitleChange = { newTitle ->
-                                        rightState.noteTitle = newTitle
-                                        rightState.note.title = newTitle
-                                        AcademicDatabaseManager.persistNote(rightState.note)
-                                    },
-                                    subject = rightState.subject,
-                                    content = rightState.documentContent,
-                                    onContentChange = { newContent ->
-                                        rightState.updateDocumentContent(newContent)
-                                    },
-                                    isDarkTheme = rightState.isDarkPaper,
-                                    isReadOnlyMode = isReadOnlyMode,
-                                    isActive = activeNoteId == rightState.note.id,
-                                    onRegisterToolbar = { activeDocToolbar = it },
-                                    onTriggerCheatSheet = {
-                                        showAiAssistantPanel = true
-                                        pendingAiAction = AiQuickAction.CHEAT_SHEET
-                                    },
-                                    onTriggerSummary = {
-                                        showAiAssistantPanel = true
-                                        pendingAiAction = AiQuickAction.SUMMARIZE
-                                    },
-                                    onExportPdf = { handleExportPdf() },
-                                    onOpenGraph = {
-                                        activeNoteId = rightState.note.id
-                                        showInteractiveGraphDialog = true
-                                        interactiveGraphFunction = ""
-                                    },
-                                    onRegisterInsertImage = { handler ->
-                                        rightState.onInsertImageToDocument = handler
-                                    },
-                                    onRegisterExportPdf = { handler ->
-                                        rightState.onExportDocumentPdf = handler
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(top = topBarBottomDp)
-                                )
-                            } else {
-                                NotePaneViewport(
-                                    state = rightState,
-                                    isActive = activeNoteId == rightState.note.id,
-                                    activeTool = activeTool,
-                                    currentBrush = currentBrush,
-                                    selectedColor = activeColor,
-                                    selectedThickness = activeThickness,
-                                    selectedShapeType = selectedShapeType,
-                                    isPageSidebarOpen = isPageSidebarOpen,
-                                    onTogglePageSidebar = { isPageSidebarOpen = !isPageSidebarOpen },
-                                    isRightToolBarOccupied = effectiveToolBarOnRight,
-                                    zoomBoxToggleCount = zoomBoxToggleCount,
-                                    isReadOnlyMode = isReadOnlyMode,
-                                    onActivate = { activeNoteId = rightState.note.id },
-                                    onOpenGraph = { eq ->
-                                        interactiveGraphFunction = eq
-                                        showInteractiveGraphDialog = true
-                                    },
-                                    onOpen3DLab = { eq ->
-                                        math3DInitialEquation = eq
-                                        showMath3DDialog = true
-                                    },
-                                    onOpenInBrowser = openUrlInStudyBrowser,
-                                    rulerState = rulerState,
-                                    onUpdateRulerState = { rulerState = it },
-                                    onToggleRuler = { rulerState = rulerState.copy(isVisible = !rulerState.isVisible) },
-                                    audioRecordingElapsedMsProvider = {
-                                        if (activeNoteId == rightState.note.id) audioController.currentRecordingElapsedMs else -1L
-                                    },
-                                    isAudioSyncTapMode = activeNoteId == rightState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording,
-                                    isAudioPlaybackHighlightActive = activeNoteId == rightState.note.id && showAudioBar && audioController.hasExistingRecording && !audioController.recordingState.isRecording && (audioController.playbackState.isPlaying || audioController.playbackState.currentPositionMs > 0),
-                                    audioPlaybackPositionMsProvider = { audioController.livePlaybackPosMs.toInt() },
-                                    onSeekAudioToTimestamp = { tsMs ->
-                                        audioController.seekAndPlay(tsMs.toInt())
-                                    },
-                                    onSendLassoToMimo = { req ->
-                                        activeNoteId = rightState.note.id
-                                        pendingMimoImagePrompt = req
-                                        showAiAssistantPanel = true
-                                        bringFloatingWindowToFront(NoteFloatingWindowId.AI_PANEL)
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .clipToBounds()
-                                )
+                            .zIndex(20f)
+                            .onGloballyPositioned { coords ->
+                                panelRootPos = coords.positionInRoot()
                             }
+                            .graphicsLayer {
+                                alpha = panelProgress
+                            }
+                            .shadow(
+                                elevation = 22.dp,
+                                shape = panelShape,
+                                ambientColor = if (isDarkUi) Color.Black.copy(alpha = 0.6f) else Color(0xFF0F172A).copy(alpha = 0.16f),
+                                spotColor = if (isDarkUi) Color.Black.copy(alpha = 0.7f) else Color(0xFF0F172A).copy(alpha = 0.22f)
+                            )
+                            .clip(panelShape)
+                    ) {
+                        // Real-time GPU Gaussian Backdrop Blur (API 31+ / Android 12+)
+                        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        renderEffect = BlurEffect(
+                                            radiusX = 28.dp.toPx(),
+                                            radiusY = 28.dp.toPx(),
+                                            edgeTreatment = TileMode.Clamp
+                                        )
+                                    }
+                                    .drawBehind {
+                                        translate(left = -blurOffsetX, top = -blurOffsetY) {
+                                            drawLayer(noteBackdropLayer)
+                                        }
+                                    }
+                            )
+                        }
+
+                        renderAiPanel(Modifier.fillMaxSize())
+
+                        // Inner-edge resize handle using window-space X coordinates so dragging is 1:1 rock-solid!
+                        Box(
+                            modifier = Modifier
+                                .align(if (isAiPanelOnLeft) Alignment.CenterEnd else Alignment.CenterStart)
+                                .width(18.dp)
+                                .fillMaxHeight()
+                                .onGloballyPositioned { coords ->
+                                    resizeHandleCoords = coords
+                                }
+                                .pointerInput(isAiPanelOnLeft) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val startCoords = resizeHandleCoords ?: return@awaitEachGesture
+                                        val startWindowX = startCoords.localToWindow(down.position).x
+                                        val startRatio = aiSplitRatio
+                                        isDraggingAiSplit = true
+                                        try {
+                                            drag(down.id) { change ->
+                                                change.consume()
+                                                val curCoords = resizeHandleCoords ?: return@drag
+                                                val curWindowX = curCoords.localToWindow(change.position).x
+                                                val dxWindow = curWindowX - startWindowX
+                                                val deltaRatio = if (isAiPanelOnLeft) {
+                                                    dxWindow / currentContainerWidthPx
+                                                } else {
+                                                    -dxWindow / currentContainerWidthPx
+                                                }
+                                                aiSplitRatio = (startRatio + deltaRatio).coerceIn(0.28f, 0.58f)
+                                            }
+                                        } finally {
+                                            isDraggingAiSplit = false
+                                        }
+                                    }
+                                }
+                                .pointerInput(Unit) {
+                                    detectTapGestures(onDoubleTap = { aiSplitRatio = 0.40f })
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(3.5.dp)
+                                    .height(42.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (isDraggingAiSplit) {
+                                            if (isDarkUi) Color.White else Color.Black
+                                        } else {
+                                            if (isDarkUi) Color.White.copy(alpha = 0.24f) else Color.Black.copy(alpha = 0.16f)
+                                        }
+                                    )
+                            )
                         }
                     }
                 }
@@ -1726,7 +1748,7 @@ fun NoteEditorScreen(
         }
 
         // ── 2. SINGLE UNIFIED TOP APP BAR + FLOATING TOOLS (when not docked-split) ──
-        if (!showAnimatedDockedSplit) {
+        if (!isAiDocked) {
             renderEditorChrome()
         }
 
@@ -2086,6 +2108,10 @@ fun NoteEditorScreen(
                     )
                     if (updated != null) {
                         leftState.applyUpdatedMeta(updated)
+                        val tabIdx = openTabs.indexOfFirst { it.id == updated.id }
+                        if (tabIdx != -1) {
+                            openTabs[tabIdx] = updated
+                        }
                     }
                 }
             )
@@ -2141,25 +2167,11 @@ fun NoteEditorScreen(
                 dialogTitle = "Split Screen",
                 onSelectNote = { selectedNote ->
                     showSplitNoteDialog = false
-                    isLoadingSplitNote = true
-                    coroutineScope.launch {
-                        try {
-                            primaryState.saveActivePageData()
-                            val pages = withContext(Dispatchers.IO) {
-                                AcademicDatabaseManager.loadPagesForNote(selectedNote.id)
-                            }
-                            if (pages != null && pages.isNotEmpty()) {
-                                selectedNote.pages.clear()
-                                selectedNote.pages.addAll(pages)
-                            }
-                            tabSecondaryNotes[currentTabNote.id] = selectedNote
-                            tabSwapped[currentTabNote.id] = pendingSplitDropOnLeft
-                            pendingSplitDropOnLeft = false
-                            activeNoteId = selectedNote.id
-                        } finally {
-                            isLoadingSplitNote = false
-                        }
-                    }
+                    primaryState.saveActivePageData(immediate = false)
+                    tabSecondaryNotes[currentTabNote.id] = selectedNote
+                    tabSwapped[currentTabNote.id] = pendingSplitDropOnLeft
+                    pendingSplitDropOnLeft = false
+                    activeNoteId = selectedNote.id
                 },
                 onCreateScratchpad = {
                     primaryState.saveActivePageData()

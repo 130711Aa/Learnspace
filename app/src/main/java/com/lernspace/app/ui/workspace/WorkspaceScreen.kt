@@ -2,6 +2,7 @@ package com.lernspace.app.ui.workspace
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -57,6 +59,10 @@ import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.cover.CoverPalette
 import com.lernspace.app.ui.workspace.cover.CoverStyle
 import com.lernspace.app.ui.workspace.cover.NotebookCoverCanvas
+import com.lernspace.app.ui.workspace.cover.UNSPLASH_COVER_TOPICS
+import com.lernspace.app.ui.workspace.cover.UnsplashCoverClient
+import com.lernspace.app.ui.workspace.cover.UnsplashCoverPhoto
+import com.lernspace.app.ui.workspace.cover.UnsplashCoverPickerDialog
 import com.lernspace.app.ui.workspace.model.*
 import com.lernspace.app.ui.workspace.pdf.PdfNoteHelper
 import kotlinx.coroutines.Dispatchers
@@ -331,22 +337,20 @@ fun WorkspaceScreen(
         }
     }
 
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 600.dp
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
 
         // ── Search & Filter Tabs Row ──────────────────────────────────────────
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Search field
+        val searchField: @Composable (Modifier) -> Unit = { fieldMod ->
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search all notes, topics, or subjects...", fontSize = 13.sp) },
+                placeholder = { Text("Search all notes, topics, or subjects...", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
                 trailingIcon = {
                     if (searchQuery.isNotEmpty()) {
@@ -363,12 +367,11 @@ fun WorkspaceScreen(
                     focusedContainerColor = LernspaceSurfaceCard,
                     unfocusedContainerColor = LernspaceSurfaceLow
                 ),
-                modifier = Modifier
-                    .width(320.dp)
-                    .height(46.dp)
+                modifier = fieldMod.height(46.dp)
             )
+        }
 
-            // Horizontal Filter Chips
+        val filterChipsRow: @Composable () -> Unit = {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -451,6 +454,27 @@ fun WorkspaceScreen(
             }
         }
 
+        if (isCompact) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                searchField(Modifier.fillMaxWidth())
+                filterChipsRow()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                searchField(Modifier.width(320.dp))
+                Box(modifier = Modifier.weight(1f)) {
+                    filterChipsRow()
+                }
+            }
+        }
+
         HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
 
         // ── Main Content Area: Notes Shelf ────────────────────────────────────
@@ -512,16 +536,16 @@ fun WorkspaceScreen(
             }
         } else {
             LazyVerticalGrid(
-                columns = GridCells.Adaptive(minSize = 185.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                columns = GridCells.Adaptive(minSize = if (isCompact) 150.dp else 185.dp),
+                horizontalArrangement = Arrangement.spacedBy(if (isCompact) 12.dp else 18.dp),
+                verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f)
             ) {
                 items(
                     items = filteredNotes,
-                    key = { "${it.id}_${it.title}_${it.subjectId}_${it.topicId}_${it.coverStyle}_${it.coverColorArgb}" }
+                    key = { "${it.id}_${it.title}_${it.subjectId}_${it.topicId}_${it.isScratchpad}_${it.paperStyle}_${it.paperColor}_${it.isDarkPaper}_${it.coverStyle}_${it.coverColorArgb}" }
                 ) { note ->
                     val matchingSubject = subjects.find { it.id == note.subjectId }
                     val subjectColor = matchingSubject?.color ?: if (note.isScratchpad) Color(0xFF64748B) else AccentBlue
@@ -548,6 +572,7 @@ fun WorkspaceScreen(
             }
         }
     }
+    }
 
     // ── Dialog: Create New Note (step 2 preferences after selecting type) ──
     pendingNewNoteType?.let { chosenCanvasType ->
@@ -561,8 +586,11 @@ fun WorkspaceScreen(
                 coroutineScope.launch {
                     val noteId = UUID.randomUUID().toString()
                     if (coverStyle == CoverStyle.CUSTOM_IMAGE && customCoverUri != null) {
-                        withContext(Dispatchers.IO) {
+                        val saved = withContext(Dispatchers.IO) {
                             NoteStorageManager.saveCoverImage(context, noteId, customCoverUri)
+                        }
+                        if (saved) {
+                            coverRevision++
                         }
                     }
                     val finalPdfUri = if (canvasType == NoteCanvasType.PDF_DOCUMENT && !pdfUri.isNullOrBlank()) {
@@ -1091,7 +1119,7 @@ private fun NewNoteTypeDropdownMenu(
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
-        containerColor = Color.White,
+        containerColor = LernspaceSurfaceCard,
         shape = RoundedCornerShape(12.dp)
     ) {
         val noteTypeItems = listOf(
@@ -1125,10 +1153,13 @@ private fun NewNoteTypeDropdownMenu(
 }
 
 @Composable
-private fun CreateNoteDialog(
+internal fun CreateNoteDialog(
     initialCanvasType: NoteCanvasType,
     subjects: List<com.lernspace.app.ui.learning.SubjectUi>,
     topics: List<com.lernspace.app.ui.learning.TopicUi>,
+    initialSubject: com.lernspace.app.ui.learning.SubjectUi? = null,
+    initialTopic: com.lernspace.app.ui.learning.TopicUi? = null,
+    allowCanvasTypeSwitch: Boolean = false,
     onDismiss: () -> Unit,
     onConfirm: (
         title: String,
@@ -1149,7 +1180,7 @@ private fun CreateNoteDialog(
     ) -> Unit
 ) {
     val context = LocalContext.current
-    val selectedCanvasType = initialCanvasType
+    var selectedCanvasType by remember(initialCanvasType) { mutableStateOf(initialCanvasType) }
     var title by remember { mutableStateOf("") }
     var selectedPaperStyle by remember { mutableStateOf(AppSettingsManager.defaultPaperStyle) }
     var selectedPaperColor by remember { mutableStateOf(AppSettingsManager.defaultPaperColor) }
@@ -1207,8 +1238,8 @@ private fun CreateNoteDialog(
         }
     }
 
-    var selectedSubject by remember { mutableStateOf(subjects.firstOrNull()) }
-    var selectedTopic by remember { mutableStateOf<com.lernspace.app.ui.learning.TopicUi?>(null) }
+    var selectedSubject by remember(initialSubject) { mutableStateOf(initialSubject ?: subjects.firstOrNull()) }
+    var selectedTopic by remember(initialTopic) { mutableStateOf<com.lernspace.app.ui.learning.TopicUi?>(initialTopic) }
 
     val subjectTopics = remember(selectedSubject) {
         if (selectedSubject != null) {
@@ -1266,7 +1297,7 @@ private fun CreateNoteDialog(
     ) {
         Surface(
             shape = RoundedCornerShape(20.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 12.dp,
             modifier = Modifier
                 .widthIn(max = 520.dp)
@@ -1304,6 +1335,46 @@ private fun CreateNoteDialog(
                     }
                 }
 
+                if (allowCanvasTypeSwitch) {
+                    val isDarkDlg = LocalIsDarkTheme.current
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(LernspaceSurfaceLow)
+                            .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        listOf(
+                            NoteCanvasType.PAGED_NOTE to "Buku",
+                            NoteCanvasType.DOC_DOCUMENT to ".doc",
+                            NoteCanvasType.PDF_DOCUMENT to "PDF",
+                            NoteCanvasType.INFINITE_SCRATCHPAD to "Scratchpad"
+                        ).forEach { (type, label) ->
+                            val isSel = selectedCanvasType == type
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(7.dp))
+                                    .background(if (isSel) (if (isDarkDlg) Color.White else Color.Black) else Color.Transparent)
+                                    .clickable { selectedCanvasType = type }
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isSel) (if (isDarkDlg) Color.Black else Color.White) else LernspaceTextSecondary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1333,10 +1404,10 @@ private fun CreateNoteDialog(
                                     )
                                     val coverAccent = CoverPalette.resolveColor(selectedCoverColorArgb, AccentBlue)
                                     Surface(
-                                        shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp),
+                                        shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp),
                                         shadowElevation = 4.dp,
                                         border = BorderStroke(0.8.dp, Color(0xFFE2E8F0)),
-                                        modifier = Modifier.size(width = 74.dp, height = 100.dp)
+                                        modifier = Modifier.size(width = 122.dp, height = 162.dp)
                                     ) {
                                         if (selectedCoverStyle == CoverStyle.NONE) {
                                             Box(
@@ -1384,7 +1455,7 @@ private fun CreateNoteDialog(
                                 } else {
                                     0.74f
                                 }
-                                val previewHeight = if (aspectRatio > 1f) 76.dp else 100.dp
+                                val previewHeight = if (aspectRatio > 1f) 118.dp else 162.dp
                                 val previewWidth = previewHeight * aspectRatio
                                 Surface(
                                     shape = RoundedCornerShape(6.dp),
@@ -1495,7 +1566,7 @@ private fun CreateNoteDialog(
                                         DropdownMenu(
                                             expanded = showPaperSizeMenu,
                                             onDismissRequest = { showPaperSizeMenu = false },
-                                            containerColor = Color.White
+                                            containerColor = LernspaceSurfaceCard
                                         ) {
                                             PaperSize.values().forEach { sz ->
                                                 DropdownMenuItem(
@@ -1881,6 +1952,8 @@ private fun PaperTemplateMiniPreview(
         drawRect(bg)
         val densityFactor = (lineSpacing.coerceIn(36f, 96f) / 60f)
         val step = (size.height * 0.085f * densityFactor).coerceIn(size.height * 0.045f, size.height * 0.22f)
+        val cx = size.width * 0.5f
+        val cy = size.height * 0.5f
         val lineStroke = 0.75.dp.toPx()
         val marginStroke = 1.dp.toPx()
         val dotRadius = 0.75.dp.toPx()
@@ -1888,8 +1961,8 @@ private fun PaperTemplateMiniPreview(
         when (paperStyle) {
             PaperStyle.BLANK -> Unit
             PaperStyle.RULED -> {
-                var y = step * 1.4f
-                while (y < size.height - 4f) {
+                var y = cy - kotlin.math.floor(((cy - 4f) / step).toDouble()).toFloat() * step
+                while (y <= size.height - 4f) {
                     drawLine(
                         color = ruleColor,
                         start = Offset(0f, y),
@@ -1902,8 +1975,9 @@ private fun PaperTemplateMiniPreview(
             PaperStyle.CORNELL -> {
                 val marginX = size.width * 0.24f
                 val summaryY = size.height * 0.80f
-                var y = step * 1.3f
-                while (y < summaryY - 2f) {
+                val notesCenterY = summaryY * 0.5f
+                var y = notesCenterY - kotlin.math.floor(((notesCenterY - 4f) / step).toDouble()).toFloat() * step
+                while (y <= summaryY - 4f) {
                     drawLine(
                         color = ruleColor,
                         start = Offset(0f, y),
@@ -1926,8 +2000,10 @@ private fun PaperTemplateMiniPreview(
                 )
             }
             PaperStyle.GRID -> {
-                var x = step
-                while (x < size.width) {
+                val firstX = cx - kotlin.math.floor(((cx - 2f) / step).toDouble()).toFloat() * step
+                val firstY = cy - kotlin.math.floor(((cy - 2f) / step).toDouble()).toFloat() * step
+                var x = firstX
+                while (x <= size.width - 2f) {
                     drawLine(
                         color = gridColor,
                         start = Offset(x, 0f),
@@ -1936,8 +2012,8 @@ private fun PaperTemplateMiniPreview(
                     )
                     x += step
                 }
-                var y = step
-                while (y < size.height) {
+                var y = firstY
+                while (y <= size.height - 2f) {
                     drawLine(
                         color = gridColor,
                         start = Offset(0f, y),
@@ -1948,10 +2024,12 @@ private fun PaperTemplateMiniPreview(
                 }
             }
             PaperStyle.DOTTED -> {
-                var x = step
-                while (x < size.width - 2f) {
-                    var y = step
-                    while (y < size.height - 2f) {
+                val firstX = cx - kotlin.math.floor(((cx - 2f) / step).toDouble()).toFloat() * step
+                val firstY = cy - kotlin.math.floor(((cy - 2f) / step).toDouble()).toFloat() * step
+                var x = firstX
+                while (x <= size.width - 2f) {
+                    var y = firstY
+                    while (y <= size.height - 2f) {
                         drawCircle(
                             color = dotColor,
                             radius = dotRadius,
@@ -1978,10 +2056,46 @@ private fun CoverPickerSection(
     onPickCustomUri: (Uri) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var showUnsplashPicker by remember { mutableStateOf(false) }
+    var unsplashPhotos by remember { mutableStateOf<List<UnsplashCoverPhoto>>(emptyList()) }
+    var unsplashTopic by remember { mutableStateOf<String?>(null) }
+    var isLoadingUnsplash by remember { mutableStateOf(true) }
+    var unsplashError by remember { mutableStateOf<String?>(null) }
+    var downloadingPhotoId by remember { mutableStateOf<String?>(null) }
+    var selectedUnsplashId by remember { mutableStateOf<String?>(null) }
+
+    fun loadInlineUnsplash(topic: String?) {
+        unsplashTopic = topic
+        coroutineScope.launch {
+            isLoadingUnsplash = true
+            unsplashError = null
+            val res = if (topic == null) {
+                UnsplashCoverClient.fetchFeatured(perPage = 12)
+            } else {
+                UnsplashCoverClient.searchPhotos(query = topic, perPage = 12)
+            }
+            res.onSuccess { list ->
+                unsplashPhotos = list
+                isLoadingUnsplash = false
+            }.onFailure { err ->
+                unsplashError = err.message ?: "Gagal memuat Unsplash"
+                isLoadingUnsplash = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadInlineUnsplash(null)
+    }
+
     val imagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { onPickCustomUri(it) }
+        uri?.let {
+            selectedUnsplashId = null
+            onPickCustomUri(it)
+        }
     }
 
     val customPreviewBitmap by produceState<ImageBitmap?>(initialValue = null, customCoverUri) {
@@ -1996,14 +2110,14 @@ private fun CoverPickerSection(
 
     val accentColor = CoverPalette.resolveColor(selectedColorArgb, AccentBlue)
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "Cover",
+                text = "Cover Preset",
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = LernspaceDark
@@ -2019,21 +2133,24 @@ private fun CoverPickerSection(
         }
 
         // Preset Cover Thumbnails Row
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             items(CoverStyle.selectablePresets) { style ->
                 val isSelected = selectedCoverStyle == style
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.clickable { onSelectStyle(style) }
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                    modifier = Modifier.clickable {
+                        selectedUnsplashId = null
+                        onSelectStyle(style)
+                    }
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp),
-                        border = androidx.compose.foundation.BorderStroke(
+                        shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp),
+                        border = BorderStroke(
                             width = if (isSelected) 2.5.dp else 1.dp,
                             color = if (isSelected) AccentBlue else LernspaceBorder
                         ),
-                        modifier = Modifier.size(width = 66.dp, height = 88.dp)
+                        modifier = Modifier.size(width = 112.dp, height = 150.dp)
                     ) {
                         if (style == CoverStyle.NONE) {
                             Box(
@@ -2042,7 +2159,7 @@ private fun CoverPickerSection(
                                     .background(Color(0xFFFAFAFA)),
                                 contentAlignment = Alignment.Center
                             ) {
-                                Text("Polos", fontSize = 10.sp, color = LernspaceTextSecondary)
+                                Text("Polos", fontSize = 11.sp, color = LernspaceTextSecondary)
                             }
                         } else {
                             NotebookCoverCanvas(
@@ -2057,7 +2174,7 @@ private fun CoverPickerSection(
                     }
                     Text(
                         text = style.displayName,
-                        fontSize = 10.sp,
+                        fontSize = 11.sp,
                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                         color = if (isSelected) AccentBlue else LernspaceTextSecondary
                     )
@@ -2069,16 +2186,16 @@ private fun CoverPickerSection(
                     val isSelected = selectedCoverStyle == CoverStyle.CUSTOM_IMAGE
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
                         modifier = Modifier.clickable { onSelectStyle(CoverStyle.CUSTOM_IMAGE) }
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(topStart = 3.dp, bottomStart = 3.dp, topEnd = 8.dp, bottomEnd = 8.dp),
-                            border = androidx.compose.foundation.BorderStroke(
+                            shape = RoundedCornerShape(topStart = 4.dp, bottomStart = 4.dp, topEnd = 10.dp, bottomEnd = 10.dp),
+                            border = BorderStroke(
                                 width = if (isSelected) 2.5.dp else 1.dp,
                                 color = if (isSelected) AccentBlue else LernspaceBorder
                             ),
-                            modifier = Modifier.size(width = 66.dp, height = 88.dp)
+                            modifier = Modifier.size(width = 112.dp, height = 150.dp)
                         ) {
                             NotebookCoverCanvas(
                                 coverStyle = CoverStyle.CUSTOM_IMAGE,
@@ -2091,8 +2208,8 @@ private fun CoverPickerSection(
                             )
                         }
                         Text(
-                            text = "Custom",
-                            fontSize = 10.sp,
+                            text = "Terpilih",
+                            fontSize = 11.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                             color = if (isSelected) AccentBlue else LernspaceTextSecondary
                         )
@@ -2121,6 +2238,222 @@ private fun CoverPickerSection(
                 }
             }
         }
+
+        HorizontalDivider(color = LernspaceBorder, modifier = Modifier.padding(vertical = 2.dp))
+
+        // Separate Inline Unsplash Library Section
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(15.dp), tint = AccentBlue)
+                    Text(
+                        text = "Unsplash Library",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = LernspaceDark
+                    )
+                }
+                TextButton(
+                    onClick = { showUnsplashPicker = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text("Lihat Semua & Cari", fontSize = 12.sp, color = AccentBlue)
+                }
+            }
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    FilterChip(
+                        selected = unsplashTopic == null,
+                        onClick = { loadInlineUnsplash(null) },
+                        label = { Text("Pilihan", fontSize = 11.sp) },
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                }
+                items(UNSPLASH_COVER_TOPICS) { topic ->
+                    FilterChip(
+                        selected = unsplashTopic == topic,
+                        onClick = { loadInlineUnsplash(topic) },
+                        label = { Text(topic, fontSize = 11.sp) },
+                        shape = RoundedCornerShape(8.dp)
+                    )
+                }
+            }
+
+            when {
+                isLoadingUnsplash -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            color = AccentBlue,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                unsplashError != null -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(Color(0xFFF8FAFC))
+                            .padding(horizontal = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = unsplashError ?: "Gagal memuat Unsplash",
+                            fontSize = 12.sp,
+                            color = Color(0xFFDC2626),
+                            modifier = Modifier.weight(1f),
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        TextButton(onClick = { loadInlineUnsplash(unsplashTopic) }) {
+                            Text("Coba Lagi", fontSize = 12.sp, color = AccentBlue)
+                        }
+                    }
+                }
+
+                unsplashPhotos.isEmpty() -> {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(150.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Tidak ada cover ditemukan.", fontSize = 12.sp, color = LernspaceTextSecondary)
+                    }
+                }
+
+                else -> {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(unsplashPhotos, key = { it.id }) { photo ->
+                            val isSelected = selectedUnsplashId == photo.id &&
+                                selectedCoverStyle == CoverStyle.CUSTOM_IMAGE
+                            val isDownloading = downloadingPhotoId == photo.id
+                            val thumbBitmap by produceState<ImageBitmap?>(
+                                initialValue = null,
+                                photo.thumbUrl
+                            ) {
+                                value = UnsplashCoverClient.loadThumbnailBitmap(photo.thumbUrl)
+                            }
+                            val placeholderColor = remember(photo.color) {
+                                runCatching {
+                                    if (!photo.color.isNullOrBlank()) {
+                                        Color(android.graphics.Color.parseColor(photo.color))
+                                    } else {
+                                        Color(0xFFE2E8F0)
+                                    }
+                                }.getOrDefault(Color(0xFFE2E8F0))
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(
+                                    topStart = 4.dp,
+                                    bottomStart = 4.dp,
+                                    topEnd = 10.dp,
+                                    bottomEnd = 10.dp
+                                ),
+                                border = BorderStroke(
+                                    width = if (isSelected) 2.5.dp else 1.dp,
+                                    color = if (isSelected) AccentBlue else LernspaceBorder
+                                ),
+                                color = placeholderColor,
+                                modifier = Modifier
+                                    .size(width = 112.dp, height = 150.dp)
+                                    .clickable(enabled = downloadingPhotoId == null) {
+                                        downloadingPhotoId = photo.id
+                                        coroutineScope.launch {
+                                            val result = UnsplashCoverClient.downloadToTempUri(context, photo)
+                                            downloadingPhotoId = null
+                                            result.onSuccess { uri ->
+                                                selectedUnsplashId = photo.id
+                                                onPickCustomUri(uri)
+                                            }.onFailure { err ->
+                                                Toast.makeText(
+                                                    context,
+                                                    err.message ?: "Gagal mengunduh cover",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            }
+                                        }
+                                    }
+                            ) {
+                                Box(modifier = Modifier.fillMaxSize()) {
+                                    if (thumbBitmap != null) {
+                                        Image(
+                                            bitmap = thumbBitmap!!,
+                                            contentDescription = photo.description.ifBlank { photo.photographerName },
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f))
+                                                )
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = photo.photographerName,
+                                            fontSize = 9.sp,
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isDownloading) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Color.Black.copy(alpha = 0.45f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            CircularProgressIndicator(
+                                                color = Color.White,
+                                                strokeWidth = 2.dp,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showUnsplashPicker) {
+        UnsplashCoverPickerDialog(
+            onDismiss = { showUnsplashPicker = false },
+            onPhotoSelected = { uri ->
+                showUnsplashPicker = false
+                selectedUnsplashId = null
+                onPickCustomUri(uri)
+            }
+        )
     }
 }
 
@@ -2134,12 +2467,18 @@ private fun EditCoverDialog(
     var selectedColorArgb by remember { mutableStateOf(note.coverColorArgb ?: CoverPalette.swatches.first()) }
     var customUri by remember { mutableStateOf<Uri?>(null) }
 
-    Dialog(onDismissRequest = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
-            modifier = Modifier.width(520.dp)
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .widthIn(max = 600.dp)
+                .heightIn(max = 680.dp)
         ) {
             Column(
                 modifier = Modifier.padding(24.dp),
@@ -2163,19 +2502,25 @@ private fun EditCoverDialog(
                     }
                 }
 
-                CoverPickerSection(
-                    title = note.title,
-                    subjectName = note.subject,
-                    selectedCoverStyle = selectedStyle,
-                    selectedColorArgb = selectedColorArgb,
-                    customCoverUri = customUri,
-                    onSelectStyle = { selectedStyle = it },
-                    onSelectColor = { selectedColorArgb = it },
-                    onPickCustomUri = {
-                        customUri = it
-                        selectedStyle = CoverStyle.CUSTOM_IMAGE
-                    }
-                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    CoverPickerSection(
+                        title = note.title,
+                        subjectName = note.subject,
+                        selectedCoverStyle = selectedStyle,
+                        selectedColorArgb = selectedColorArgb,
+                        customCoverUri = customUri,
+                        onSelectStyle = { selectedStyle = it },
+                        onSelectColor = { selectedColorArgb = it },
+                        onPickCustomUri = {
+                            customUri = it
+                            selectedStyle = CoverStyle.CUSTOM_IMAGE
+                        }
+                    )
+                }
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -2195,4 +2540,91 @@ private fun EditCoverDialog(
             }
         }
     }
+}
+
+internal suspend fun createAndOpenConfiguredNote(
+    context: android.content.Context,
+    title: String,
+    subject: com.lernspace.app.ui.learning.SubjectUi?,
+    topic: com.lernspace.app.ui.learning.TopicUi?,
+    canvasType: NoteCanvasType,
+    paperStyle: PaperStyle,
+    paperColor: PaperColor,
+    paperSize: PaperSize,
+    paperOrientation: PaperOrientation,
+    paperLineSpacing: Float,
+    isDarkPaper: Boolean,
+    pdfUri: String?,
+    pdfPages: Int,
+    coverStyle: CoverStyle,
+    coverColorArgb: Long?,
+    customCoverUri: Uri?
+) {
+    val noteId = UUID.randomUUID().toString()
+    if (coverStyle == CoverStyle.CUSTOM_IMAGE && customCoverUri != null) {
+        withContext(Dispatchers.IO) {
+            NoteStorageManager.saveCoverImage(context, noteId, customCoverUri)
+        }
+    }
+    val finalPdfUri = if (canvasType == NoteCanvasType.PDF_DOCUMENT && !pdfUri.isNullOrBlank()) {
+        withContext(Dispatchers.IO) {
+            val parsedUri = Uri.parse(pdfUri)
+            val rawName = DocumentToPdfConverter.getFileName(context, parsedUri)
+            val mime = context.contentResolver.getType(parsedUri)
+            if (DocumentToPdfConverter.isPdf(rawName, mime)) {
+                NoteStorageManager.copyPdfToInternal(context, parsedUri, noteId) ?: pdfUri
+            } else {
+                val notesDir = File(context.filesDir, "notes").apply { if (!exists()) mkdirs() }
+                val pdfsDir = File(notesDir, "pdfs").apply { if (!exists()) mkdirs() }
+                val targetFile = File(pdfsDir, "$noteId.pdf")
+                val conv = DocumentToPdfConverter.convertDocumentToPdf(context, parsedUri, targetFile)
+                if (conv.isSuccess) {
+                    val res = conv.getOrThrow()
+                    NoteStorageManager.saveExtractedText(context, noteId, res.extractedText)
+                    Uri.fromFile(targetFile).toString()
+                } else {
+                    NoteStorageManager.copyPdfToInternal(context, parsedUri, noteId) ?: pdfUri
+                }
+            }
+        }
+    } else {
+        pdfUri
+    }
+    val timeStr = "Today, " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+    val newNote = NoteUiModel(
+        id = noteId,
+        title = title,
+        subject = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) "Quick Scratchpad" else (subject?.name ?: "General Study"),
+        date = timeStr,
+        snippet = when (canvasType) {
+            NoteCanvasType.DOC_DOCUMENT -> "Dokumen Teks (.doc)..."
+            NoteCanvasType.PDF_DOCUMENT -> "Dokumen ($pdfPages Halaman)..."
+            NoteCanvasType.INFINITE_SCRATCHPAD -> "Scratchpad Bebas..."
+            else -> "Catatan ${paperStyle.displayName}..."
+        },
+        subjectId = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) null else subject?.id,
+        topicId = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) null else topic?.id,
+        topicName = if (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) null else topic?.title,
+        canvasType = canvasType,
+        paperStyle = paperStyle,
+        paperColor = paperColor,
+        paperSize = paperSize,
+        paperOrientation = paperOrientation,
+        paperLineSpacing = paperLineSpacing,
+        isDarkPaper = isDarkPaper,
+        coverStyle = coverStyle.name,
+        coverColorArgb = coverColorArgb,
+        pdfUri = finalPdfUri,
+        pdfTotalPages = pdfPages,
+        pages = if (canvasType == NoteCanvasType.PAGED_NOTE && coverStyle != CoverStyle.NONE) {
+            mutableListOf(NotePageData(pageIndex = 0, label = "Cover"), NotePageData(pageIndex = 1))
+        } else {
+            mutableListOf(NotePageData(pageIndex = 0))
+        },
+        isScratchpad = (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD),
+        documentContent = if (canvasType == NoteCanvasType.DOC_DOCUMENT) "# $title\n\n" else ""
+    )
+    AcademicWorkspaceState.notes.add(0, newNote)
+    AcademicDatabaseManager.persistNote(newNote)
+    AcademicWorkspaceState.openNoteEditor(newNote)
 }

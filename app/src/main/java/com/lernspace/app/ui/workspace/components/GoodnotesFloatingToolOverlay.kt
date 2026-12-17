@@ -113,12 +113,17 @@ fun GoodnotesFloatingToolOverlay(
     canRedo: Boolean,
     onRedo: () -> Unit,
     isPageSidebarOpen: Boolean = false,
+    pageSidebarWidthDp: androidx.compose.ui.unit.Dp = 168.dp,
     onRightDockOccupiedChange: (Boolean) -> Unit = {},
     onBottomDockOccupiedChange: (Boolean) -> Unit = {},
+    onDockPositionChange: (ActiveToolDockPosition) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var containerSize by remember { mutableStateOf(IntSize.Zero) }
     var dockPosition by remember { mutableStateOf(ActiveToolDockPosition.TOP) }
+    LaunchedEffect(dockPosition) {
+        onDockPositionChange(dockPosition)
+    }
     var isDragging by remember { mutableStateOf(false) }
     var dragDelta by remember { mutableStateOf(Offset.Zero) }
     var pillSize by remember { mutableStateOf(IntSize.Zero) }
@@ -156,7 +161,9 @@ fun GoodnotesFloatingToolOverlay(
 
     // Compute docked resting offset inside the overlay container (which starts right below the header)
     val marginPx = with(density) { 12.dp.toPx() }
-    val leftSidebarClearancePx = with(density) { if (isPageSidebarOpen) 136.dp.toPx() else 12.dp.toPx() }
+    val leftSidebarClearancePx = with(density) {
+        if (isPageSidebarOpen) (pageSidebarWidthDp + 22.dp).toPx() else 12.dp.toPx()
+    }
     val dockedOffset = remember(containerSize, pillSize, dockPosition, marginPx, leftSidebarClearancePx) {
         if (containerSize.width == 0 || containerSize.height == 0) {
             Offset(0f, marginPx)
@@ -296,7 +303,7 @@ fun GoodnotesFloatingToolOverlay(
                         .size(width = 240.dp, height = 42.dp)
                     ActiveToolDockPosition.LEFT -> Modifier
                         .align(Alignment.CenterStart)
-                        .padding(start = if (isPageSidebarOpen) 136.dp else 12.dp)
+                        .padding(start = if (isPageSidebarOpen) (pageSidebarWidthDp + 22.dp) else 12.dp)
                         .size(width = 42.dp, height = 240.dp)
                     ActiveToolDockPosition.RIGHT -> Modifier
                         .align(Alignment.CenterEnd)

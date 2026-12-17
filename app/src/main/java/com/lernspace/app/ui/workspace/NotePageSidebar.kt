@@ -731,6 +731,9 @@ internal fun NeboPageSidebar(
     onAddPage: () -> Unit,
     onDuplicatePage: ((Int) -> Unit)?,
     onDeletePage: ((Int) -> Unit)?,
+    sidebarWidthDp: androidx.compose.ui.unit.Dp = 168.dp,
+    onSidebarWidthChange: ((androidx.compose.ui.unit.Dp) -> Unit)? = null,
+    onSidebarDraggingChange: ((Boolean) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     // 0 = Semua, 1 = Bookmark, 2 = Outline
@@ -802,9 +805,22 @@ internal fun NeboPageSidebar(
             }
         )
     }
-    var sidebarWidthDp by remember { mutableStateOf(168.dp) }
+    var localSidebarWidthDp by remember { mutableStateOf(sidebarWidthDp) }
+    val effectiveSidebarWidthDp = if (onSidebarWidthChange != null) sidebarWidthDp else localSidebarWidthDp
+    val latestSidebarWidthDp by rememberUpdatedState(effectiveSidebarWidthDp)
+    val latestOnSidebarWidthChange by rememberUpdatedState(onSidebarWidthChange)
+    val latestOnSidebarDraggingChange by rememberUpdatedState(onSidebarDraggingChange)
+    val updateSidebarWidth: (androidx.compose.ui.unit.Dp) -> Unit = { next ->
+        val clamped = next.coerceIn(138.dp, 340.dp)
+        val cb = latestOnSidebarWidthChange
+        if (cb != null) {
+            cb(clamped)
+        } else {
+            localSidebarWidthDp = clamped
+        }
+    }
     val density = androidx.compose.ui.platform.LocalDensity.current
-    val isTwoColumn = sidebarWidthDp >= 245.dp
+    val isTwoColumn = effectiveSidebarWidthDp >= 245.dp
 
     AnimatedVisibility(
         visible = isOpen,
@@ -818,7 +834,7 @@ internal fun NeboPageSidebar(
             shadowElevation = 8.dp,
             border = BorderStroke(1.dp, LernspaceBorder),
             modifier = Modifier
-                .width(sidebarWidthDp)
+                .width(effectiveSidebarWidthDp)
                 .fillMaxHeight()
         ) {
             Row(modifier = Modifier.fillMaxSize()) {
@@ -1194,15 +1210,19 @@ internal fun NeboPageSidebar(
                     .width(10.dp)
                     .fillMaxHeight()
                     .pointerInput(Unit) {
-                        detectDragGestures { change, dragAmount ->
+                        detectDragGestures(
+                            onDragStart = { latestOnSidebarDraggingChange?.invoke(true) },
+                            onDragEnd = { latestOnSidebarDraggingChange?.invoke(false) },
+                            onDragCancel = { latestOnSidebarDraggingChange?.invoke(false) }
+                        ) { change, dragAmount ->
                             change.consume()
                             val deltaDp = with(density) { dragAmount.x.toDp() }
-                            sidebarWidthDp = (sidebarWidthDp + deltaDp).coerceIn(138.dp, 340.dp)
+                            updateSidebarWidth(latestSidebarWidthDp + deltaDp)
                         }
                     }
                     .pointerInput(Unit) {
                         detectTapGestures(onDoubleTap = {
-                            sidebarWidthDp = if (sidebarWidthDp >= 245.dp) 168.dp else 280.dp
+                            updateSidebarWidth(if (latestSidebarWidthDp >= 245.dp) 168.dp else 280.dp)
                         })
                     },
                 contentAlignment = Alignment.Center

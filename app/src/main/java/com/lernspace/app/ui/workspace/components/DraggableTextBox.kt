@@ -132,6 +132,8 @@ fun DraggableTextBox(
     liveLassoTransformProvider: () -> LiveLassoTransform? = { null },
     isDarkPaper: Boolean = false,
     onCommitMove: (Float, Float) -> Unit,
+    onSnapMove: ((candidateX: Float, candidateY: Float, width: Float, height: Float) -> Offset)? = null,
+    onMoveEnd: (() -> Unit)? = null,
     onCommitResize: (Float, Float) -> Unit,
     onCommitRotate: (Float) -> Unit = {},
     onTextChange: (String) -> Unit,
@@ -166,6 +168,8 @@ fun DraggableTextBox(
     val currentIsSelected by rememberUpdatedState(box.isSelected)
     val currentOnSelect by rememberUpdatedState(onSelect)
     val currentOnCommitMove by rememberUpdatedState(onCommitMove)
+    val currentOnSnapMove by rememberUpdatedState(onSnapMove)
+    val currentOnMoveEnd by rememberUpdatedState(onMoveEnd)
     val currentOnCommitResize by rememberUpdatedState(onCommitResize)
     val currentOnCommitRotate by rememberUpdatedState(onCommitRotate)
     val currentOnBringForward by rememberUpdatedState(onBringForward)
@@ -374,6 +378,8 @@ fun DraggableTextBox(
                             var dragStarted = false
                             var accumDist = 0f
                             var upTime = downTime
+                            var rawX = worldX
+                            var rawY = worldY
                             try {
                                 while (true) {
                                     val ev = awaitPointerEvent(pass = PointerEventPass.Initial)
@@ -389,6 +395,8 @@ fun DraggableTextBox(
                                         if (accumDist > slop) {
                                             dragStarted = true
                                             isDraggingBody = true
+                                            rawX = worldX
+                                            rawY = worldY
                                             if (!currentIsSelected) {
                                                 currentOnSelect()
                                             }
@@ -402,13 +410,18 @@ fun DraggableTextBox(
                                     if (dragStarted) {
                                         ch.consume()
                                         val worldDelta = rotateVector(delta.x, delta.y, worldRotation)
-                                        worldX += worldDelta.x
-                                        worldY += worldDelta.y
+                                        rawX += worldDelta.x
+                                        rawY += worldDelta.y
+                                        val snapped = currentOnSnapMove?.invoke(rawX, rawY, worldWidth, worldHeight)
+                                            ?: Offset(rawX, rawY)
+                                        worldX = snapped.x
+                                        worldY = snapped.y
                                     }
                                 }
                             } finally {
                                 if (dragStarted) {
                                     isDraggingBody = false
+                                    currentOnMoveEnd?.invoke()
                                     currentOnCommitMove(worldX, worldY)
                                 }
                             }
@@ -523,14 +536,30 @@ fun DraggableTextBox(
                         .width(14.dp)
                         .fillMaxHeight()
                         .pointerInput(box.id) {
+                            var rawX = worldX
+                            var rawY = worldY
                             detectDragGestures(
-                                onDragEnd = { currentOnCommitMove(worldX, worldY) },
-                                onDragCancel = { currentOnCommitMove(worldX, worldY) },
+                                onDragStart = {
+                                    rawX = worldX
+                                    rawY = worldY
+                                },
+                                onDragEnd = {
+                                    currentOnMoveEnd?.invoke()
+                                    currentOnCommitMove(worldX, worldY)
+                                },
+                                onDragCancel = {
+                                    currentOnMoveEnd?.invoke()
+                                    currentOnCommitMove(worldX, worldY)
+                                },
                                 onDrag = { change, dragAmount ->
                                     change.consume()
                                     val worldDelta = rotateVector(dragAmount.x, dragAmount.y, worldRotation)
-                                    worldX += worldDelta.x
-                                    worldY += worldDelta.y
+                                    rawX += worldDelta.x
+                                    rawY += worldDelta.y
+                                    val snapped = currentOnSnapMove?.invoke(rawX, rawY, worldWidth, worldHeight)
+                                        ?: Offset(rawX, rawY)
+                                    worldX = snapped.x
+                                    worldY = snapped.y
                                 }
                             )
                         }

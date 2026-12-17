@@ -83,6 +83,22 @@ fun NotebookCoverCanvas(
                         )
                     )
             )
+            if (showCoverTypography) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(0.62f)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = 0.56f),
+                                    Color.Black.copy(alpha = 0.22f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+            }
         } else {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width

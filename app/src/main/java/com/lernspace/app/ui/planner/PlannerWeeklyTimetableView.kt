@@ -182,18 +182,14 @@ internal fun WeeklyTimetableBuilderView(
     }
     val timeNowFormatted = String.format(java.util.Locale.getDefault(), "%02d:%02d", now.hour, now.minute)
 
-    Row(
-        modifier = Modifier.fillMaxSize(),
-        horizontalArrangement = Arrangement.spacedBy(18.dp)
-    ) {
-        // ── Left 9 Cols: Weekly Timetable Grid ────────────────────────────────
-        Column(
-            modifier = Modifier
-                .weight(9f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 560.dp
+
+        val timetablePanel: @Composable (Modifier) -> Unit = { panelModifier ->
+            Column(
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 // Header Bar
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -661,28 +657,18 @@ internal fun WeeklyTimetableBuilderView(
                             }
                         }
                     }
+        }
 
-        VerticalDivider(
-            modifier = Modifier.fillMaxHeight(),
-            thickness = 1.dp,
-            color = LernspaceBorder
-        )
-
-        // ── Right 3 Cols: Kelas Hari Ini + Slot Kosong Terdeteksi ─────────────
-        Column(
-            modifier = Modifier
-                .weight(3f)
-                .fillMaxHeight()
-                .padding(vertical = 4.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Section 1: Kelas Hari Ini
+        val rightPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                modifier = panelModifier.padding(vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                // Section 1: Kelas Hari Ini
+                Column(
+                    modifier = if (isCompact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -700,9 +686,15 @@ internal fun WeeklyTimetableBuilderView(
                         )
                     } else {
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
+                            modifier = if (isCompact) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 240.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            },
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(todayClasses, key = { it.id }) { c ->
@@ -796,8 +788,35 @@ internal fun WeeklyTimetableBuilderView(
                                     )
                                 }
                             }
+                            }
                         }
                     }
+                }
+            }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                timetablePanel(Modifier.fillMaxWidth().height(420.dp))
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                rightPanel(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                timetablePanel(Modifier.weight(9f).fillMaxHeight())
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                rightPanel(Modifier.weight(3f).fillMaxHeight())
             }
         }
     }

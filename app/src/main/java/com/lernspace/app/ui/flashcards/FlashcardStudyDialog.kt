@@ -87,21 +87,32 @@ internal fun FlashcardStudyDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .fillMaxHeight(0.84f),
-            shape = RoundedCornerShape(24.dp),
-            color = LernspaceSurface,
-            border = BorderStroke(1.dp, LernspaceBorder),
-            shadowElevation = 12.dp
+        BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(28.dp),
-                verticalArrangement = Arrangement.SpaceBetween
+            val isCompact = maxWidth < 600.dp
+            Surface(
+                modifier = if (isCompact) {
+                    Modifier
+                        .fillMaxWidth(0.95f)
+                        .fillMaxHeight(0.92f)
+                } else {
+                    Modifier
+                        .fillMaxWidth(0.76f)
+                        .fillMaxHeight(0.84f)
+                },
+                shape = RoundedCornerShape(if (isCompact) 20.dp else 24.dp),
+                color = LernspaceSurface,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                shadowElevation = 12.dp
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(if (isCompact) 16.dp else 28.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
                 // Header & Progress
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
@@ -109,12 +120,14 @@ internal fun FlashcardStudyDialog(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = deck.title,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = if (isCompact) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
-                                color = LernspaceDark
+                                color = LernspaceDark,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (isFinished) "Sesi Selesai" else "Kartu ${currentIndex + 1} dari ${queue.size}",
@@ -136,7 +149,7 @@ internal fun FlashcardStudyDialog(
                             .fillMaxWidth()
                             .height(6.dp)
                             .clip(RoundedCornerShape(3.dp)),
-                        color = AccentBlue,
+                        color = LernspaceDark,
                         trackColor = LernspaceBorder
                     )
                 }
@@ -152,11 +165,12 @@ internal fun FlashcardStudyDialog(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = AccentTeal.copy(alpha = 0.14f),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
                             modifier = Modifier.size(72.dp)
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.CheckCircle, null, tint = AccentTeal, modifier = Modifier.size(40.dp))
+                                Icon(Icons.Filled.CheckCircle, null, tint = LernspaceDark, modifier = Modifier.size(40.dp))
                             }
                         }
                         Spacer(modifier = Modifier.height(16.dp))
@@ -204,15 +218,15 @@ internal fun FlashcardStudyDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(vertical = 20.dp),
+                            .padding(vertical = if (isCompact) 12.dp else 20.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(20.dp),
+                            shape = RoundedCornerShape(if (isCompact) 16.dp else 20.dp),
                             color = LernspaceSurfaceCard,
                             border = BorderStroke(
                                 1.5.dp,
-                                if (rotation > 90f) AccentBlue.copy(alpha = 0.45f) else LernspaceBorder
+                                if (rotation > 90f) LernspaceDark.copy(alpha = 0.45f) else LernspaceBorder
                             ),
                             shadowElevation = 4.dp,
                             modifier = Modifier
@@ -228,7 +242,7 @@ internal fun FlashcardStudyDialog(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .padding(32.dp),
+                                        .padding(if (isCompact) 18.dp else 32.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.SpaceBetween
                                 ) {
@@ -246,12 +260,17 @@ internal fun FlashcardStudyDialog(
                                     }
 
                                     Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(vertical = 10.dp),
                                         horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                                        verticalArrangement = Arrangement.Center
                                     ) {
                                         MarkdownLatexContent(
                                             markdown = currentCard.front,
-                                            baseFontSize = 18.sp,
+                                            baseFontSize = if (isCompact) 16.sp else 18.sp,
                                             textColor = LernspaceDark,
                                             accentColor = LernspaceDark,
                                             defaultBold = true,
@@ -259,15 +278,17 @@ internal fun FlashcardStudyDialog(
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                         if (currentCard.hint.isNotBlank()) {
+                                            Spacer(modifier = Modifier.height(10.dp))
                                             if (showHint) {
                                                 Surface(
                                                     shape = RoundedCornerShape(10.dp),
-                                                    color = Color(0xFFFEF3C7)
+                                                    color = LernspaceSurfaceLow,
+                                                    border = BorderStroke(1.dp, LernspaceBorder)
                                                 ) {
                                                     Text(
                                                         text = "Hint: ${currentCard.hint}",
                                                         fontSize = 13.sp,
-                                                        color = Color(0xFF92400E),
+                                                        color = LernspaceTextPrimary,
                                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                                     )
                                                 }
@@ -293,31 +314,40 @@ internal fun FlashcardStudyDialog(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer { rotationY = 180f }
-                                        .padding(32.dp),
+                                        .padding(if (isCompact) 18.dp else 32.dp),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     verticalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = AccentBlue.copy(alpha = 0.12f)
+                                        color = LernspaceDark
                                     ) {
                                         Text(
                                             text = "JAWABAN",
                                             fontSize = 11.sp,
                                             fontWeight = FontWeight.Bold,
-                                            color = AccentBlue,
+                                            color = LernspaceSurfaceCard,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                         )
                                     }
 
-                                    MarkdownLatexContent(
-                                        markdown = currentCard.back,
-                                        baseFontSize = 17.sp,
-                                        textColor = LernspaceDark,
-                                        accentColor = LernspaceDark,
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(vertical = 10.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        MarkdownLatexContent(
+                                            markdown = currentCard.back,
+                                            baseFontSize = if (isCompact) 15.5.sp else 17.sp,
+                                            textColor = LernspaceDark,
+                                            accentColor = LernspaceDark,
+                                            textAlign = TextAlign.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
 
                                     Text(
                                         text = "Apakah kamu mengingatnya?",
@@ -342,77 +372,106 @@ internal fun FlashcardStudyDialog(
                             Text("Lihat Jawaban", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         }
                     } else {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            data class RatingOption(
-                                val rating: FlashcardRating,
-                                val label: String,
-                                val icon: androidx.compose.ui.graphics.vector.ImageVector,
-                                val tint: Color
-                            )
-                            val ratings = listOf(
-                                RatingOption(FlashcardRating.AGAIN, "Again", Icons.Filled.Refresh, LernspaceTextPrimary),
-                                RatingOption(FlashcardRating.HARD, "Hard", Icons.Filled.QuestionMark, Color(0xFFEC4899)),
-                                RatingOption(FlashcardRating.GOOD, "Good", Icons.Filled.Check, Color(0xFFF59E0B)),
-                                RatingOption(FlashcardRating.EASY, "Easy", Icons.Filled.DoneAll, Color(0xFF10B981))
-                            )
-                            ratings.forEach { opt ->
-                                val intervalText = previewIntervalLabel(currentCard, opt.rating)
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = LernspaceSurfaceCard,
-                                    border = BorderStroke(1.dp, LernspaceBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .clickable {
-                                            onReviewCard(currentCard.id, opt.rating)
-                                            if (opt.rating == FlashcardRating.AGAIN) {
-                                                againCount++
-                                            } else {
-                                                goodCount++
-                                            }
-                                            isFlipped = false
-                                            showHint = false
-                                            currentIndex++
+                        data class RatingOption(
+                            val rating: FlashcardRating,
+                            val label: String,
+                            val icon: androidx.compose.ui.graphics.vector.ImageVector,
+                            val tint: Color
+                        )
+                        val ratings = listOf(
+                            RatingOption(FlashcardRating.AGAIN, "Again", Icons.Filled.Refresh, LernspaceTextSecondary),
+                            RatingOption(FlashcardRating.HARD, "Hard", Icons.Filled.QuestionMark, LernspaceTextPrimary),
+                            RatingOption(FlashcardRating.GOOD, "Good", Icons.Filled.Check, LernspaceDark),
+                            RatingOption(FlashcardRating.EASY, "Easy", Icons.Filled.DoneAll, LernspaceDark)
+                        )
+
+                        @Composable
+                        fun RowScope.RatingTile(opt: RatingOption) {
+                            val intervalText = previewIntervalLabel(currentCard, opt.rating)
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = LernspaceSurfaceCard,
+                                border = BorderStroke(1.dp, LernspaceBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        onReviewCard(currentCard.id, opt.rating)
+                                        if (opt.rating == FlashcardRating.AGAIN) {
+                                            againCount++
+                                        } else {
+                                            goodCount++
                                         }
+                                        isFlipped = false
+                                        showHint = false
+                                        currentIndex++
+                                    }
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Column(
-                                        modifier = Modifier.padding(vertical = 10.dp, horizontal = 6.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = opt.icon,
-                                                contentDescription = null,
-                                                tint = opt.tint,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Text(
-                                                text = opt.label,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = LernspaceTextPrimary
-                                            )
-                                        }
+                                        Icon(
+                                            imageVector = opt.icon,
+                                            contentDescription = null,
+                                            tint = opt.tint,
+                                            modifier = Modifier.size(16.dp)
+                                        )
                                         Text(
-                                            text = intervalText,
-                                            fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = LernspaceTextSecondary
+                                            text = opt.label,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = LernspaceTextPrimary,
+                                            maxLines = 1
                                         )
                                     }
+                                    Text(
+                                        text = intervalText,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = LernspaceTextSecondary,
+                                        maxLines = 1
+                                    )
                                 }
+                            }
+                        }
+
+                        if (isCompact) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RatingTile(ratings[0])
+                                    RatingTile(ratings[1])
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    RatingTile(ratings[2])
+                                    RatingTile(ratings[3])
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                ratings.forEach { opt -> RatingTile(opt) }
                             }
                         }
                     }
                 }
+            }
             }
         }
     }

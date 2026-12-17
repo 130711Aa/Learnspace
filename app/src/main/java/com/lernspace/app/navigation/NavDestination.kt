@@ -31,6 +31,7 @@ sealed class Screen(
     data object MimoLab : Screen("mimo_lab", "Mimo Lab", Icons.Filled.Functions, R.drawable.ic_fn_lab)
     data object Math3DLab : Screen("math3d_lab", "GeoNix", Icons.Filled.ViewInAr, R.drawable.ic_fn_geonix)
     data object Handbook : Screen("handbook", "Handbook", Icons.Filled.AutoStories)
+    data object Labs : Screen("labs", "Labs", Icons.Filled.Functions, R.drawable.ic_fn_lab)
     data object Practice : Screen("practice", "Practice", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
     data object Flashcards : Screen("flashcards", "Cards", Icons.Filled.Style, R.drawable.ic_fn_bookmark)
     data object Quiz : Screen("quiz", "Quiz", Icons.Filled.Quiz, R.drawable.ic_fn_quiz)
@@ -39,11 +40,11 @@ sealed class Screen(
     data object Settings : Screen("settings", "Settings", Icons.Filled.Settings, R.drawable.ic_fn_settings)
 
     companion object {
-        val primaryNavItems get() = listOf(Home, MimoAgent, Planner, Learning, Workspace)
-        val studioNavItems get() = listOf(Math3DLab, MimoLab, Practice, Handbook)
-        val bottomNavItems get() = listOf(Insights, Settings)
+        val primaryNavItems get() = listOf(Home, Planner, Workspace)
+        val studioNavItems get() = listOf(Practice, Labs)
+        val bottomNavItems get() = listOf(Settings)
 
-        val items get() = listOf(Home, MimoAgent, Planner, Learning, Workspace, Math3DLab, MimoLab, Practice, Handbook, Insights, Settings)
+        val items get() = listOf(Home, Planner, Workspace, Practice, Labs, Settings)
     }
 }
 

@@ -18,15 +18,15 @@ val BaseBorder = Color(0xFFE4E4E7)            // Zinc 200 Hairline Border
 val BaseTextPrimary = Color(0xFF09090B)       // Pitch Black
 val BaseTextSecondary = Color(0xFF71717A)     // Zinc 500 Subtext
 
-// Dark Theme (Pitch Black Dominant - Dibalik Sempurna dari Warna Terang)
-val DarkSurface = Color(0xFF000000)           // Pitch Black #000000
-val DarkSurfaceLow = Color(0xFF18181B)        // Zinc 900
-val DarkSurfaceCard = Color(0xFF121214)       // Deep Pure Black Card
-val DarkBorder = Color(0xFF27272A)            // Zinc 800 Hairline Border
-val DarkTextPrimary = Color(0xFFFFFFFF)       // Pure White
-val DarkTextSecondary = Color(0xFFA1A1AA)     // Zinc 400 Subtext
-val DarkHeading = Color(0xFFFFFFFF)           // Pure White Header
-val DarkContainer = Color(0xFF27272A)         // Zinc 800
+// Dark Theme (Matte / Doff Charcoal — Soft Low-Glare Contrast)
+val DarkSurface = Color(0xFF141518)           // Matte Charcoal Base (Doff)
+val DarkSurfaceLow = Color(0xFF212328)        // Soft Matte Container / Input
+val DarkSurfaceCard = Color(0xFF1B1D21)       // Matte Elevated Card
+val DarkBorder = Color(0xFF2E3138)            // Soft Matte Hairline Border
+val DarkTextPrimary = Color(0xFFE5E7EB)       // Soft Off-White (Anti-Glare)
+val DarkTextSecondary = Color(0xFF9CA3AF)     // Matte Muted Gray Subtext
+val DarkHeading = Color(0xFFECEEF2)           // Matte White Header
+val DarkContainer = Color(0xFF2A2D34)         // Matte Neutral Container
 
 // ── Dynamic Semantic Colors (Reaktif 100% Mengikuti Tema Terang / Gelap) ────
 val LernspaceDark: Color

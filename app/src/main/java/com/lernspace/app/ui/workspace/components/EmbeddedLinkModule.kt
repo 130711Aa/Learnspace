@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
@@ -115,6 +116,9 @@ fun EmbeddedLinkModule(
 
     var isPlayingInline by remember(module.id) { mutableStateOf(false) }
     var ytThumb by remember(youtubeId) { mutableStateOf<Bitmap?>(null) }
+    var webPreviewThumb by remember(url) { mutableStateOf<Bitmap?>(null) }
+    var webFavicon by remember(hostLabel) { mutableStateOf<Bitmap?>(null) }
+    var inlineWebViewRef by remember(module.id) { mutableStateOf<WebView?>(null) }
 
     LaunchedEffect(youtubeId) {
         if (youtubeId != null && ytThumb == null) {
@@ -127,6 +131,30 @@ fun EmbeddedLinkModule(
                     conn.inputStream.use { BitmapFactory.decodeStream(it) }
                 } catch (_: Exception) {
                     null
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(url, youtubeId) {
+        if (youtubeId == null && url.startsWith("http")) {
+            if (webPreviewThumb == null) {
+                webPreviewThumb = withContext(Dispatchers.IO) {
+                    fetchOpenGraphPreviewBitmap(url)
+                }
+            }
+            if (webFavicon == null && hostLabel.contains(".")) {
+                webFavicon = withContext(Dispatchers.IO) {
+                    try {
+                        val favUrl = "https://www.google.com/s2/favicons?sz=64&domain=${Uri.encode(hostLabel)}"
+                        val conn = (URL(favUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 4000
+                            readTimeout = 4000
+                        }
+                        conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                    } catch (_: Exception) {
+                        null
+                    }
                 }
             }
         }
@@ -253,55 +281,129 @@ fun EmbeddedLinkModule(
                         }
                     }
                 } else {
-                    // Web Article Card (clean, compact)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Language,
-                                contentDescription = null,
-                                tint = AccentBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = displayTitle,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = titleColor,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                    if (isPlayingInline) {
+                        // Pure headerless Live Interactive Embedded WebView right on the Note Canvas
+                        AndroidView(
+                            factory = { ctx ->
+                                WebView(ctx).apply {
+                                    layoutParams = ViewGroup.LayoutParams(
+                                        ViewGroup.LayoutParams.MATCH_PARENT,
+                                        ViewGroup.LayoutParams.MATCH_PARENT
+                                    )
+                                    settings.javaScriptEnabled = true
+                                    settings.domStorageEnabled = true
+                                    settings.loadWithOverviewMode = true
+                                    settings.useWideViewPort = true
+                                    settings.builtInZoomControls = true
+                                    settings.displayZoomControls = false
+                                    settings.mediaPlaybackRequiresUserGesture = false
+                                    webViewClient = WebViewClient()
+                                    webChromeClient = WebChromeClient()
+                                    setOnTouchListener { v, _ ->
+                                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                                        false
+                                    }
+                                    loadUrl(url)
+                                    inlineWebViewRef = this
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else {
+                        // Rich Visual Web Preview Card (OG cover image + favicon + title + snippet)
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            if (webPreviewThumb != null) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                        .background(if (isDarkTheme) Color(0xFF0F172A) else Color(0xFFF1F5F9))
+                                ) {
+                                    Image(
+                                        bitmap = webPreviewThumb!!.asImageBitmap(),
+                                        contentDescription = displayTitle,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                            }
+
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .then(if (webPreviewThumb == null) Modifier.weight(1f) else Modifier)
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (webFavicon != null) {
+                                        Image(
+                                            bitmap = webFavicon!!.asImageBitmap(),
+                                            contentDescription = null,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clip(RoundedCornerShape(4.dp))
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.Language,
+                                            contentDescription = null,
+                                            tint = subColor,
+                                            modifier = Modifier.size(17.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = displayTitle,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = titleColor,
+                                        maxLines = if (webPreviewThumb != null) 1 else 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (module.subtitle.isNotBlank()) {
+                                    Text(
+                                        text = module.subtitle,
+                                        fontSize = 12.sp,
+                                        color = subColor,
+                                        maxLines = if (webPreviewThumb != null) 2 else 4,
+                                        overflow = TextOverflow.Ellipsis,
+                                        lineHeight = 17.sp
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = hostLabel,
+                                        fontSize = 11.sp,
+                                        color = subColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Tap · Live Web",
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = titleColor.copy(alpha = 0.7f)
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = module.subtitle.ifBlank { url },
-                            fontSize = 12.sp,
-                            color = subColor,
-                            maxLines = 3,
-                            overflow = TextOverflow.Ellipsis,
-                            lineHeight = 17.sp
-                        )
-                        Text(
-                            text = hostLabel,
-                            fontSize = 10.5.sp,
-                            color = AccentBlue,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
                     }
                 }
             }
 
-            // Unified gesture overlay on card body when NOT playing inline (instant tap-to-select & Canva-style drag anywhere!)
-            if (!isPlayingInline || youtubeId == null) {
+            // Unified gesture overlay on card body when NOT playing/interacting inline (instant tap-to-select & Canva-style drag anywhere!)
+            if (!isPlayingInline) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -468,6 +570,7 @@ fun EmbeddedLinkModule(
                 shadowElevation = 6.dp,
                 modifier = Modifier
                     .align(Alignment.TopCenter)
+                    .wrapContentWidth(unbounded = true)
                     .padding(top = 2.dp)
             ) {
                 Row(
@@ -495,7 +598,7 @@ fun EmbeddedLinkModule(
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Icon(Icons.Filled.OpenWith, "Geser", tint = titleColor, modifier = Modifier.size(18.dp))
-                            Text("Geser", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = titleColor)
+                            Text("Geser", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = titleColor, maxLines = 1, softWrap = false)
                         }
                     }
                     if (youtubeId != null) {
@@ -518,7 +621,34 @@ fun EmbeddedLinkModule(
                                 text = if (isPlayingInline) "Stop" else "Putar",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = if (isPlayingInline) subColor else Color(0xFFEF4444)
+                                color = if (isPlayingInline) subColor else Color(0xFFEF4444),
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .height(36.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { isPlayingInline = !isPlayingInline }
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isPlayingInline) Icons.Filled.CheckCircle else Icons.Filled.Language,
+                                contentDescription = if (isPlayingInline) "Selesai Interaksi" else "Buka Live Web",
+                                tint = titleColor,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isPlayingInline) "Selesai" else "Live Web",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = titleColor,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -537,7 +667,7 @@ fun EmbeddedLinkModule(
                             tint = AccentBlue,
                             modifier = Modifier.size(18.dp)
                         )
-                        Text("Buka", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AccentBlue)
+                        Text("Buka", fontSize = 11.5.sp, fontWeight = FontWeight.Medium, color = AccentBlue, maxLines = 1, softWrap = false)
                     }
                     Box(
                         modifier = Modifier
@@ -570,5 +700,68 @@ fun EmbeddedLinkModule(
                 }
             }
         }
+    }
+}
+
+private fun fetchOpenGraphPreviewBitmap(pageUrl: String): Bitmap? {
+    return try {
+        val conn = (URL(pageUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+        }
+        val htmlHead = conn.inputStream.bufferedReader().use { reader ->
+            val buf = CharArray(32768)
+            val read = reader.read(buf)
+            if (read > 0) String(buf, 0, read) else ""
+        }
+        if (htmlHead.isBlank()) return null
+
+        val patterns = listOf(
+            Regex("""<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']""", RegexOption.IGNORE_CASE),
+            Regex("""<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image["']""", RegexOption.IGNORE_CASE)
+        )
+        var rawImgUrl: String? = null
+        for (p in patterns) {
+            val m = p.find(htmlHead)
+            if (m != null) {
+                rawImgUrl = m.groupValues[1].trim()
+                break
+            }
+        }
+        val resolvedImgUrl = when {
+            rawImgUrl.isNullOrBlank() -> return null
+            rawImgUrl.startsWith("//") -> "https:$rawImgUrl"
+            rawImgUrl.startsWith("/") -> {
+                val base = URL(pageUrl)
+                "${base.protocol}://${base.host}$rawImgUrl"
+            }
+            else -> rawImgUrl
+        }
+
+        val imgConn = (URL(resolvedImgUrl).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 5000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36")
+        }
+        val bytes = imgConn.inputStream.use { it.readBytes() }
+        if (bytes.isEmpty()) return null
+
+        val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+        val maxDim = maxOf(opts.outWidth, opts.outHeight)
+        val sample = if (maxDim > 960) (maxDim / 960).coerceAtLeast(1) else 1
+        BitmapFactory.decodeByteArray(
+            bytes,
+            0,
+            bytes.size,
+            BitmapFactory.Options().apply { inSampleSize = sample }
+        )
+    } catch (_: Exception) {
+        null
     }
 }

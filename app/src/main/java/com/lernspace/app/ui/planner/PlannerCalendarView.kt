@@ -91,6 +91,7 @@ internal fun CalendarDeadlineFullView(
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isDark = LocalIsDarkTheme.current
     val todayDate = remember { LocalDate.now() }
     val nowTime = remember { LocalTime.now() }
     val weekStartsOnMonday = AppSettingsManager.weekStartsOnMonday
@@ -140,23 +141,18 @@ internal fun CalendarDeadlineFullView(
     var dragPointerRoot by remember { mutableStateOf(Offset.Zero) }
     var hoveredDropDate by remember { mutableStateOf<LocalDate?>(null) }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .onGloballyPositioned { coords ->
                 rootOffsetInWindow = coords.boundsInRoot().topLeft
             }
     ) {
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            // ── Left 7 Cols: Interactive Monthly Calendar ─────────────────────
+        val isCompact = maxWidth < 560.dp
+
+        val calendarPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             Column(
-                modifier = Modifier
-                    .weight(7f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier = panelModifier.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                     Row(
@@ -287,9 +283,9 @@ internal fun CalendarDeadlineFullView(
                                                 .clickable { onSelectDate(cellDate) },
                                             shape = RoundedCornerShape(8.dp),
                                             color = when {
-                                                isDropHovered -> Color(0xFFDBEAFE)
-                                                isSelected -> Color(0xFFEFF6FF)
-                                                isToday -> Color(0xFFF0FDF4)
+                                                isDropHovered -> if (isDark) AccentBlue.copy(alpha = 0.25f) else Color(0xFFDBEAFE)
+                                                isSelected -> if (isDark) AccentBlue.copy(alpha = 0.16f) else Color(0xFFEFF6FF)
+                                                isToday -> if (isDark) Color(0xFF16A34A).copy(alpha = 0.16f) else Color(0xFFF0FDF4)
                                                 else -> LernspaceSurfaceCard
                                             },
                                             border = androidx.compose.foundation.BorderStroke(
@@ -318,8 +314,12 @@ internal fun CalendarDeadlineFullView(
                                                         color = if (isSelected) AccentBlue else if (isToday) Color(0xFF16A34A) else LernspaceDark
                                                     )
                                                     if (isToday) {
-                                                        Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF16A34A)) {
-                                                            Text("TODAY", fontSize = 7.5.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                                                        if (isCompact) {
+                                                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFF16A34A)))
+                                                        } else {
+                                                            Surface(shape = RoundedCornerShape(3.dp), color = Color(0xFF16A34A)) {
+                                                                Text("TODAY", fontSize = 7.5.sp, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp))
+                                                            }
                                                         }
                                                     } else if (hasOverdueTask) {
                                                         Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFDC2626)))
@@ -423,26 +423,16 @@ internal fun CalendarDeadlineFullView(
                         }
                     }
                 }
+        }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
-
-            // ── Right 5 Cols: Selected Day Details + Upcoming Deadlines ───────
+        val detailsPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             Column(
-                modifier = Modifier
-                    .weight(5f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier = panelModifier.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 // Section 1: Selected Day Details
                 Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
+                    modifier = if (isCompact) Modifier.fillMaxWidth() else Modifier.fillMaxWidth().weight(1f),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                         Row(
@@ -479,9 +469,15 @@ internal fun CalendarDeadlineFullView(
                         HorizontalDivider(color = LernspaceBorder.copy(alpha = 0.7f))
 
                         LazyColumn(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f),
+                            modifier = if (isCompact) {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 320.dp)
+                            } else {
+                                Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f)
+                            },
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             item {
@@ -519,8 +515,8 @@ internal fun CalendarDeadlineFullView(
                                         shape = RoundedCornerShape(8.dp),
                                         color = when {
                                             task.isCompleted -> LernspaceSurfaceLow
-                                            isOverdue -> Color(0xFFFEE2E2).copy(alpha = 0.7f)
-                                            else -> Color(0xFFFEF2F2).copy(alpha = 0.5f)
+                                            isOverdue -> if (isDark) Color(0xFFEF4444).copy(alpha = 0.18f) else Color(0xFFFEE2E2).copy(alpha = 0.7f)
+                                            else -> if (isDark) Color(0xFFEF4444).copy(alpha = 0.10f) else Color(0xFFFEF2F2).copy(alpha = 0.5f)
                                         },
                                         border = androidx.compose.foundation.BorderStroke(
                                             1.dp,
@@ -602,7 +598,7 @@ internal fun CalendarDeadlineFullView(
                                             if (!task.isCompleted) {
                                                 Surface(
                                                     shape = RoundedCornerShape(6.dp),
-                                                    color = Color.White,
+                                                    color = LernspaceSurfaceCard,
                                                     border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
                                                     modifier = Modifier.clickable {
                                                         AcademicWorkspaceState.startFocusSession(
@@ -754,10 +750,14 @@ internal fun CalendarDeadlineFullView(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (isOverdue) Color(0xFFFEF2F2) else LernspaceSurfaceLow,
+                                    color = if (isOverdue) {
+                                        if (isDark) Color(0xFFEF4444).copy(alpha = 0.16f) else Color(0xFFFEF2F2)
+                                    } else LernspaceSurfaceLow,
                                     border = androidx.compose.foundation.BorderStroke(
                                         1.dp,
-                                        if (isOverdue) Color(0xFFFCA5A5) else LernspaceBorder.copy(alpha = 0.7f)
+                                        if (isOverdue) {
+                                            if (isDark) Color(0xFFEF4444).copy(alpha = 0.45f) else Color(0xFFFCA5A5)
+                                        } else LernspaceBorder.copy(alpha = 0.7f)
                                     ),
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -800,6 +800,32 @@ internal fun CalendarDeadlineFullView(
                             }
                         }
                 }
+            }
+        }
+
+        if (isCompact) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                calendarPanel(Modifier.fillMaxWidth().height(340.dp))
+                HorizontalDivider(thickness = 1.dp, color = LernspaceBorder)
+                detailsPanel(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                calendarPanel(Modifier.weight(7f).fillMaxHeight())
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+                detailsPanel(Modifier.weight(5f).fillMaxHeight())
             }
         }
 

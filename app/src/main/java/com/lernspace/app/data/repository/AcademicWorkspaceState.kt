@@ -97,7 +97,7 @@ object AcademicWorkspaceState {
             paperStyle = paperStyle,
             paperColor = paperColor,
             isDarkPaper = isDarkPaper,
-            isScratchpad = false
+            isScratchpad = (canvasType == NoteCanvasType.INFINITE_SCRATCHPAD)
         )
         notes.add(0, newNote)
         com.lernspace.app.data.local.AcademicDatabaseManager.persistNote(newNote)
@@ -114,15 +114,15 @@ object AcademicWorkspaceState {
         val idx = notes.indexOfFirst { it.id == noteId }
         if (idx == -1) return null
         val old = notes[idx]
-        val isUnlinkedScratch = subject == null && old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD
+        val isScratch = old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD
         val updated = old.copy(
             title = newTitle.trim().ifBlank { old.title },
-            subject = subject?.name ?: if (old.canvasType == NoteCanvasType.INFINITE_SCRATCHPAD) "Quick Scratchpad" else "General Study",
+            subject = subject?.name ?: if (isScratch) "Quick Scratchpad" else "General Study",
             subjectId = subject?.id,
             topicId = if (subject != null) topic?.id else null,
             topicName = if (subject != null) topic?.title else null,
             folderId = if (topic == null) folderId else null,
-            isScratchpad = isUnlinkedScratch
+            isScratchpad = isScratch
         )
         notes[idx] = updated
         if (activeEditingNote?.id == noteId) {

@@ -424,6 +424,7 @@ fun GoodnotesNavigationBar(
     onToggleAiAssistant: () -> Unit,
     isSecondBrainOpen: Boolean = false,
     onOpenSecondBrain: () -> Unit = {},
+    onPartialScreenshot: () -> Unit = {},
     isBrowserOpen: Boolean = false,
     onToggleBrowser: () -> Unit = {},
     isHandbookOpen: Boolean = false,
@@ -974,6 +975,14 @@ fun GoodnotesNavigationBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                // Partial Screenshot (Snip anything visible)
+                NavBarIconButton(
+                    icon = Icons.Filled.Crop,
+                    contentDescription = "Partial Screenshot",
+                    isActive = false,
+                    onClick = onPartialScreenshot
+                )
+
                 // Second Brain (Note Network & Backlinks)
                 NavBarIconButton(
                     icon = Icons.Filled.Hub,

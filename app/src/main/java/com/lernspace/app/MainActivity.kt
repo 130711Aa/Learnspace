@@ -27,6 +27,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
 import com.lernspace.app.core.notifications.ReminderScheduler
+import com.lernspace.app.core.sync.GoogleDriveSyncManager
 import com.lernspace.app.data.local.AcademicDatabaseManager
 import com.lernspace.app.data.local.AppSettingsManager
 import com.lernspace.app.data.local.AppThemeMode
@@ -124,6 +125,9 @@ class MainActivity : ComponentActivity() {
                         AppSettingsManager.markNotificationPermissionAsked()
                         notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                     }
+                    GoogleDriveSyncManager.init(applicationContext)
+                    kotlinx.coroutines.delay(3_000L)
+                    GoogleDriveSyncManager.tryAutoSyncSilently(applicationContext)
                 }
 
                 val widgetIntent = pendingWidgetIntent.value
@@ -306,6 +310,9 @@ class MainActivity : ComponentActivity() {
                         onDismiss = { AcademicWorkspaceState.dismissFocusSession() }
                     )
                 }
+
+                // Global Partial Screenshot (Snip) Overlay — captures anything visible on screen
+                com.lernspace.app.ui.components.PartialScreenshotOverlayHost()
             }
             }
         }

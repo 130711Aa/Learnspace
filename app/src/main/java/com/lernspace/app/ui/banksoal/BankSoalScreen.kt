@@ -4,6 +4,7 @@ import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -342,7 +343,7 @@ fun BankSoalScreen(
  * - Compact single-line filter (Subjek, Topik, Konsep, Kesulitan)
  * - Questions do NOT show answers/explanations until worked on!
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun BankSoalCompactBrowseView(
     activeTab: BankSoalMainTab,
@@ -371,318 +372,541 @@ private fun BankSoalCompactBrowseView(
     onPracticeSingle: (BankQuestion) -> Unit,
     onNavigateToQuiz: () -> Unit
 ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Slim Mode Switcher & Actions Row (no redundant title/subtitle)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            // Modern Pill Tab Switcher
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 700.dp
+
+        val searchInputBox: @Composable (Modifier) -> Unit = { boxMod ->
             Surface(
-                color = LernspaceSurfaceCard,
-                shape = RoundedCornerShape(10.dp),
-                border = BorderStroke(1.dp, LernspaceBorder)
-            ) {
-                Row(modifier = Modifier.padding(3.dp)) {
-                    val isCatalog = activeTab == BankSoalMainTab.CATALOG
-                    Surface(
-                        modifier = Modifier.clickable { onTabChange(BankSoalMainTab.CATALOG) },
-                        shape = RoundedCornerShape(7.dp),
-                        color = if (isCatalog) LernspaceDark else Color.Transparent
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.FolderOpen,
-                                null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (isCatalog) Color.White else LernspaceDark
-                            )
-                            Text(
-                                "Katalog Soal",
-                                fontSize = 12.sp,
-                                fontWeight = if (isCatalog) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isCatalog) Color.White else LernspaceDark
-                            )
-                        }
-                    }
-
-                    val isCollection = activeTab == BankSoalMainTab.COLLECTION
-                    Surface(
-                        modifier = Modifier.clickable { onTabChange(BankSoalMainTab.COLLECTION) },
-                        shape = RoundedCornerShape(7.dp),
-                        color = if (isCollection) LernspaceDark else Color.Transparent
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                Icons.Filled.LockOpen,
-                                null,
-                                modifier = Modifier.size(14.dp),
-                                tint = if (isCollection) Color.White else LernspaceDark
-                            )
-                            Text(
-                                "Koleksi & Pembahasan (${attemptedQuestions.size})",
-                                fontSize = 12.sp,
-                                fontWeight = if (isCollection) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isCollection) Color.White else LernspaceDark
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Right header actions
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onRefresh, enabled = !isLoading) {
-                    if (isLoading) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Filled.Refresh, "Refresh", tint = LernspaceDark, modifier = Modifier.size(20.dp))
-                    }
-                }
-
-                Button(
-                    onClick = onNavigateToQuiz,
-                    colors = ButtonDefaults.buttonColors(containerColor = LernspaceSurfaceCard, contentColor = LernspaceDark),
-                    shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, LernspaceBorder),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(14.dp), tint = AccentPurple)
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Buat Kuis AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-
-                if (activeTab == BankSoalMainTab.CATALOG && filteredQuestions.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            val scope = buildString {
-                                if (selectedSubject != "Semua") append(selectedSubject) else append("Semua Subjek")
-                                if (selectedTopic != "Semua") append(" › $selectedTopic")
-                                if (selectedSubtopic != "Semua") append(" › $selectedSubtopic")
-                            }
-                            onOpenPackageDialog(filteredQuestions, scope)
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Filled.AutoStories, null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Buat Paket Soal (${filteredQuestions.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                } else if (activeTab == BankSoalMainTab.COLLECTION && attemptedQuestions.isNotEmpty()) {
-                    Button(
-                        onClick = {
-                            onOpenPackageDialog(attemptedQuestions, "Koleksi & Pembahasan Tersimpan")
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
-                        shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Icon(Icons.Filled.Replay, null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Latihan Ulang Koleksi (${attemptedQuestions.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-        }
-
-        // Offline Cache Indicator Banner
-        if (SupabaseBankSoalClient.isOperatingOffline) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                color = AccentAmber.copy(alpha = 0.12f),
                 shape = RoundedCornerShape(8.dp),
-                border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.35f))
+                color = LernspaceSurfaceLow,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                modifier = boxMod.height(38.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
-                        Icons.Filled.CloudOff,
+                        painterResource(R.drawable.ic_fn_search),
                         contentDescription = null,
-                        tint = AccentAmber,
-                        modifier = Modifier.size(16.dp)
+                        tint = LernspaceTextSecondary,
+                        modifier = Modifier.size(14.dp)
                     )
-                    Text(
-                        text = "Mode Offline: Menampilkan ${allQuestions.size} soal tersimpan di perangkat. Latihan mandiri & lembar coretan tetap aktif.",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = LernspaceDark,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        onClick = onRefresh,
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                    Box(
+                        modifier = Modifier.weight(1f),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Text("Hubungkan Ulang", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                        if (searchQuery.isEmpty()) {
+                            Text(
+                                text = "Cari soal, topik, konsep...",
+                                fontSize = 12.sp,
+                                color = LernspaceTextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        androidx.compose.foundation.text.BasicTextField(
+                            value = searchQuery,
+                            onValueChange = onSearchQueryChange,
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(
+                                fontSize = 12.sp,
+                                color = LernspaceDark
+                            ),
+                            cursorBrush = androidx.compose.ui.graphics.SolidColor(LernspaceDark),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(
+                            onClick = { onSearchQueryChange("") },
+                            modifier = Modifier.size(20.dp)
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_fn_eraser),
+                                contentDescription = "Hapus pencarian",
+                                tint = LernspaceTextSecondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // COMPACT FILTER BAR (Single unified horizontal bar - hemat tempat)
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(10.dp),
-            color = LernspaceSurfaceCard,
-            border = BorderStroke(1.dp, LernspaceBorder)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isCompact) 10.dp else 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                // Dropdown 1: Subjek
-                CompactFilterDropdown(
-                    label = "Subjek",
-                    selectedValue = selectedSubject,
-                    options = availableSubjects,
-                    onSelect = onSelectSubject
-                )
+            // Mode Switcher & Actions (2 clean rows on Mobile, 1 row on Tablet)
+            if (isCompact) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Surface(
+                            color = LernspaceSurfaceCard,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(3.dp)
+                            ) {
+                                val isCatalog = activeTab == BankSoalMainTab.CATALOG
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onTabChange(BankSoalMainTab.CATALOG) },
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (isCatalog) LernspaceDark else Color.Transparent
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.FolderOpen,
+                                            null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = if (isCatalog) Color.White else LernspaceDark
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            "Katalog",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isCatalog) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isCatalog) Color.White else LernspaceDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
 
-                // Dropdown 2: Topik
-                CompactFilterDropdown(
-                    label = "Topik",
-                    selectedValue = selectedTopic,
-                    options = availableTopics,
-                    onSelect = onSelectTopic
-                )
-
-                // Dropdown 3: Konsep (Sub-topik)
-                if (availableSubtopics.size > 1) {
-                    CompactFilterDropdown(
-                        label = "Konsep",
-                        selectedValue = selectedSubtopic,
-                        options = availableSubtopics,
-                        onSelect = onSelectSubtopic
-                    )
-                }
-
-                // Dropdown 4: Tingkat Kesulitan
-                CompactFilterDropdown(
-                    label = "Tingkat",
-                    selectedValue = when (selectedDifficulty) {
-                        "EASY" -> "Mudah"
-                        "MEDIUM" -> "Sedang"
-                        "HARD" -> "Sulit"
-                        else -> "Semua"
-                    },
-                    options = listOf("Semua", "Mudah", "Sedang", "Sulit"),
-                    onSelect = {
-                        val key = when (it) {
-                            "Mudah" -> "EASY"
-                            "Sedang" -> "MEDIUM"
-                            "Sulit" -> "HARD"
-                            else -> "Semua"
-                        }
-                        onSelectDifficulty(key)
-                    }
-                )
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                // Compact Search Input
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = onSearchQueryChange,
-                    placeholder = { Text("Cari soal...", fontSize = 11.sp) },
-                    leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, modifier = Modifier.size(14.dp)) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchQueryChange("") }) {
-                                Icon(painterResource(R.drawable.ic_fn_eraser), "Hapus pencarian", modifier = Modifier.size(12.dp))
+                                val isCollection = activeTab == BankSoalMainTab.COLLECTION
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clickable { onTabChange(BankSoalMainTab.COLLECTION) },
+                                    shape = RoundedCornerShape(7.dp),
+                                    color = if (isCollection) LernspaceDark else Color.Transparent
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            Icons.Filled.LockOpen,
+                                            null,
+                                            modifier = Modifier.size(13.dp),
+                                            tint = if (isCollection) Color.White else LernspaceDark
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            "Koleksi (${attemptedQuestions.size})",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = if (isCollection) FontWeight.Bold else FontWeight.Medium,
+                                            color = if (isCollection) Color.White else LernspaceDark,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(8.dp),
-                    modifier = Modifier.width(220.dp).height(38.dp)
-                )
-            }
-        }
 
-        val displayList = if (activeTab == BankSoalMainTab.CATALOG) filteredQuestions else attemptedQuestions.filter { q ->
-            (selectedSubject == "Semua" || q.subjectName == selectedSubject) &&
-            (selectedTopic == "Semua" || q.topicTitle == selectedTopic) &&
-            (selectedSubtopic == "Semua" || q.subtopicTitle == selectedSubtopic)
-        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = LernspaceSurfaceCard,
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            IconButton(onClick = onRefresh, enabled = !isLoading) {
+                                if (isLoading) {
+                                    CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
+                                } else {
+                                    Icon(Icons.Filled.Refresh, "Refresh", tint = LernspaceDark, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
 
-        // Question List
-        if (isLoading) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = LernspaceDark)
-            }
-        } else if (displayList.isEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                color = LernspaceSurfaceCard,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, LernspaceBorder)
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(32.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = onNavigateToQuiz,
+                            colors = ButtonDefaults.buttonColors(containerColor = LernspaceSurfaceCard, contentColor = LernspaceDark),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Buat Kuis AI", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        }
+
+                        if (activeTab == BankSoalMainTab.CATALOG && filteredQuestions.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    val scope = buildString {
+                                        if (selectedSubject != "Semua") append(selectedSubject) else append("Semua Subjek")
+                                        if (selectedTopic != "Semua") append(" › $selectedTopic")
+                                        if (selectedSubtopic != "Semua") append(" › $selectedSubtopic")
+                                    }
+                                    onOpenPackageDialog(filteredQuestions, scope)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.AutoStories, null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Paket (${filteredQuestions.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        } else if (activeTab == BankSoalMainTab.COLLECTION && attemptedQuestions.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    onOpenPackageDialog(attemptedQuestions, "Koleksi & Pembahasan Tersimpan")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Replay, null, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Latihan (${attemptedQuestions.size})", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (activeTab == BankSoalMainTab.COLLECTION) Icons.Filled.Lock else Icons.Filled.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(44.dp),
-                        tint = LernspaceTextSecondary
+                    // Modern Pill Tab Switcher
+                    Surface(
+                        color = LernspaceSurfaceCard,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, LernspaceBorder)
+                    ) {
+                        Row(modifier = Modifier.padding(3.dp)) {
+                            val isCatalog = activeTab == BankSoalMainTab.CATALOG
+                            Surface(
+                                modifier = Modifier.clickable { onTabChange(BankSoalMainTab.CATALOG) },
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (isCatalog) LernspaceDark else Color.Transparent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.FolderOpen,
+                                        null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = if (isCatalog) Color.White else LernspaceDark
+                                    )
+                                    Text(
+                                        "Katalog Soal",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isCatalog) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCatalog) Color.White else LernspaceDark
+                                    )
+                                }
+                            }
+
+                            val isCollection = activeTab == BankSoalMainTab.COLLECTION
+                            Surface(
+                                modifier = Modifier.clickable { onTabChange(BankSoalMainTab.COLLECTION) },
+                                shape = RoundedCornerShape(7.dp),
+                                color = if (isCollection) LernspaceDark else Color.Transparent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.LockOpen,
+                                        null,
+                                        modifier = Modifier.size(14.dp),
+                                        tint = if (isCollection) Color.White else LernspaceDark
+                                    )
+                                    Text(
+                                        "Koleksi & Pembahasan (${attemptedQuestions.size})",
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isCollection) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isCollection) Color.White else LernspaceDark
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Right header actions
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onRefresh, enabled = !isLoading) {
+                            if (isLoading) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Filled.Refresh, "Refresh", tint = LernspaceDark, modifier = Modifier.size(20.dp))
+                            }
+                        }
+
+                        Button(
+                            onClick = onNavigateToQuiz,
+                            colors = ButtonDefaults.buttonColors(containerColor = LernspaceSurfaceCard, contentColor = LernspaceDark),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Buat Kuis AI", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+
+                        if (activeTab == BankSoalMainTab.CATALOG && filteredQuestions.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    val scope = buildString {
+                                        if (selectedSubject != "Semua") append(selectedSubject) else append("Semua Subjek")
+                                        if (selectedTopic != "Semua") append(" › $selectedTopic")
+                                        if (selectedSubtopic != "Semua") append(" › $selectedSubtopic")
+                                    }
+                                    onOpenPackageDialog(filteredQuestions, scope)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.AutoStories, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Buat Paket Soal (${filteredQuestions.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        } else if (activeTab == BankSoalMainTab.COLLECTION && attemptedQuestions.isNotEmpty()) {
+                            Button(
+                                onClick = {
+                                    onOpenPackageDialog(attemptedQuestions, "Koleksi & Pembahasan Tersimpan")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = LernspaceDark, contentColor = Color.White),
+                                shape = RoundedCornerShape(8.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                            ) {
+                                Icon(Icons.Filled.Replay, null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Latihan Ulang Koleksi (${attemptedQuestions.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Offline Cache Indicator Banner
+            if (SupabaseBankSoalClient.isOperatingOffline) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = AccentAmber.copy(alpha = 0.12f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, AccentAmber.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.CloudOff,
+                            contentDescription = null,
+                            tint = AccentAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Mode Offline: Menampilkan ${allQuestions.size} soal tersimpan di perangkat.",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = LernspaceDark,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onRefresh,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Text("Ulang", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentAmber)
+                        }
+                    }
+                }
+            }
+
+            // COMPACT FILTER BAR (Stacked Search + Scrollable Chips on Mobile, Single Bar on Tablet)
+            val filterDropdownsRow: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    CompactFilterDropdown(
+                        label = "Subjek",
+                        selectedValue = selectedSubject,
+                        options = availableSubjects,
+                        onSelect = onSelectSubject
                     )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Text(
-                        text = if (activeTab == BankSoalMainTab.COLLECTION) "Belum Ada Soal di Koleksi" else "Tidak Ada Soal yang Sesuai",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp,
-                        color = LernspaceDark
+                    CompactFilterDropdown(
+                        label = "Topik",
+                        selectedValue = selectedTopic,
+                        options = availableTopics,
+                        onSelect = onSelectTopic
                     )
-                    Text(
-                        text = if (activeTab == BankSoalMainTab.COLLECTION) "Kerjakan latihan soal di tab Katalog terlebih dahulu. Pembahasan soal akan otomatis terbuka di sini!" else "Coba ubah filter Subjek atau Topik di atas.",
-                        fontSize = 12.sp,
-                        color = LernspaceTextSecondary
+                    if (availableSubtopics.size > 1) {
+                        CompactFilterDropdown(
+                            label = "Konsep",
+                            selectedValue = selectedSubtopic,
+                            options = availableSubtopics,
+                            onSelect = onSelectSubtopic
+                        )
+                    }
+                    CompactFilterDropdown(
+                        label = "Tingkat",
+                        selectedValue = when (selectedDifficulty) {
+                            "EASY" -> "Mudah"
+                            "MEDIUM" -> "Sedang"
+                            "HARD" -> "Sulit"
+                            else -> "Semua"
+                        },
+                        options = listOf("Semua", "Mudah", "Sedang", "Sulit"),
+                        onSelect = {
+                            val key = when (it) {
+                                "Mudah" -> "EASY"
+                                "Sedang" -> "MEDIUM"
+                                "Sulit" -> "HARD"
+                                else -> "Semua"
+                            }
+                            onSelectDifficulty(key)
+                        }
                     )
                 }
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                itemsIndexed(displayList, key = { _, item -> item.id }) { index, q ->
-                    val isAttempted = BankSoalAttemptManager.isAttempted(q.id)
-                    val attempt = BankSoalAttemptManager.getAttempt(q.id)
 
-                    CompactQuestionCard(
-                        question = q,
-                        index = index,
-                        isCollectionMode = activeTab == BankSoalMainTab.COLLECTION,
-                        isAttempted = isAttempted,
-                        attemptRecord = attempt,
-                        onPractice = { onPracticeSingle(q) },
-                        onPracticeConcept = q.subtopicTitle?.let { concept ->
-                            { onPracticeConcept(concept) }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                color = LernspaceSurfaceCard,
+                border = BorderStroke(1.dp, LernspaceBorder)
+            ) {
+                if (isCompact) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        searchInputBox(Modifier.fillMaxWidth())
+                        filterDropdownsRow()
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            filterDropdownsRow()
                         }
-                    )
+                        searchInputBox(Modifier.width(220.dp))
+                    }
+                }
+            }
+
+            val displayList = if (activeTab == BankSoalMainTab.CATALOG) filteredQuestions else attemptedQuestions.filter { q ->
+                (selectedSubject == "Semua" || q.subjectName == selectedSubject) &&
+                (selectedTopic == "Semua" || q.topicTitle == selectedTopic) &&
+                (selectedSubtopic == "Semua" || q.subtopicTitle == selectedSubtopic)
+            }
+
+            // Question List
+            if (isLoading) {
+                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = LernspaceDark)
+                }
+            } else if (displayList.isEmpty()) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    color = LernspaceSurfaceCard,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, LernspaceBorder)
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxSize().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = if (activeTab == BankSoalMainTab.COLLECTION) Icons.Filled.Lock else Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(44.dp),
+                            tint = LernspaceTextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = if (activeTab == BankSoalMainTab.COLLECTION) "Belum Ada Soal di Koleksi" else "Tidak Ada Soal yang Sesuai",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = LernspaceDark,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = if (activeTab == BankSoalMainTab.COLLECTION) "Kerjakan latihan soal di tab Katalog terlebih dahulu. Pembahasan soal akan otomatis terbuka di sini!" else "Coba ubah filter Subjek atau Topik di atas.",
+                            fontSize = 12.sp,
+                            color = LernspaceTextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    itemsIndexed(displayList, key = { _, item -> item.id }) { index, q ->
+                        val isAttempted = BankSoalAttemptManager.isAttempted(q.id)
+                        val attempt = BankSoalAttemptManager.getAttempt(q.id)
+
+                        CompactQuestionCard(
+                            question = q,
+                            index = index,
+                            isCollectionMode = activeTab == BankSoalMainTab.COLLECTION,
+                            isAttempted = isAttempted,
+                            attemptRecord = attempt,
+                            onPractice = { onPracticeSingle(q) },
+                            onPracticeConcept = q.subtopicTitle?.let { concept ->
+                                { onPracticeConcept(concept) }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -771,74 +995,71 @@ private fun CompactQuestionCard(
             modifier = Modifier.fillMaxWidth().padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Taxonomy & Status Row
-            Row(
+            // Taxonomy & Status Row (wraps cleanly on Mobile so badges never squish)
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                // Index Badge
+                Surface(
+                    color = LernspaceDark,
+                    shape = RoundedCornerShape(4.dp)
                 ) {
-                    // Index Badge
-                    Surface(
-                        color = LernspaceDark,
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = "#${index + 1}",
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                        )
-                    }
+                    Text(
+                        text = "#${index + 1}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                    )
+                }
 
-                    // Subjek Badge
-                    Surface(
-                        color = AccentBlue.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = question.subjectName,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = AccentBlue,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    // Topik Badge
-                    Surface(
-                        color = AccentPurple.copy(alpha = 0.1f),
-                        shape = RoundedCornerShape(4.dp)
-                    ) {
-                        Text(
-                            text = question.topicTitle,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = AccentPurple,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                        )
-                    }
-
-                    // Konsep Badge
-                    if (!question.subtopicTitle.isNullOrBlank()) {
+                        // Subjek Badge
                         Surface(
-                            color = AccentGreen.copy(alpha = 0.1f),
-                            shape = RoundedCornerShape(4.dp)
+                            color = LernspaceSurfaceLow,
+                            shape = RoundedCornerShape(4.dp),
+                            border = BorderStroke(1.dp, LernspaceBorder)
                         ) {
                             Text(
-                                text = question.subtopicTitle,
+                                text = question.subjectName,
                                 fontSize = 10.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = AccentGreen,
+                                fontWeight = FontWeight.SemiBold,
+                                color = LernspaceTextPrimary,
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
-                    }
-                }
+
+                        // Topik Badge
+                        Surface(
+                            color = LernspaceSurfaceLow,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Text(
+                                text = question.topicTitle,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = LernspaceTextSecondary,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+
+                        // Konsep Badge
+                        if (!question.subtopicTitle.isNullOrBlank()) {
+                            Surface(
+                                color = LernspaceSurfaceLow,
+                                shape = RoundedCornerShape(4.dp)
+                            ) {
+                                Text(
+                                    text = question.subtopicTitle,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = LernspaceTextSecondary,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
 
                 // Attempted status pill
                 if (isAttempted) {
@@ -859,7 +1080,7 @@ private fun CompactQuestionCard(
                                 tint = if (wasCorrect) AccentGreen else AccentRed
                             )
                             Text(
-                                text = if (wasCorrect) "Sudah Dikerjakan • Benar" else "Sudah Dikerjakan • Perlu Review",
+                                text = if (wasCorrect) "Benar" else "Perlu Review",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = if (wasCorrect) AccentGreen else AccentRed
@@ -961,18 +1182,19 @@ private fun CompactQuestionCard(
                     if (!question.explanation.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(7.dp),
-                            color = AccentPurple.copy(alpha = 0.08f),
+                            color = LernspaceSurfaceLow,
+                            border = BorderStroke(1.dp, LernspaceBorder),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Icon(Icons.Filled.Lightbulb, null, modifier = Modifier.size(13.dp), tint = AccentPurple)
-                                    Text("Pembahasan:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = AccentPurple)
+                                    Icon(Icons.Filled.Lightbulb, null, modifier = Modifier.size(13.dp), tint = LernspaceDark)
+                                    Text("Pembahasan:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = LernspaceDark)
                                 }
                                 MarkdownLatexContent(
                                     markdown = question.explanation,
                                     baseFontSize = 12.sp,
-                                    textColor = LernspaceDark
+                                    textColor = LernspaceTextPrimary
                                 )
                             }
                         }
@@ -980,11 +1202,12 @@ private fun CompactQuestionCard(
                 }
             }
 
-            // Bottom action row
-            Row(
+            // Bottom action row (wraps cleanly on Mobile)
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 if (isAttempted) {
                     TextButton(
@@ -995,14 +1218,14 @@ private fun CompactQuestionCard(
                             imageVector = if (expandedExplanation) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
                             contentDescription = null,
                             modifier = Modifier.size(14.dp),
-                            tint = AccentBlue
+                            tint = LernspaceDark
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = if (expandedExplanation) "Sembunyikan Pembahasan" else "Lihat Pembahasan Lengkap",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = AccentBlue
+                            color = LernspaceDark
                         )
                     }
                 } else {
@@ -1016,17 +1239,20 @@ private fun CompactQuestionCard(
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     if (!question.subtopicTitle.isNullOrBlank() && onPracticeConcept != null) {
                         OutlinedButton(
                             onClick = onPracticeConcept,
                             shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, AccentPurple.copy(alpha = 0.5f)),
+                            border = BorderStroke(1.dp, LernspaceBorder),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         ) {
-                            Icon(Icons.Filled.AutoStories, null, modifier = Modifier.size(12.dp), tint = AccentPurple)
+                            Icon(Icons.Filled.AutoStories, null, modifier = Modifier.size(12.dp), tint = LernspaceDark)
                             Spacer(modifier = Modifier.width(4.dp))
-                            Text("Paket Konsep Ini", fontSize = 11.sp, color = AccentPurple, fontWeight = FontWeight.SemiBold)
+                            Text("Paket Konsep Ini", fontSize = 11.sp, color = LernspaceDark, fontWeight = FontWeight.SemiBold)
                         }
                     }
 
@@ -1056,6 +1282,7 @@ private fun CompactQuestionCard(
  * Left: Question Body + Large Rounded Options + Timer & Navigation Bar
  * Right: "Semua Soal" Header + Number Grid (5 cols, answered/flagged) + Pink Finish Button
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BankSoalSplitPracticeView(
     questions: List<BankQuestion>,
@@ -1101,210 +1328,225 @@ private fun BankSoalSplitPracticeView(
         )
     }
 
-    Row(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.White)
+            .background(LernspaceSurface)
     ) {
-        // ── LEFT COLUMN: QUESTION VIEWPORT & CONTROLS ─────────────────────
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .padding(horizontal = 24.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.SpaceBetween
-        ) {
-            // Top Bar: [ ✕ ] [ Thin Progress Bar ] [ 🚩 ] [ ☀️ ]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(16.dp)
+        val isCompact = maxWidth < 700.dp
+
+        LaunchedEffect(isCompact) {
+            if (isCompact && isSidebarExpanded) {
+                onToggleSidebar()
+            }
+        }
+
+        val questionColumn: @Composable (Modifier) -> Unit = { colMod ->
+            Column(
+                modifier = colMod
+                    .padding(
+                        horizontal = if (isCompact) 14.dp else 28.dp,
+                        vertical = if (isCompact) 12.dp else 20.dp
+                    ),
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                IconButton(onClick = { showCancelDialog = true }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.Close, contentDescription = "Tutup", tint = LernspaceDark)
+                // Top Bar: [ ✕ ] [ Thin Progress Bar ] [ 🚩 ] [ ☀️ ]
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (isCompact) 10.dp else 16.dp)
+                ) {
+                    IconButton(onClick = { showCancelDialog = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.Close, contentDescription = "Tutup", tint = LernspaceDark)
+                    }
+
+                    // Thin sleek progress bar
+                    val progress = (currentIndex + 1).toFloat() / questions.size.toFloat()
+                    LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(4.dp)
+                            .clip(RoundedCornerShape(2.dp)),
+                        color = LernspaceDark,
+                        trackColor = LernspaceBorder
+                    )
+
+                    // Flag / Bookmark (Ragu-ragu)
+                    IconButton(
+                        onClick = { onToggleFlag(currentIndex) },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_fn_bookmark),
+                            contentDescription = "Ragu-ragu",
+                            tint = if (isFlagged) Color(0xFFF59E0B) else Color.Gray
+                        )
+                    }
+
+                    // Theme / Sun indicator
+                    IconButton(onClick = { /* toggle theme */ }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Filled.WbSunny, contentDescription = "Tema", tint = Color.Gray)
+                    }
                 }
 
-                // Thin sleek progress bar
-                val progress = (currentIndex + 1).toFloat() / questions.size.toFloat()
-                LinearProgressIndicator(
-                    progress = { progress },
+                // Center Content: Question Statement + Options
+                Column(
                     modifier = Modifier
                         .weight(1f)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp)),
-                    color = Color.Black,
-                    trackColor = Color(0xFFE5E7EB)
-                )
-
-                // Flag / Bookmark (Ragu-ragu)
-                IconButton(
-                    onClick = { onToggleFlag(currentIndex) },
-                    modifier = Modifier.size(28.dp)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = if (isCompact) 12.dp else 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isCompact) 14.dp else 22.dp)
                 ) {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_fn_bookmark),
-                        contentDescription = "Ragu-ragu",
-                        tint = if (isFlagged) Color(0xFFF59E0B) else Color.Gray
+                    // LaTeX Question
+                    MarkdownLatexContent(
+                        markdown = q.questionText,
+                        baseFontSize = if (isCompact) 15.5.sp else 17.sp,
+                        textColor = LernspaceTextPrimary
                     )
-                }
 
-                // Theme / Sun indicator
-                IconButton(onClick = { /* toggle theme */ }, modifier = Modifier.size(28.dp)) {
-                    Icon(Icons.Filled.WbSunny, contentDescription = "Tema", tint = Color.Gray)
-                }
-            }
+                    Spacer(modifier = Modifier.height(if (isCompact) 4.dp else 8.dp))
 
-            // Center Content: Question Statement + Options
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(vertical = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(22.dp)
-            ) {
-                // LaTeX Question
-                MarkdownLatexContent(
-                    markdown = q.questionText,
-                    baseFontSize = 17.sp,
-                    textColor = Color(0xFF111827)
-                )
+                    // Spacious rounded rectangular options
+                    q.options.forEachIndexed { optIdx, opt ->
+                        val isSelected = selectedOptionIdx == optIdx
 
-                Spacer(modifier = Modifier.height(8.dp))
-
-                // Spacious rounded rectangular options (matching screenshot)
-                q.options.forEachIndexed { optIdx, opt ->
-                    val isSelected = selectedOptionIdx == optIdx
-
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectOption(currentIndex, optIdx) },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isSelected) Color(0xFFE5E7EB) else Color.White,
-                        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, if (isSelected) Color(0xFF374151) else Color(0xFFE5E7EB))
-                    ) {
-                        Box(
+                        Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 20.dp, vertical = 14.dp)
-                        ) {
-                            MarkdownLatexContent(
-                                markdown = opt.optionText,
-                                baseFontSize = 15.sp,
-                                textColor = Color(0xFF111827)
+                                .clickable { onSelectOption(currentIndex, optIdx) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) LernspaceSurfaceLow else LernspaceSurfaceCard,
+                            border = BorderStroke(
+                                if (isSelected) 1.5.dp else 1.dp,
+                                if (isSelected) LernspaceDark else LernspaceBorder
                             )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(
+                                        horizontal = if (isCompact) 14.dp else 20.dp,
+                                        vertical = if (isCompact) 12.dp else 14.dp
+                                    )
+                            ) {
+                                MarkdownLatexContent(
+                                    markdown = opt.optionText,
+                                    baseFontSize = if (isCompact) 14.sp else 15.sp,
+                                    textColor = LernspaceTextPrimary
+                                )
+                            }
                         }
                     }
                 }
-            }
 
-            // Bottom Bar: [ 🟡 Timer ] [ ← 1/15 → ] [ ⊞ Grid Toggle ]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                // Left: Timer Pill
+                // Bottom Bar: [ Timer ] [ ← 1/15 → ] [ ⊞ Grid Toggle ]
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.AccessTime,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp),
-                        tint = Color(0xFFF59E0B)
-                    )
-                    Text(
-                        text = timeFormatted,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF1F2937)
-                    )
-                }
-
-                // Center: Navigation Pill (← 1/15 →)
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = Color.White,
-                    border = BorderStroke(1.dp, Color(0xFFE5E7EB))
-                ) {
+                    // Left: Timer Pill
                     Row(
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(
-                            onClick = { onNavigateIndex(currentIndex - 1) },
-                            enabled = currentIndex > 0,
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Sebelumnya", modifier = Modifier.size(16.dp))
-                        }
-
+                        Icon(
+                            imageVector = Icons.Filled.AccessTime,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = LernspaceTextSecondary
+                        )
                         Text(
-                            text = "${currentIndex + 1}/${questions.size}",
+                            text = timeFormatted,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
-                            color = Color(0xFF111827)
+                            color = LernspaceTextPrimary
                         )
+                    }
 
-                        IconButton(
-                            onClick = { onNavigateIndex(currentIndex + 1) },
-                            enabled = currentIndex < questions.lastIndex,
-                            modifier = Modifier.size(24.dp)
+                    // Center: Navigation Pill (← 1/15 →)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = LernspaceSurfaceCard,
+                        border = BorderStroke(1.dp, LernspaceBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Berikutnya", modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = { onNavigateIndex(currentIndex - 1) },
+                                enabled = currentIndex > 0,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Sebelumnya", modifier = Modifier.size(16.dp), tint = LernspaceDark)
+                            }
+
+                            Text(
+                                text = "${currentIndex + 1}/${questions.size}",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = LernspaceTextPrimary
+                            )
+
+                            IconButton(
+                                onClick = { onNavigateIndex(currentIndex + 1) },
+                                enabled = currentIndex < questions.lastIndex,
+                                modifier = Modifier.size(24.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = "Berikutnya", modifier = Modifier.size(16.dp), tint = LernspaceDark)
+                            }
                         }
                     }
-                }
 
-                // Right: Grid Sidebar Toggle
-                IconButton(onClick = onToggleSidebar, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = Icons.Filled.GridView,
-                        contentDescription = "Toggle Grid",
-                        tint = if (isSidebarExpanded) Color.Black else Color.Gray
-                    )
+                    // Right: Grid Sidebar Toggle
+                    IconButton(onClick = onToggleSidebar, modifier = Modifier.size(32.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.GridView,
+                            contentDescription = "Toggle Grid",
+                            tint = if (isSidebarExpanded) LernspaceDark else LernspaceTextSecondary
+                        )
+                    }
                 }
             }
         }
 
-        // ── RIGHT COLUMN: SIDEBAR ("Semua Soal" + Number Grid + Finish Button) ──
-        AnimatedVisibility(
-            visible = isSidebarExpanded,
-            enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
-            exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
-        ) {
+        val sidebarPanel: @Composable () -> Unit = {
             Surface(
                 modifier = Modifier
-                    .width(320.dp)
+                    .width(if (isCompact) 280.dp else 280.dp)
                     .fillMaxHeight(),
-                color = Color(0xFFFAFAFA),
-                border = BorderStroke(1.dp, Color(0xFFE5E7EB))
+                color = LernspaceSurface,
+                border = BorderStroke(1.dp, LernspaceBorder),
+                shadowElevation = if (isCompact) 16.dp else 0.dp
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(20.dp),
+                        .padding(if (isCompact) 16.dp else 20.dp),
                     verticalArrangement = Arrangement.SpaceBetween
                 ) {
                     // Top: Title & Metadata
-                    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             IconButton(onClick = onToggleSidebar, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tutup Sidebar", modifier = Modifier.size(16.dp))
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Tutup Sidebar", modifier = Modifier.size(16.dp), tint = LernspaceDark)
                             }
                             Text(
                                 text = "Semua Soal",
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111827)
+                                color = LernspaceTextPrimary
                             )
                         }
 
@@ -1313,7 +1555,7 @@ private fun BankSoalSplitPracticeView(
                                 text = q.subjectName,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF111827)
+                                color = LernspaceTextPrimary
                             )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -1327,12 +1569,14 @@ private fun BankSoalSplitPracticeView(
                             }
                         }
 
-                        // Number Grid (5 Columns like in screenshot)
+                        // Number Grid (5 Columns)
                         LazyVerticalGrid(
                             columns = GridCells.Fixed(5),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
                         ) {
                             itemsIndexed(questions) { idx, _ ->
                                 val isAnswered = userAnswers.containsKey(idx)
@@ -1345,38 +1589,40 @@ private fun BankSoalSplitPracticeView(
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(
                                             when {
-                                                isAnswered -> Color(0xFF27272A) // Dark filled like in image
-                                                else -> Color.White
+                                                isAnswered -> Color(0xFF27272A)
+                                                else -> LernspaceSurfaceCard
                                             }
                                         )
-                                        .clickable { onNavigateIndex(idx) }
+                                        .clickable {
+                                            onNavigateIndex(idx)
+                                            if (isCompact && isSidebarExpanded) {
+                                                onToggleSidebar()
+                                            }
+                                        }
                                         .then(
                                             if (isCurrent) Modifier.background(
-                                                color = if (isAnswered) Color(0xFF27272A) else Color.White,
+                                                color = if (isAnswered) Color(0xFF27272A) else LernspaceSurfaceCard,
                                                 shape = RoundedCornerShape(8.dp)
                                             ) else Modifier
                                         ),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    // Base outline if unanswered
                                     if (!isAnswered) {
                                         Surface(
                                             modifier = Modifier.fillMaxSize(),
                                             color = Color.Transparent,
                                             shape = RoundedCornerShape(8.dp),
-                                            border = BorderStroke(if (isCurrent) 2.dp else 1.dp, if (isCurrent) Color(0xFF111827) else Color(0xFFE5E7EB))
+                                            border = BorderStroke(if (isCurrent) 2.dp else 1.dp, if (isCurrent) LernspaceDark else LernspaceBorder)
                                         ) {}
                                     }
 
-                                    // Number
                                     Text(
                                         text = "${idx + 1}",
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (isAnswered) Color.White else Color(0xFF111827)
+                                        color = if (isAnswered) Color.White else LernspaceTextPrimary
                                     )
 
-                                    // Yellow bookmark flag on top-right if flagged
                                     if (isThisFlagged) {
                                         Box(
                                             modifier = Modifier
@@ -1396,14 +1642,19 @@ private fun BankSoalSplitPracticeView(
                         }
                     }
 
+                    Spacer(modifier = Modifier.height(12.dp))
+
                     // Bottom: Action Button ("Selesai Mengerjakan") & Mode Pills
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Button(
                             onClick = onFinish,
-                            colors = ButtonDefaults.buttonColors(containerColor = CrimsonActionColor),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = LernspaceDark,
+                                contentColor = LernspaceSurfaceCard
+                            ),
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -1412,15 +1663,13 @@ private fun BankSoalSplitPracticeView(
                             Text(
                                 text = "Selesai Mengerjakan",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = Color.White
+                                fontSize = 13.sp
                             )
                         }
 
-                        // Subtle clean mode badges
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Surface(
                                 color = LernspaceSurfaceCard,
@@ -1456,12 +1705,48 @@ private fun BankSoalSplitPracticeView(
                 }
             }
         }
+
+        if (isCompact) {
+            questionColumn(Modifier.fillMaxSize())
+            if (isSidebarExpanded) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.35f))
+                        .clickable { onToggleSidebar() }
+                )
+            }
+            AnimatedVisibility(
+                visible = isSidebarExpanded,
+                enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut(),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                sidebarPanel()
+            }
+        } else {
+            Row(modifier = Modifier.fillMaxSize()) {
+                questionColumn(
+                    Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                AnimatedVisibility(
+                    visible = isSidebarExpanded,
+                    enter = slideInHorizontally(initialOffsetX = { it }) + fadeIn(),
+                    exit = slideOutHorizontally(targetOffsetX = { it }) + fadeOut()
+                ) {
+                    sidebarPanel()
+                }
+            }
+        }
     }
 }
 
 /**
  * Result Summary Screen with prompt to open the Collection Bucket!
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun BankSoalResultSummaryView(
     questions: List<BankQuestion>,
@@ -1486,21 +1771,24 @@ private fun BankSoalResultSummaryView(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(32.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
         Surface(
-            modifier = Modifier.width(480.dp),
+            modifier = Modifier
+                .widthIn(max = 480.dp)
+                .fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             color = LernspaceSurfaceCard,
             border = BorderStroke(1.dp, LernspaceBorder),
             shadowElevation = 2.dp
         ) {
             Column(
-                modifier = Modifier.padding(32.dp),
+                modifier = Modifier.padding(22.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Surface(
                     shape = CircleShape,
@@ -1562,7 +1850,10 @@ private fun BankSoalResultSummaryView(
                     Text("Buka Koleksi & Pembahasan Lengkap", fontWeight = FontWeight.Bold)
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(onClick = onRetry, shape = RoundedCornerShape(8.dp)) {
                         Text("Ulangi Latihan")
                     }
@@ -1582,7 +1873,7 @@ private fun BankSoalResultSummaryView(
  * - Prioritize unattempted questions
  * - Shuffle option
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun CreatePackageDialog(
     scopeTitle: String,
@@ -1643,7 +1934,10 @@ fun CreatePackageDialog(
                         Text("$selectedCount dari $totalAvailable soal", fontSize = 11.sp, color = LernspaceTextSecondary)
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         val options = listOf(5, 10, 15, 20).filter { it <= totalAvailable } + listOf(totalAvailable)
                         options.distinct().forEach { count ->
                             val label = if (count == totalAvailable) "Semua ($count)" else "$count Soal"

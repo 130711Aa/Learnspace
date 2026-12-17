@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
@@ -52,6 +53,7 @@ import com.lernspace.app.data.repository.AcademicWorkspaceState
 import com.lernspace.app.ui.theme.*
 import com.lernspace.app.ui.workspace.NoteEditorScreen
 import com.lernspace.app.ui.workspace.model.NoteUiModel
+import kotlinx.coroutines.launch
 import java.util.UUID
 
 // Data models for Learning Syllabus UI
@@ -248,19 +250,6 @@ fun LearningScreen(
         com.lernspace.app.navigation.Screen.Learning.route,
         Triple(effectiveSubjectId, selectedFolderId, folders.size)
     ) {
-        if (onNavigateToWorkspace != null) {
-            OutlinedButton(
-                onClick = { onNavigateToWorkspace(effectiveSubjectId.ifBlank { null }) },
-                shape = RoundedCornerShape(8.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, LernspaceBorder),
-                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-            ) {
-                Icon(painterResource(R.drawable.ic_fn_note), contentDescription = null, modifier = Modifier.size(14.dp), tint = LernspaceDark)
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("Open Workspace", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = LernspaceDark)
-            }
-        }
-
         OutlinedButton(
             onClick = {
                 addFolderDefaultSubjectId = activeFolder?.subjectId
@@ -631,24 +620,19 @@ fun LearningScreen(
                 }
             }
     ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isCompact = maxWidth < 560.dp
+        var showMobileDetail by remember { mutableStateOf(false) }
+
     Column(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
 
-        // ── Landscape 2-Column Editorial Viewport (No Bento Grid) ─────────────
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            horizontalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
+        val subjectsSidebarPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             // ── Left Column: Nested Folders & Subjects Sidebar ────────────────
             Column(
-                modifier = Modifier
-                    .weight(0.75f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp),
+                modifier = panelModifier.padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 val activeDrag = dragController.activeDrag
@@ -847,6 +831,7 @@ fun LearningScreen(
                                                 selectedFolderId = folder.id
                                                 selectedTopicId = null
                                                 if (!isExpanded) collapsedFolderIds[folder.id] = false
+                                                if (isCompact) showMobileDetail = true
                                             },
                                             onAddSubfolder = {
                                                 collapsedFolderIds[folder.id] = false
@@ -941,6 +926,7 @@ fun LearningScreen(
                                                 if (item.hasChildren) {
                                                     expandedSubjectIds[subject.id] = true
                                                 }
+                                                if (isCompact) showMobileDetail = true
                                             },
                                             onMoveToFolder = { subjectToMove = subject },
                                             onAddFolder = {
@@ -1016,6 +1002,7 @@ fun LearningScreen(
                                                 if (item.noteCount > 0) {
                                                     expandedTopicIds[item.topic.id] = true
                                                 }
+                                                if (isCompact) showMobileDetail = true
                                             }
                                         )
                                         AnimatedReorderGap(visible = showBottomGap, depth = item.depth, targetHeight = reorderGapHeight)
@@ -1150,19 +1137,12 @@ fun LearningScreen(
                     }
                 }
             }
+        }
 
-            VerticalDivider(
-                modifier = Modifier.fillMaxHeight(),
-                thickness = 1.dp,
-                color = LernspaceBorder
-            )
-
+        val detailSyllabusPanel: @Composable (Modifier) -> Unit = { panelModifier ->
             // ── Right Column: Folder Overview OR Selected Subject Syllabus ────
             Box(
-                modifier = Modifier
-                    .weight(1.25f)
-                    .fillMaxHeight()
-                    .padding(vertical = 4.dp)
+                modifier = panelModifier.padding(vertical = 4.dp)
             ) {
                 if (activeFolder != null) {
                     FolderOverviewPane(
@@ -1284,16 +1264,11 @@ fun LearningScreen(
                         )
 
                         // 2. Search & Status Filter Row
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // Search bar
+                        val searchField: @Composable (Modifier) -> Unit = { fieldMod ->
                             OutlinedTextField(
                                 value = searchQuery,
                                 onValueChange = { searchQuery = it },
-                                placeholder = { Text("Search topics in ${activeSubject.name}...", fontSize = 13.sp) },
+                                placeholder = { Text("Search topics in ${activeSubject.name}...", fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                 leadingIcon = { Icon(painterResource(R.drawable.ic_fn_search), null, tint = LernspaceTextSecondary, modifier = Modifier.size(18.dp)) },
                                 trailingIcon = {
                                     if (searchQuery.isNotEmpty()) {
@@ -1307,15 +1282,13 @@ fun LearningScreen(
                                 colors = OutlinedTextFieldDefaults.colors(
                                     focusedBorderColor = LernspaceDark,
                                     unfocusedBorderColor = LernspaceBorder,
-                                    focusedContainerColor = Color.White,
+                                    focusedContainerColor = LernspaceSurfaceCard,
                                     unfocusedContainerColor = LernspaceSurfaceLow
                                 ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(46.dp)
+                                modifier = fieldMod.height(46.dp)
                             )
-
-                            // Status Filter Chips
+                        }
+                        val statusFilterRow: @Composable () -> Unit = {
                             LazyRow(
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -1341,6 +1314,25 @@ fun LearningScreen(
                                         )
                                     }
                                 }
+                            }
+                        }
+
+                        if (isCompact) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                searchField(Modifier.fillMaxWidth())
+                                statusFilterRow()
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                searchField(Modifier.weight(1f))
+                                statusFilterRow()
                             }
                         }
 
@@ -1407,7 +1399,7 @@ fun LearningScreen(
                                             color = LernspaceTextSecondary
                                         )
                                     }
-                                    items(subjectRootFolders.chunked(2), key = { row -> "sf_" + row.joinToString("_") { it.id } }) { pair ->
+                                    items(subjectRootFolders.chunked(if (isCompact) 1 else 2), key = { row -> "sf_" + row.joinToString("_") { it.id } }) { pair ->
                                         Row(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.spacedBy(12.dp)
@@ -1418,7 +1410,7 @@ fun LearningScreen(
                                                     modifier = Modifier
                                                         .weight(1f)
                                                         .clip(RoundedCornerShape(10.dp))
-                                                        .background(Color.White)
+                                                        .background(LernspaceSurfaceCard)
                                                         .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
                                                         .clickable {
                                                             selectedFolderId = sf.id
@@ -1525,22 +1517,38 @@ fun LearningScreen(
                             }
 
                             topicForNewNote?.let { targetTopic ->
-                                com.lernspace.app.ui.workspace.components.CreateTopicNoteDialog(
-                                    subjectName = activeSubject.name,
-                                    topicTitle = targetTopic.title,
-                                    subjectColor = activeSubject.color,
+                                val noteScope = rememberCoroutineScope()
+                                val noteCtx = androidx.compose.ui.platform.LocalContext.current
+                                com.lernspace.app.ui.workspace.CreateNoteDialog(
+                                    initialCanvasType = com.lernspace.app.ui.workspace.model.NoteCanvasType.PAGED_NOTE,
+                                    subjects = subjects,
+                                    topics = topics,
+                                    initialSubject = activeSubject,
+                                    initialTopic = targetTopic,
+                                    allowCanvasTypeSwitch = true,
                                     onDismiss = { topicForNewNote = null },
-                                    onConfirm = { customTitle, paperStyle, canvasType, isDarkPaper ->
+                                    onConfirm = { title, subjectSel, topicSel, canvasType, paperStyle, paperColor, paperSize, paperOrientation, paperLineSpacing, isDarkPaper, pdfUri, pdfPages, coverStyle, coverColorArgb, customCoverUri ->
                                         topicForNewNote = null
-                                        val newNote = AcademicWorkspaceState.createNoteForTopic(
-                                            subject = activeSubject,
-                                            topic = targetTopic,
-                                            paperStyle = paperStyle,
-                                            canvasType = canvasType,
-                                            isDarkPaper = isDarkPaper,
-                                            customTitle = customTitle
-                                        )
-                                        AcademicWorkspaceState.openNoteEditor(newNote)
+                                        noteScope.launch {
+                                            com.lernspace.app.ui.workspace.createAndOpenConfiguredNote(
+                                                context = noteCtx,
+                                                title = title,
+                                                subject = subjectSel ?: activeSubject,
+                                                topic = topicSel ?: targetTopic,
+                                                canvasType = canvasType,
+                                                paperStyle = paperStyle,
+                                                paperColor = paperColor,
+                                                paperSize = paperSize,
+                                                paperOrientation = paperOrientation,
+                                                paperLineSpacing = paperLineSpacing,
+                                                isDarkPaper = isDarkPaper,
+                                                pdfUri = pdfUri,
+                                                pdfPages = pdfPages,
+                                                coverStyle = coverStyle,
+                                                coverColorArgb = coverColorArgb,
+                                                customCoverUri = customCoverUri
+                                            )
+                                        }
                                     }
                                 )
                             }
@@ -1567,6 +1575,79 @@ fun LearningScreen(
                 }
             }
         }
+
+        if (isCompact) {
+            if (!showMobileDetail) {
+                subjectsSidebarPanel(
+                    Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(LernspaceSurfaceLow)
+                            .clickable { showMobileDetail = false }
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Kembali ke Subjects",
+                            tint = LernspaceDark,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Subjects & Folders",
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = LernspaceDark
+                        )
+                    }
+
+                    detailSyllabusPanel(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+                }
+            }
+        } else {
+            // ── Landscape 2-Column Editorial Viewport (No Bento Grid) ─────────────
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                subjectsSidebarPanel(
+                    Modifier
+                        .weight(0.75f)
+                        .fillMaxHeight()
+                )
+
+                VerticalDivider(
+                    modifier = Modifier.fillMaxHeight(),
+                    thickness = 1.dp,
+                    color = LernspaceBorder
+                )
+
+                detailSyllabusPanel(
+                    Modifier
+                        .weight(1.25f)
+                        .fillMaxHeight()
+                )
+            }
+        }
     }
 
     dragController.activeDrag?.let { payload ->
@@ -1575,6 +1656,7 @@ fun LearningScreen(
             hoveredTarget = hoveredTarget,
             positionProvider = { dragController.dragPositionInRoot }
         )
+    }
     }
     }
 
@@ -2117,7 +2199,7 @@ private fun DragGhostOverlay(
 
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = Color.White,
+        color = LernspaceSurfaceCard,
         shadowElevation = 8.dp,
         border = androidx.compose.foundation.BorderStroke(
             1.5.dp,
@@ -2424,7 +2506,7 @@ private fun FolderTreeRowItem(
                 when {
                     isDropHovered -> AccentBlue.copy(alpha = 0.14f)
                     isSelected -> LernspaceSurfaceLow
-                    isTopLevel -> Color.White
+                    isTopLevel -> LernspaceSurfaceCard
                     else -> Color.Transparent
                 }
             )
@@ -2710,7 +2792,7 @@ private fun FolderOverviewPane(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White)
+                                        .background(LernspaceSurfaceCard)
                                         .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
                                         .clickable { onNavigateToFolder(sub.id) }
                                         .padding(14.dp),
@@ -2777,7 +2859,7 @@ private fun FolderOverviewPane(
                                     modifier = Modifier
                                         .weight(1f)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color.White)
+                                        .background(LernspaceSurfaceCard)
                                         .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
                                         .clickable { onSelectSubject(subj.id) }
                                         .padding(14.dp),
@@ -2977,7 +3059,7 @@ private fun NoteTreeRowItem(
                 .padding(top = 2.dp, bottom = 2.dp)
                 .alpha(if (isDragging) 0.45f else 1f)
                 .clip(RoundedCornerShape(10.dp))
-                .background(Color.White)
+                .background(LernspaceSurfaceCard)
                 .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
                 .then(dragModifier)
                 .clickable(onClick = onClick)
@@ -3058,7 +3140,7 @@ private fun ExplorerNoteCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(Color.White)
+            .background(LernspaceSurfaceCard)
             .border(1.dp, LernspaceBorder, RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
@@ -3259,7 +3341,7 @@ private fun TopicExplorerPane(
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color.White)
+                    .background(LernspaceSurfaceCard)
                     .border(1.dp, LernspaceBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
@@ -3311,22 +3393,38 @@ private fun TopicExplorerPane(
     }
 
     if (showNewNoteDialog) {
-        com.lernspace.app.ui.workspace.components.CreateTopicNoteDialog(
-            subjectName = subject.name,
-            topicTitle = topic.title,
-            subjectColor = subject.color,
+        val topicNoteScope = rememberCoroutineScope()
+        val topicNoteCtx = androidx.compose.ui.platform.LocalContext.current
+        com.lernspace.app.ui.workspace.CreateNoteDialog(
+            initialCanvasType = com.lernspace.app.ui.workspace.model.NoteCanvasType.PAGED_NOTE,
+            subjects = AcademicWorkspaceState.subjects,
+            topics = AcademicWorkspaceState.topics,
+            initialSubject = subject,
+            initialTopic = topic,
+            allowCanvasTypeSwitch = true,
             onDismiss = { showNewNoteDialog = false },
-            onConfirm = { customTitle, paperStyle, canvasType, isDarkPaper ->
+            onConfirm = { title, subjectSel, topicSel, canvasType, paperStyle, paperColor, paperSize, paperOrientation, paperLineSpacing, isDarkPaper, pdfUri, pdfPages, coverStyle, coverColorArgb, customCoverUri ->
                 showNewNoteDialog = false
-                val newNote = AcademicWorkspaceState.createNoteForTopic(
-                    subject = subject,
-                    topic = topic,
-                    paperStyle = paperStyle,
-                    canvasType = canvasType,
-                    isDarkPaper = isDarkPaper,
-                    customTitle = customTitle
-                )
-                AcademicWorkspaceState.openNoteEditor(newNote)
+                topicNoteScope.launch {
+                    com.lernspace.app.ui.workspace.createAndOpenConfiguredNote(
+                        context = topicNoteCtx,
+                        title = title,
+                        subject = subjectSel ?: subject,
+                        topic = topicSel ?: topic,
+                        canvasType = canvasType,
+                        paperStyle = paperStyle,
+                        paperColor = paperColor,
+                        paperSize = paperSize,
+                        paperOrientation = paperOrientation,
+                        paperLineSpacing = paperLineSpacing,
+                        isDarkPaper = isDarkPaper,
+                        pdfUri = pdfUri,
+                        pdfPages = pdfPages,
+                        coverStyle = coverStyle,
+                        coverColorArgb = coverColorArgb,
+                        customCoverUri = customCoverUri
+                    )
+                }
             }
         )
     }
@@ -3563,14 +3661,16 @@ private fun SubjectSummaryBanner(
         Column(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(end = 10.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -3582,27 +3682,36 @@ private fun SubjectSummaryBanner(
                         text = subject.name,
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
-                        color = LernspaceDark
+                        color = LernspaceDark,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = subject.color.copy(alpha = 0.12f)
-                    ) {
-                        Text(
-                            text = subject.code,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = subject.color,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                        )
+                    if (subject.code.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = subject.color.copy(alpha = 0.12f)
+                        ) {
+                            Text(
+                                text = subject.code,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = subject.color,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                            )
+                        }
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     OutlinedButton(
                         onClick = onOpenWorkspace,
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(painterResource(R.drawable.ic_fn_note), null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -3612,7 +3721,8 @@ private fun SubjectSummaryBanner(
                     OutlinedButton(
                         onClick = onAddFolder,
                         shape = RoundedCornerShape(8.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
                         Icon(Icons.Filled.CreateNewFolder, null, modifier = Modifier.size(14.dp))
                         Spacer(modifier = Modifier.width(4.dp))
@@ -3623,11 +3733,12 @@ private fun SubjectSummaryBanner(
                         onClick = onAddTopic,
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = subject.color),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 7.dp)
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
                     ) {
-                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Filled.Add, null, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Add Topic", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Add Topic", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -3641,12 +3752,17 @@ private fun SubjectSummaryBanner(
             }
 
             // Stats row & progress
-            Row(
+            @OptIn(ExperimentalLayoutApi::class)
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                @OptIn(ExperimentalLayoutApi::class)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = "$totalTopics Total Topics",
                         style = MaterialTheme.typography.labelMedium,
@@ -4162,8 +4278,8 @@ private fun SubjectColorPickerSection(
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(8.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White
+                                focusedContainerColor = LernspaceSurfaceCard,
+                                unfocusedContainerColor = LernspaceSurfaceCard
                             )
                         )
                     }
@@ -4242,7 +4358,7 @@ private fun AddSubjectDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(460.dp)
         ) {
@@ -4377,7 +4493,7 @@ private fun CreateOrEditFolderDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(440.dp)
         ) {
@@ -4478,7 +4594,7 @@ private fun MoveSubjectToFolderDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(400.dp)
         ) {
@@ -4551,7 +4667,7 @@ private fun ChangeSubjectColorDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(460.dp)
         ) {
@@ -4617,7 +4733,7 @@ private fun AddTopicDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(440.dp)
         ) {
@@ -4726,7 +4842,7 @@ private fun EditTopicDialog(
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(16.dp),
-            color = Color.White,
+            color = LernspaceSurfaceCard,
             shadowElevation = 6.dp,
             modifier = Modifier.width(440.dp)
         ) {

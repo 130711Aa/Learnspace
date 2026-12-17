@@ -122,9 +122,10 @@ class NoteStorageManager(private val context: Context) {
                 val targetFile = getCoverFile(context, noteId)
                 val maxDim = 1200
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-                context.contentResolver.openInputStream(uri)?.use { stream ->
+                val boundsStream = context.contentResolver.openInputStream(uri) ?: return false
+                boundsStream.use { stream ->
                     BitmapFactory.decodeStream(stream, null, bounds)
-                } ?: return false
+                }
                 val rawW = bounds.outWidth
                 val rawH = bounds.outHeight
                 if (rawW <= 0 || rawH <= 0) return false

@@ -872,17 +872,18 @@ internal fun AboutAndSystemSection() {
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (availableUpdate?.hasUpdate == true) {
+                            val isDark = LocalIsDarkTheme.current
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color(0xFFEFF6FF),
-                                border = BorderStroke(1.dp, Color(0xFFBFDBFE)),
+                                color = if (isDark) AccentBlue.copy(alpha = 0.18f) else Color(0xFFEFF6FF),
+                                border = BorderStroke(1.dp, if (isDark) AccentBlue.copy(alpha = 0.45f) else Color(0xFFBFDBFE)),
                                 modifier = Modifier.clickable { showUpdateDialog = true }
                             ) {
                                 Text(
                                     text = "UPDATE: ${availableUpdate?.tagName}",
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color(0xFF1D4ED8),
+                                    color = if (isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8),
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -992,9 +993,9 @@ internal fun AboutAndSystemSection() {
         Dialog(onDismissRequest = { showUpdateDialog = false }) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = Color.White,
+                color = LernspaceSurfaceCard,
                 shadowElevation = 6.dp,
-                modifier = Modifier.width(440.dp)
+                modifier = Modifier.widthIn(max = 440.dp).fillMaxWidth()
             ) {
                 Column(
                     modifier = Modifier.padding(22.dp),
@@ -1162,9 +1163,12 @@ internal fun AiProvidersSection() {
                 com.lernspace.app.core.ai.AiProviderType.entries.forEach { provider ->
                     val isConfigured = com.lernspace.app.core.ai.GeminiApiClient.isProviderConfigured(provider)
                     val isPrimary = primary == provider
+                    val isDark = LocalIsDarkTheme.current
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isPrimary) Color(0xFFEFF6FF) else LernspaceSurfaceCard,
+                        color = if (isPrimary) {
+                            if (isDark) AccentBlue.copy(alpha = 0.16f) else Color(0xFFEFF6FF)
+                        } else LernspaceSurfaceCard,
                         border = BorderStroke(1.dp, if (isPrimary) Color(0xFF2563EB) else LernspaceBorder),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1462,7 +1466,7 @@ private fun GesturePreferenceRow(
             DropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
-                containerColor = Color.White
+                containerColor = LernspaceSurfaceCard
             ) {
                 CanvasGestureAction.values().forEach { action ->
                     val isSelected = action == selectedAction
