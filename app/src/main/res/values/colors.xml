@@ -14,4 +14,41 @@
     <color name="widget_accent">#18181B</color>
     <color name="widget_accent_soft">#F4F4F5</color>
     <color name="widget_accent_on_primary">#FFFFFF</color>
+
+    <!-- Weekly Calendar Widget (Light Mode) -->
+    <color name="widget_cal_bg">#FFFFFF</color>
+    <color name="widget_cal_border">#E4E4E7</color>
+    <color name="widget_cal_today_col_bg">#16EC4899</color>
+    <color name="widget_cal_selected_col_bg">#1018181B</color>
+    <color name="widget_cal_text_primary">#18181B</color>
+    <color name="widget_cal_text_secondary">#71717A</color>
+    <color name="widget_cal_today_accent">#EC4899</color>
+    <color name="widget_cal_divider">#E4E4E7</color>
+    <color name="widget_cal_btn_bg">#F4F4F5</color>
+    <color name="widget_cal_ag_purple">#7C3AED</color>
+    <color name="widget_cal_ag_pink">#DB2777</color>
+    <color name="widget_cal_ag_green">#059669</color>
+    <color name="widget_cal_ag_amber">#B45309</color>
+    <color name="widget_cal_ag_red">#DC2626</color>
+    <color name="widget_cal_ag_blue">#2563EB</color>
+    <color name="widget_cal_ag_teal">#0D9488</color>
+    <color name="widget_cal_ag_neutral">#3F3F46</color>
+
+    <!-- Weekly Calendar Widget (Dark Mode tokens) -->
+    <color name="widget_cal_dark_bg">#16181D</color>
+    <color name="widget_cal_dark_border">#272A33</color>
+    <color name="widget_cal_dark_today_col_bg">#22EC4899</color>
+    <color name="widget_cal_dark_selected_col_bg">#18FFFFFF</color>
+    <color name="widget_cal_dark_text_primary">#F4F4F5</color>
+    <color name="widget_cal_dark_text_secondary">#9CA3AF</color>
+    <color name="widget_cal_dark_today_accent">#F472B6</color>
+    <color name="widget_cal_dark_btn_bg">#23262F</color>
+    <color name="widget_cal_dark_ag_purple">#C084FC</color>
+    <color name="widget_cal_dark_ag_pink">#F472B6</color>
+    <color name="widget_cal_dark_ag_green">#34D399</color>
+    <color name="widget_cal_dark_ag_amber">#FBBF24</color>
+    <color name="widget_cal_dark_ag_red">#F87171</color>
+    <color name="widget_cal_dark_ag_blue">#60A5FA</color>
+    <color name="widget_cal_dark_ag_teal">#2DD4BF</color>
+    <color name="widget_cal_dark_ag_neutral">#E4E4E7</color>
 </resources>

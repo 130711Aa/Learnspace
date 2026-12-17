@@ -560,6 +560,7 @@ private fun HandednessCard(
 // ─────────────────────────────────────────────────────────────────────────────
 @Composable
 internal fun AppearanceSection() {
+    val context = androidx.compose.ui.platform.LocalContext.current
     val currentTheme = AppSettingsManager.themeMode
     val currentLanguage = AppSettingsManager.appLanguage
 
@@ -605,7 +606,10 @@ internal fun AppearanceSection() {
                         subtitle = l10n("Automatic", "Otomatis"),
                         icon = Icons.Filled.BrightnessAuto,
                         isSelected = currentTheme == AppThemeMode.SYSTEM,
-                        onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.SYSTEM) },
+                        onClick = {
+                            AppSettingsManager.updateThemeMode(AppThemeMode.SYSTEM)
+                            com.lernspace.app.widget.WidgetUpdateHelper.requestRefresh(context)
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -614,7 +618,10 @@ internal fun AppearanceSection() {
                         subtitle = l10n("Crisp & Bright", "Cerah & Bersih"),
                         icon = Icons.Filled.LightMode,
                         isSelected = currentTheme == AppThemeMode.LIGHT,
-                        onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.LIGHT) },
+                        onClick = {
+                            AppSettingsManager.updateThemeMode(AppThemeMode.LIGHT)
+                            com.lernspace.app.widget.WidgetUpdateHelper.requestRefresh(context)
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -623,7 +630,10 @@ internal fun AppearanceSection() {
                         subtitle = l10n("Dim & Comfortable", "Redup & Nyaman"),
                         icon = Icons.Filled.DarkMode,
                         isSelected = currentTheme == AppThemeMode.DARK,
-                        onClick = { AppSettingsManager.updateThemeMode(AppThemeMode.DARK) },
+                        onClick = {
+                            AppSettingsManager.updateThemeMode(AppThemeMode.DARK)
+                            com.lernspace.app.widget.WidgetUpdateHelper.requestRefresh(context)
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }

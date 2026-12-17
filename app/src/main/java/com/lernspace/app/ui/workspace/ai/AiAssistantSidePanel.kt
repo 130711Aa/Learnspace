@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -210,25 +212,18 @@ fun AiAssistantSidePanel(
     val displayPageNumber = if (hasCoverPage) (currentPage - 1).coerceAtLeast(0) else currentPage
     val displayTotalPages = if (hasCoverPage) (totalPages - 1).coerceAtLeast(1) else totalPages
 
-    // Load saved chat or show initial greeting if empty
+    // Load saved chat if present (drop legacy auto-greeting-only sessions so empty state stays clean)
     var hasLoadedPersistedChat by remember(noteId) { mutableStateOf(false) }
     LaunchedEffect(noteId) {
         if (messages.isEmpty() && noteId.isNotBlank()) {
             val saved = MimoChatStorage.load(context, noteId)
-            if (saved.isNotEmpty() && messages.isEmpty()) {
+            val isLegacyGreetingOnly = saved.size == 1 &&
+                saved[0].role == "model" &&
+                (saved[0].content.startsWith("Halo! Aku **Mimo**") ||
+                    saved[0].content.startsWith("Percakapan sudah direset"))
+            if (saved.isNotEmpty() && !isLegacyGreetingOnly && messages.isEmpty()) {
                 messages.addAll(saved)
             }
-        }
-        if (messages.isEmpty()) {
-            messages.add(
-                AiChatMessage(
-                    role = "model",
-                    content = "Halo! Aku **Mimo**, teman belajar pintarmu di LearnSpace! 🎒✨\n\n" +
-                            "Aku sudah terhubung dengan **${if (isOnCoverPage) "Cover" else "Halaman $displayPageNumber"}** dari *\"$noteTitle\"* ($subject).\n\n" +
-                            "Ada konsep seru yang mau kita bedah bareng, rumus yang mau diuraikan, atau ada yang bikin penasaran? Tanyakan saja ya!",
-                    pageNumber = displayPageNumber
-                )
-            )
         }
         hasLoadedPersistedChat = true
     }
@@ -857,16 +852,9 @@ fun AiAssistantSidePanel(
                         IconButton(
                             onClick = {
                                 messages.clear()
-                                messages.add(
-                                    AiChatMessage(
-                                        role = "model",
-                                        content = "Percakapan sudah direset. Ada materi atau konsep lain di halaman ini yang ingin kita bahas bareng? ✨",
-                                        pageNumber = displayPageNumber
-                                    )
-                                )
                             },
                             modifier = Modifier.size(28.dp),
-                            enabled = !isGenerating
+                            enabled = !isGenerating && messages.isNotEmpty()
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteSweep,
@@ -928,143 +916,7 @@ fun AiAssistantSidePanel(
                     modifier = Modifier.weight(1f)
                 )
             } else {
-
-            // ── CHAT MESSAGES LIST ──
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-                    .clickable(
-                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
-                        indication = null
-                    ) {
-                        focusManager.clearFocus()
-                    },
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = PaddingValues(vertical = 12.dp)
-            ) {
-                items(messages, key = { it.id }) { msg ->
-                    ChatMessageItem(
-                        message = msg,
-                        noteTitle = noteTitle,
-                        currentPage = currentPage,
-                        isDarkTheme = isDarkTheme,
-                        streamingStatusText = agentProgressText,
-                        applyingActionId = applyingActionId,
-                        onApproveAction = { action ->
-                            applyingActionId = action.id
-                            coroutineScope.launch {
-                                val res = MimoAgentTools.executePendingAction(
-                                    context = context,
-                                    action = action,
-                                    onInsertToActiveNote = { textToInsert -> onInsertToNote(textToInsert) },
-                                    onOpenBrowser = onOpenBrowser,
-                                    onEmbedLinkInNote = onEmbedLinkInNote
-                                )
-                                applyingActionId = null
-                                val updatedAction = res.fold(
-                                    onSuccess = { m -> action.copy(status = AgentActionStatus.APPLIED, resultMessage = m) },
-                                    onFailure = { e -> action.copy(status = AgentActionStatus.FAILED, resultMessage = e.message ?: "Gagal") }
-                                )
-                                val mIdx = messages.indexOfFirst { it.id == msg.id }
-                                if (mIdx != -1) {
-                                    messages[mIdx] = messages[mIdx].copy(
-                                        agentActions = messages[mIdx].agentActions.map { a ->
-                                            if (a.id == action.id) updatedAction else a
-                                        }
-                                    )
-                                }
-                            }
-                        },
-                        onCancelAction = { action ->
-                            val mIdx = messages.indexOfFirst { it.id == msg.id }
-                            if (mIdx != -1) {
-                                messages[mIdx] = messages[mIdx].copy(
-                                    agentActions = messages[mIdx].agentActions.map { a ->
-                                        if (a.id == action.id) a.copy(status = AgentActionStatus.CANCELLED) else a
-                                    }
-                                )
-                            }
-                        },
-                        onOpenBrowser = onOpenBrowser,
-                        onCopy = {
-                            clipboard.setPrimaryClip(ClipData.newPlainText("AI Assistant", msg.displayContent))
-                            Toast.makeText(context, "Teks disalin ke clipboard", Toast.LENGTH_SHORT).show()
-                        },
-                        onInsertToNote = { onInsertToNote(msg.displayContent) },
-                        onSaveAsNewNote = onSaveAsNewNote,
-                        onSaveFlashcards = { cards ->
-                            onSaveFlashcards(cards)
-                            Toast.makeText(context, "${cards.size} flashcards disimpan ke Deck!", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-
-                // Starter Quick-Action Cards inside Chat (replaces top chip strip)
-                if (messages.size <= 1 && !isGenerating) {
-                    item(key = "quick_actions_chat_cards") {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 2.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = "Mulai cepat",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = LernspaceTextSecondary
-                            )
-                            AiQuickAction.entries.chunked(2).forEach { rowActions ->
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    rowActions.forEach { action ->
-                                        Surface(
-                                            shape = RoundedCornerShape(12.dp),
-                                            color = LernspaceSurfaceLow,
-                                            border = BorderStroke(1.dp, LernspaceBorder),
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { sendMessage(action.title, action.defaultPrompt) }
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Text(text = action.emoji, fontSize = 13.sp)
-                                                Text(
-                                                    text = action.title,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Medium,
-                                                    color = LernspaceTextPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                            }
-                                        }
-                                    }
-                                    if (rowActions.size == 1) {
-                                        Spacer(modifier = Modifier.weight(1f))
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ── 5. BOTTOM INPUT BAR (Liquid Glass MimoComposerBox with + Skills & @ Mentions) ──
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 10.dp)
-            ) {
+            val renderComposer: @Composable () -> Unit = {
                 MimoComposerBox(
                     inputText = inputText,
                     onInputChange = { inputText = it },
@@ -1113,6 +965,194 @@ fun AiAssistantSidePanel(
                         "Tanya hal $displayPageNumber · ketik @ catatan / tanggal"
                     }
                 )
+            }
+
+            if (messages.isEmpty()) {
+                // ── STATE 1: CLEAN EMPTY LAUNCHPAD (matching Main Page Mimo) ──
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            focusManager.clearFocus()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Column(
+                        modifier = Modifier.widthIn(max = 560.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isDarkTheme) Color(0x661E293B) else Color(0xB8FFFFFF),
+                            border = BorderStroke(1.dp, LernspaceBorder),
+                            modifier = Modifier.size(44.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = "Mimo",
+                                    tint = AccentBlue,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Text(
+                            text = "How can I help you today?",
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = LernspaceTextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+
+                        Spacer(modifier = Modifier.height(16.dp))
+
+                        renderComposer()
+
+                        Spacer(modifier = Modifier.height(14.dp))
+
+                        @OptIn(ExperimentalLayoutApi::class)
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val starterShortcuts = listOf(
+                                Triple("Summarize", Icons.Filled.Description, AiQuickAction.SUMMARIZE),
+                                Triple("Cheat Sheet", Icons.Filled.Bolt, AiQuickAction.CHEAT_SHEET),
+                                Triple("Key Concepts", Icons.Filled.Lightbulb, AiQuickAction.KEY_CONCEPTS),
+                                Triple("Formulas", Icons.Filled.Functions, AiQuickAction.FORMULAS),
+                                Triple("Flashcards", Icons.Filled.Style, AiQuickAction.FLASHCARDS),
+                                Triple("Quiz", Icons.Filled.Quiz, AiQuickAction.QUIZ)
+                            )
+                            val chipBg = if (isDarkTheme) Color(0x6618181B) else Color(0xCCFFFFFF)
+                            val chipBorder = if (isDarkTheme) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.10f)
+                            val chipTextColor = LernspaceTextPrimary.copy(alpha = 0.90f)
+                            val chipIconColor = LernspaceTextPrimary.copy(alpha = 0.75f)
+                            starterShortcuts.forEach { (label, icon, action) ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = chipBg,
+                                    border = BorderStroke(1.dp, chipBorder),
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { sendMessage(action.title, action.defaultPrompt) }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = null,
+                                            tint = chipIconColor,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = chipTextColor
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // ── STATE 2: ACTIVE CONVERSATION (messages + bottom composer, matching Main Page) ──
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .clickable(
+                            interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            focusManager.clearFocus()
+                        },
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    items(messages, key = { it.id }) { msg ->
+                        ChatMessageItem(
+                            message = msg,
+                            noteTitle = noteTitle,
+                            currentPage = currentPage,
+                            isDarkTheme = isDarkTheme,
+                            streamingStatusText = agentProgressText,
+                            applyingActionId = applyingActionId,
+                            onApproveAction = { action ->
+                                applyingActionId = action.id
+                                coroutineScope.launch {
+                                    val res = MimoAgentTools.executePendingAction(
+                                        context = context,
+                                        action = action,
+                                        onInsertToActiveNote = { textToInsert -> onInsertToNote(textToInsert) },
+                                        onOpenBrowser = onOpenBrowser,
+                                        onEmbedLinkInNote = onEmbedLinkInNote
+                                    )
+                                    applyingActionId = null
+                                    val updatedAction = res.fold(
+                                        onSuccess = { m -> action.copy(status = AgentActionStatus.APPLIED, resultMessage = m) },
+                                        onFailure = { e -> action.copy(status = AgentActionStatus.FAILED, resultMessage = e.message ?: "Gagal") }
+                                    )
+                                    val mIdx = messages.indexOfFirst { it.id == msg.id }
+                                    if (mIdx != -1) {
+                                        messages[mIdx] = messages[mIdx].copy(
+                                            agentActions = messages[mIdx].agentActions.map { a ->
+                                                if (a.id == action.id) updatedAction else a
+                                            }
+                                        )
+                                    }
+                                }
+                            },
+                            onCancelAction = { action ->
+                                val mIdx = messages.indexOfFirst { it.id == msg.id }
+                                if (mIdx != -1) {
+                                    messages[mIdx] = messages[mIdx].copy(
+                                        agentActions = messages[mIdx].agentActions.map { a ->
+                                            if (a.id == action.id) a.copy(status = AgentActionStatus.CANCELLED) else a
+                                        }
+                                    )
+                                }
+                            },
+                            onOpenBrowser = onOpenBrowser,
+                            onCopy = {
+                                clipboard.setPrimaryClip(ClipData.newPlainText("AI Assistant", msg.displayContent))
+                                Toast.makeText(context, "Teks disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                            },
+                            onInsertToNote = { onInsertToNote(msg.displayContent) },
+                            onSaveAsNewNote = onSaveAsNewNote,
+                            onSaveFlashcards = { cards ->
+                                onSaveFlashcards(cards)
+                                Toast.makeText(context, "${cards.size} flashcards disimpan ke Deck!", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+
+                // Bottom Composer Box
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                ) {
+                    renderComposer()
+                }
             }
             }
         }

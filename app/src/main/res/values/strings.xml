@@ -18,4 +18,6 @@
     <string name="widget_single_note_desc">Quick shortcut to your latest note</string>
     <string name="widget_timetable_name">Learnspace Daily Timetable</string>
     <string name="widget_timetable_desc">Today\'s class &amp; study timetable with live active highlight</string>
+    <string name="widget_weekly_cal_name">Learnspace Weekly Calendar</string>
+    <string name="widget_weekly_cal_desc">7-day schedule grid with color-coded pills and daily agenda</string>
 </resources>

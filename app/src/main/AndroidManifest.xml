@@ -165,6 +165,20 @@
                 android:resource="@xml/learnspace_timetable_widget_info" />
         </receiver>
 
+        <!-- Weekly Calendar Widget -->
+        <receiver
+            android:name=".widget.LearnspaceWeeklyCalendarWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_weekly_cal_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.lernspace.app.widget.ACTION_REFRESH_WIDGET" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/learnspace_weekly_calendar_widget_info" />
+        </receiver>
+
         <!-- FileProvider for Sharing Exported Notes & PDFs -->
         <provider
             android:name="androidx.core.content.FileProvider"

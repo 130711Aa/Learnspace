@@ -622,10 +622,12 @@ fun StudyBrowserPanel(
                                     }
                                     var touchSessionId = 0L
                                     var pendingImageUrl: String? = null
+                                    var pendingImageRect: FloatArray? = null
                                     var pendingPreviewBitmap: Bitmap? = null
                                     var activeDragUrl: String? = null
 
                                     fun prefetchUrlPreview(url: String, sessionId: Long, wv: WebView) {
+                                        val pageReferer = try { wv.url } catch (_: Exception) { null }
                                         DragDropImageHelper.getCachedPreview(url)?.let { cached ->
                                             if (touchSessionId == sessionId) {
                                                 pendingPreviewBitmap = cached
@@ -633,7 +635,10 @@ fun StudyBrowserPanel(
                                             return
                                         }
                                         coroutineScope.launch(Dispatchers.IO) {
-                                            val fetched = DragDropImageHelper.fetchPreviewBitmap(url)
+                                            val fetched = DragDropImageHelper.fetchPreviewBitmap(
+                                                url = url,
+                                                referer = pageReferer
+                                            )
                                             if (fetched != null) {
                                                 withContext(Dispatchers.Main) {
                                                     if (touchSessionId == sessionId) {
@@ -657,6 +662,7 @@ fun StudyBrowserPanel(
                                         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                                             val sessionId = ++touchSessionId
                                             pendingImageUrl = null
+                                            pendingImageRect = null
                                             pendingPreviewBitmap = null
                                             activeDragUrl = null
                                             val wv = v as? WebView
@@ -665,8 +671,10 @@ fun StudyBrowserPanel(
                                                 val hitIsImg = immediateHit.type == WebView.HitTestResult.IMAGE_TYPE ||
                                                     immediateHit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
                                                 val hitUrl = immediateHit.extra?.takeIf { it.isNotBlank() }
-                                                if (hitIsImg && hitUrl != null) {
+                                                if (immediateHit.type == WebView.HitTestResult.IMAGE_TYPE && hitUrl != null) {
                                                     pendingImageUrl = hitUrl
+                                                    prefetchUrlPreview(hitUrl, sessionId, wv)
+                                                } else if (hitIsImg && hitUrl != null) {
                                                     prefetchUrlPreview(hitUrl, sessionId, wv)
                                                 }
 
@@ -674,14 +682,26 @@ fun StudyBrowserPanel(
                                                     (function(){
                                                       try {
                                                         var vw=${wv.width}, vh=${wv.height};
-                                                        var cx=${ev.x}*(window.innerWidth/vw), cy=${ev.y}*(window.innerHeight/vh);
-                                                        var el=document.elementFromPoint(cx,cy);
-                                                        if(!el) return '';
-                                                        var img=el.tagName==='IMG'?el:(el.querySelector?el.querySelector('img'):null);
-                                                        if(!img&&el.closest){var a=el.closest('a');if(a)img=a.querySelector('img');}
+                                                        var iw=window.innerWidth||1, ih=window.innerHeight||1;
+                                                        var cx=${ev.x}*(iw/vw), cy=${ev.y}*(ih/vh);
+                                                        var img=null;
+                                                        var stack=document.elementsFromPoint?document.elementsFromPoint(cx,cy):[];
+                                                        for(var i=0;i<stack.length;i++){
+                                                          var s=stack[i];
+                                                          if(s&&s.tagName==='IMG'&&(s.currentSrc||s.src)){img=s;break;}
+                                                        }
+                                                        if(!img){
+                                                          var el=document.elementFromPoint(cx,cy);
+                                                          if(el){
+                                                            img=el.tagName==='IMG'?el:(el.querySelector?el.querySelector('img'):null);
+                                                            if(!img&&el.closest){var a=el.closest('a');if(a)img=a.querySelector('img');}
+                                                          }
+                                                        }
                                                         if(!img) return '';
                                                         var src=img.currentSrc||img.src||'';
                                                         if(!src) return '';
+                                                        var r=img.getBoundingClientRect();
+                                                        var rectStr=(r.left/iw).toFixed(4)+','+(r.top/ih).toFixed(4)+','+(r.right/iw).toFixed(4)+','+(r.bottom/ih).toFixed(4);
                                                         try {
                                                           var nw=img.naturalWidth||img.width||0, nh=img.naturalHeight||img.height||0;
                                                           if(nw>0&&nh>0){
@@ -690,10 +710,10 @@ fun StudyBrowserPanel(
                                                             var c=document.createElement('canvas');
                                                             c.width=cw; c.height=ch;
                                                             c.getContext('2d').drawImage(img,0,0,cw,ch);
-                                                            return 'DATA:'+c.toDataURL('image/png')+'|SRC:'+src;
+                                                            return 'DATA:'+c.toDataURL('image/png')+'|RECT:'+rectStr+'|SRC:'+src;
                                                           }
                                                         } catch(ce){}
-                                                        return 'URL:'+src;
+                                                        return 'RECT:'+rectStr+'|SRC:'+src;
                                                       } catch(e){ return ''; }
                                                     })()
                                                 """.trimIndent()
@@ -703,11 +723,29 @@ fun StudyBrowserPanel(
                                                         ?.replace("\\u003C", "<")
                                                         ?.replace("\\/", "/")
                                                         .orEmpty()
+                                                    if (clean.isEmpty()) return@evaluateJavascript
+
+                                                    fun parseRect(rectToken: String?): FloatArray? {
+                                                        val parts = rectToken?.split(",") ?: return null
+                                                        if (parts.size != 4) return null
+                                                        val vals = parts.mapNotNull { it.toFloatOrNull() }
+                                                        return if (vals.size == 4) vals.toFloatArray() else null
+                                                    }
+
                                                     if (clean.startsWith("DATA:")) {
-                                                        val sepIdx = clean.indexOf("|SRC:")
-                                                        val dataUri = if (sepIdx != -1) clean.substring(5, sepIdx) else clean.substring(5)
-                                                        val srcUrl = if (sepIdx != -1) clean.substring(sepIdx + 5) else ""
-                                                        if (srcUrl.isNotBlank() && pendingImageUrl == null) {
+                                                        val rectIdx = clean.indexOf("|RECT:")
+                                                        val srcIdx = clean.indexOf("|SRC:")
+                                                        val dataEnd = when {
+                                                            rectIdx != -1 -> rectIdx
+                                                            srcIdx != -1 -> srcIdx
+                                                            else -> clean.length
+                                                        }
+                                                        val dataUri = clean.substring(5, dataEnd)
+                                                        if (rectIdx != -1 && srcIdx > rectIdx) {
+                                                            pendingImageRect = parseRect(clean.substring(rectIdx + 6, srcIdx))
+                                                        }
+                                                        val srcUrl = if (srcIdx != -1) clean.substring(srcIdx + 5).trim() else ""
+                                                        if (srcUrl.isNotBlank()) {
                                                             pendingImageUrl = srcUrl
                                                         }
                                                         coroutineScope.launch(Dispatchers.IO) {
@@ -729,13 +767,32 @@ fun StudyBrowserPanel(
                                                                 }
                                                             }
                                                         }
-                                                    } else if (clean.startsWith("URL:")) {
-                                                        val srcUrl = clean.substring(4).trim()
+                                                    } else if (clean.startsWith("RECT:")) {
+                                                        val srcIdx = clean.indexOf("|SRC:")
+                                                        val rectStr = if (srcIdx != -1) clean.substring(5, srcIdx) else clean.substring(5)
+                                                        val srcUrl = if (srcIdx != -1) clean.substring(srcIdx + 5).trim() else ""
+                                                        val parsedRect = parseRect(rectStr)
+                                                        if (parsedRect != null) {
+                                                            pendingImageRect = parsedRect
+                                                        }
                                                         if (srcUrl.isNotBlank()) {
-                                                            pendingImageUrl = pendingImageUrl ?: srcUrl
-                                                            if (pendingPreviewBitmap == null) {
-                                                                prefetchUrlPreview(srcUrl, sessionId, wv)
+                                                            pendingImageUrl = srcUrl
+                                                        }
+                                                        // Instant CORS-proof preview captured directly from the live rendered WebView!
+                                                        if (pendingPreviewBitmap == null && parsedRect != null) {
+                                                            val liveCrop = DragDropImageHelper.captureWebViewRectPreview(
+                                                                webView = wv,
+                                                                leftFrac = parsedRect[0],
+                                                                topFrac = parsedRect[1],
+                                                                rightFrac = parsedRect[2],
+                                                                bottomFrac = parsedRect[3]
+                                                            )
+                                                            if (liveCrop != null) {
+                                                                pendingPreviewBitmap = liveCrop
                                                             }
+                                                        }
+                                                        if (srcUrl.isNotBlank() && pendingPreviewBitmap == null) {
+                                                            prefetchUrlPreview(srcUrl, sessionId, wv)
                                                         }
                                                     }
                                                 }
@@ -749,13 +806,27 @@ fun StudyBrowserPanel(
                                         val isImageHit = hit.type == WebView.HitTestResult.IMAGE_TYPE ||
                                             hit.type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
                                             pendingImageUrl != null
-                                        val imageUrl = hit.extra?.takeIf { it.isNotBlank() } ?: pendingImageUrl
+                                        // Prefer JS img.currentSrc (pendingImageUrl) over SRC_IMAGE_ANCHOR_TYPE hit.extra
+                                        // because hit.extra can be the parent <a> link instead of the actual image URL.
+                                        val imageUrl = when {
+                                            !pendingImageUrl.isNullOrBlank() -> pendingImageUrl
+                                            else -> hit.extra?.takeIf { it.isNotBlank() }
+                                        }
                                         if (isImageHit && imageUrl != null) {
                                             val density = wv.resources.displayMetrics.density
+                                            val rectNow = pendingImageRect
                                             val previewBmp = pendingPreviewBitmap
                                                 ?: DragDropImageHelper.getCachedPreview(imageUrl)
                                                 ?: if (imageUrl.startsWith("data:image/", ignoreCase = true)) {
                                                     DragDropImageHelper.decodePreviewFromDataUri(imageUrl)
+                                                } else if (rectNow != null) {
+                                                    DragDropImageHelper.captureWebViewRectPreview(
+                                                        webView = wv,
+                                                        leftFrac = rectNow[0],
+                                                        topFrac = rectNow[1],
+                                                        rightFrac = rectNow[2],
+                                                        bottomFrac = rectNow[3]
+                                                    )
                                                 } else {
                                                     null
                                                 }

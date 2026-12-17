@@ -1546,12 +1546,20 @@ fun NoteEditorScreen(
                     .onSizeChanged { containerWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             ) {
                 val panelShape = RoundedCornerShape(24.dp)
-                val topClearanceDp = if (showFloatingToolOverlay &&
-                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.TOP
-                ) 66.dp else 10.dp
-                val bottomClearanceDp = if (showFloatingToolOverlay &&
-                    activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.BOTTOM
-                ) 72.dp else 12.dp
+                val isLeftHanded = com.lernspace.app.data.local.AppSettingsManager.handedness ==
+                    com.lernspace.app.data.local.Handedness.LEFT_HANDED
+                val topClearanceDp = when {
+                    showFloatingToolOverlay &&
+                        activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.TOP -> 66.dp
+                    showFloatingToolOverlay && isAiPanelOnLeft -> 62.dp // Clear top-left floating Undo/Redo bar
+                    else -> 10.dp
+                }
+                val bottomClearanceDp = when {
+                    showFloatingToolOverlay &&
+                        activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.BOTTOM -> 72.dp
+                    (isAiPanelOnLeft && !isLeftHanded) || (!isAiPanelOnLeft && isLeftHanded) -> 62.dp // Clear floating Zoom + Kunci Zoom bar
+                    else -> 12.dp
+                }
                 val pageSidebarClearanceDp = if (isPageSidebarOpen) pageSidebarWidthDp + 22.dp else 12.dp
                 val leftSafeMarginDp = if (showFloatingToolOverlay &&
                     activeToolDockPosition == com.lernspace.app.ui.workspace.components.ActiveToolDockPosition.LEFT
@@ -1564,10 +1572,24 @@ fun NoteEditorScreen(
                 val maxAvailableWidthDp = (maxWidth - leftSafeMarginDp - rightSafeMarginDp - 56.dp).coerceAtLeast(240.dp)
                 val targetPanelWidthDp = (maxWidth * aiSplitRatio.coerceIn(0.28f, 0.58f))
                     .coerceIn(260.dp.coerceAtMost(maxAvailableWidthDp), maxAvailableWidthDp)
+                val animatedPanelWidthDp by animateDpAsState(
+                    targetValue = targetPanelWidthDp,
+                    animationSpec = if (isDraggingAiSplit) {
+                        snap()
+                    } else {
+                        spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    },
+                    label = "floatingPanelWidth"
+                )
+                // Always synchronous (0-frame lag) during manual drag so the docked outer edge stays welded!
+                val effectivePanelWidthDp = if (isDraggingAiSplit) targetPanelWidthDp else animatedPanelWidthDp
 
                 // Shift PageNavigatorBar synchronously on the exact same frame as the right-docked AI panel (0ms lag!)
                 val desiredPageNavShift = if (isAiDocked && !isAiPanelOnLeft) {
-                    targetPanelWidthDp + 10.dp
+                    effectivePanelWidthDp + 10.dp
                 } else {
                     0.dp
                 }
@@ -1606,14 +1628,17 @@ fun NoteEditorScreen(
                     val blurOffsetY = panelRootPos.y - containerRootPos.y
                     var resizeHandleCoords by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
 
-                    val targetPanelX = if (isAiPanelOnLeft) {
-                        leftSafeMarginDp
-                    } else {
-                        (maxWidth - rightSafeMarginDp - targetPanelWidthDp).coerceAtLeast(leftSafeMarginDp)
-                    }
-                    val animatedPanelX by animateDpAsState(
-                        targetValue = targetPanelX,
-                        animationSpec = if (isDraggingAiSplit || isDraggingPageSidebar) {
+                    val dockProgress by animateFloatAsState(
+                        targetValue = if (isAiPanelOnLeft) 0f else 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "floatingPanelDockProgress"
+                    )
+                    val animatedLeftSafeMarginDp by animateDpAsState(
+                        targetValue = leftSafeMarginDp,
+                        animationSpec = if (isDraggingPageSidebar) {
                             snap()
                         } else {
                             spring(
@@ -1621,8 +1646,23 @@ fun NoteEditorScreen(
                                 stiffness = Spring.StiffnessMedium
                             )
                         },
-                        label = "floatingPanelSlideX"
+                        label = "floatingPanelLeftSafe"
                     )
+                    val animatedRightSafeMarginDp by animateDpAsState(
+                        targetValue = rightSafeMarginDp,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        ),
+                        label = "floatingPanelRightSafe"
+                    )
+                    val effectiveLeftSafeMarginDp = if (isDraggingPageSidebar) leftSafeMarginDp else animatedLeftSafeMarginDp
+                    val leftDockX = effectiveLeftSafeMarginDp
+                    val rightDockX = (maxWidth - animatedRightSafeMarginDp - effectivePanelWidthDp)
+                        .coerceAtLeast(effectiveLeftSafeMarginDp)
+                    // Computed synchronously from effectivePanelWidthDp so right edge NEVER drifts during resize!
+                    val panelX = androidx.compose.ui.unit.lerp(leftDockX, rightDockX, dockProgress)
+
                     val animatedPanelTop by animateDpAsState(
                         targetValue = panelTopPadding,
                         animationSpec = spring(
@@ -1643,14 +1683,14 @@ fun NoteEditorScreen(
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .offset(x = animatedPanelX)
+                            .offset(x = panelX)
                             .padding(
                                 top = animatedPanelTop,
                                 bottom = animatedPanelBottom
                             )
                             .navigationBarsPadding()
                             .imePadding()
-                            .width(targetPanelWidthDp)
+                            .width(effectivePanelWidthDp)
                             .fillMaxHeight()
                             .zIndex(20f)
                             .onGloballyPositioned { coords ->

@@ -963,7 +963,10 @@ internal fun PlannerAndRemindersSection() {
                 }
                 com.lernspace.app.ui.components.LernspaceSwitch(
                     checked = weekStartsOnMonday,
-                    onCheckedChange = { AppSettingsManager.updateWeekStartsOnMonday(it) }
+                    onCheckedChange = {
+                        AppSettingsManager.updateWeekStartsOnMonday(it)
+                        com.lernspace.app.widget.WidgetUpdateHelper.requestRefresh(context)
+                    }
                 )
             }
         }

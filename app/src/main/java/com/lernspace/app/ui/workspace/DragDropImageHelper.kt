@@ -168,7 +168,7 @@ object DragDropImageHelper {
         }
     }
 
-    private fun downloadImageBytes(rawUrl: String): ByteArray? {
+    private fun downloadImageBytes(rawUrl: String, referer: String? = null): ByteArray? {
         var currentUrl = rawUrl
         var redirects = 0
         while (redirects < 5) {
@@ -184,6 +184,9 @@ object DragDropImageHelper {
                         "Mozilla/5.0 (Linux; Android 14; Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
                     )
                     setRequestProperty("Accept", "image/avif,image/webp,image/apng,image/*,*/*;q=0.8")
+                    if (!referer.isNullOrBlank()) {
+                        setRequestProperty("Referer", referer)
+                    }
                     val cookie = try {
                         CookieManager.getInstance().getCookie(currentUrl)
                     } catch (_: Exception) {
@@ -249,16 +252,57 @@ object DragDropImageHelper {
         return bmp
     }
 
-    fun fetchPreviewBitmap(url: String, maxPreviewPx: Int = 360): Bitmap? {
+    fun fetchPreviewBitmap(url: String, maxPreviewPx: Int = 360, referer: String? = null): Bitmap? {
         if (url.isBlank()) return null
         previewCache.get(url)?.let { return it }
         if (url.startsWith("data:image/", ignoreCase = true)) {
             return decodePreviewFromDataUri(url, maxPreviewPx = maxPreviewPx, cacheKey = url)
         }
-        val bytes = downloadImageBytes(url) ?: return null
+        val bytes = downloadImageBytes(url, referer = referer) ?: return null
         val bmp = decodeSampledBitmap(bytes, maxPreviewPx) ?: return null
         previewCache.put(url, bmp)
         return bmp
+    }
+
+    /**
+     * Captures the exact visible rectangle of an <img> directly from the live WebView.
+     * Works instantly (~3-5ms) even for cross-origin / CORS-protected / hotlink-blocked images.
+     */
+    fun captureWebViewRectPreview(
+        webView: android.webkit.WebView,
+        leftFrac: Float,
+        topFrac: Float,
+        rightFrac: Float,
+        bottomFrac: Float,
+        maxPreviewPx: Int = 360
+    ): Bitmap? {
+        return try {
+            val wvW = webView.width
+            val wvH = webView.height
+            if (wvW <= 0 || wvH <= 0) return null
+
+            val leftPx = (leftFrac * wvW).roundToInt().coerceIn(0, wvW - 1)
+            val topPx = (topFrac * wvH).roundToInt().coerceIn(0, wvH - 1)
+            val rightPx = (rightFrac * wvW).roundToInt().coerceIn(leftPx + 1, wvW)
+            val bottomPx = (bottomFrac * wvH).roundToInt().coerceIn(topPx + 1, wvH)
+
+            val cropW = rightPx - leftPx
+            val cropH = bottomPx - topPx
+            if (cropW < 16 || cropH < 16) return null
+
+            val scale = (maxPreviewPx.toFloat() / maxOf(cropW, cropH).toFloat()).coerceAtMost(1f)
+            val outW = (cropW * scale).roundToInt().coerceAtLeast(1)
+            val outH = (cropH * scale).roundToInt().coerceAtLeast(1)
+
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(bmp)
+            canvas.scale(scale, scale)
+            canvas.translate(-leftPx.toFloat(), -topPx.toFloat())
+            webView.draw(canvas)
+            bmp
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun decodeSampledBitmap(bytes: ByteArray, maxDimPx: Int): Bitmap? {
@@ -356,13 +400,13 @@ object DragDropImageHelper {
             override fun onDrawShadow(canvas: Canvas) {
                 val radius = heightPx / 2f
                 val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xE62563EB.toInt()
+                    color = 0xEB18181B.toInt()
                     style = Paint.Style.FILL
                 }
                 val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0xFFFFFFFF.toInt()
+                    color = 0x66FFFFFF.toInt()
                     style = Paint.Style.STROKE
-                    strokeWidth = 1.5f * density
+                    strokeWidth = 1.25f * density
                 }
                 val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = 0xFFFFFFFF.toInt()

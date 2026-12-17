@@ -510,4 +510,6 @@ internal suspend fun updateAllExtraWidgets(context: Context) {
         val views = LearnspaceDailyTimetableWidgetProvider.buildViews(context, maxRows)
         manager.updateAppWidget(id, views)
     }
+
+    LearnspaceWeeklyCalendarWidgetProvider.updateAll(context)
 }

@@ -1,9 +1,9 @@
 export const RELEASE_INFO = {
-  version: '2.9.1',
+  version: '2.9.2',
   shortVersion: 'v2.9',
   minAndroid: 'Android 8.0+ (API 26)',
   apkSize: '88 MB',
-  apkFilename: 'Learnspace-v2.9.1.apk',
+  apkFilename: 'Learnspace-v2.9.2.apk',
   // Direct binary CDN redirect dari GitHub Releases: klik langsung unduh file .apk tanpa membuka halaman GitHub
   apkDownloadUrl: 'https://github.com/130711Aa/Learnspace/releases/latest/download/app-release.apk',
   githubUrl: 'https://github.com/130711Aa/Learnspace',
@@ -140,7 +140,7 @@ export const HARDWARE_SPECS = [
 export const INSTALL_STEPS = [
   {
     step: '01',
-    title: 'Unduh berkas APK v2.9.1',
+    title: 'Unduh berkas APK v2.9.2',
     detail: 'Klik tombol Unduh APK di pojok kanan atas—file installer langsung terunduh ke perangkat Anda tanpa perlu akun atau halaman tambahan.',
   },
   {
