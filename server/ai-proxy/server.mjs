@@ -12,6 +12,11 @@ function parseModelList(rawValue, fallbackList) {
   return items.length > 0 ? items : fallbackList;
 }
 
+function envPositiveInt(name, fallback) {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? Math.trunc(value) : fallback;
+}
+
 const GROQ_BASE_URL = (process.env.GROQ_BASE_URL || "https://api.groq.com/openai/v1").replace(/\/+$/, "");
 const GROQ_API_KEY = (process.env.GROQ_API_KEY || "").trim();
 const GROQ_VISION_MODELS = parseModelList(
@@ -55,7 +60,13 @@ const GEMINI_VISION_MODELS = parseModelList(
   process.env.GEMINI_VISION_MODELS || process.env.GEMINI_VISION_MODEL,
   ["gemini-3.5-flash-lite", "gemini-3.6-flash"],
 );
-const PROXY_APP_TOKEN = (process.env.PROXY_APP_TOKEN || "").trim();
+// ── Supabase Auth + AI wallet ───────────────────────────────────────────────
+// These defaults point at the Learnspace Supabase project; override with env vars.
+const SUPABASE_URL = (process.env.SUPABASE_URL || "https://bcmpfokmuegoomcnpxis.supabase.co").replace(/\/+$/, "");
+const SUPABASE_ANON_KEY = (process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImJjbXBmb2ttdWVnb29tY25weGlzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTQ4OTczNTIsImV4cCI6MjExMDQ3MzM1Mn0.wKvG5K90z3l7JY02u5AvAnx_SENfEjuBQk69pkU7HOA").trim();
+const AI_REQUIRE_AUTH = String(process.env.AI_REQUIRE_AUTH ?? "1").trim() !== "0";
+const AI_TEXT_CREDIT_COST = envPositiveInt("AI_TEXT_CREDIT_COST", 1);
+const AI_AUDIO_CREDIT_COST = envPositiveInt("AI_AUDIO_CREDIT_COST", 1);
 
 const COOLDOWN_429_MS = Number(process.env.COOLDOWN_429_MS || 60_000);
 const COOLDOWN_5XX_MS = Number(process.env.COOLDOWN_5XX_MS || 60_000);
@@ -253,6 +264,236 @@ function readJsonBody(req, maxBytes = 25 * 1024 * 1024) {
   });
 }
 
+// ── Supabase Auth + wallet helpers ─────────────────────────────────────────
+
+class HttpApiError extends Error {
+  constructor(status, code, message) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const authCache = new Map(); // sha256(access token) -> { userId, email, expiresAt }
+
+function toCountOrNull(value) {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  if (!Number.isFinite(n) || n < 0) return null;
+  return Math.trunc(n);
+}
+
+function normalizeUsage(inputTokens, outputTokens, totalTokens) {
+  const i = toCountOrNull(inputTokens);
+  const o = toCountOrNull(outputTokens);
+  const t = toCountOrNull(totalTokens);
+  if (i === null && o === null && t === null) return null;
+  return {
+    inputTokens: i,
+    outputTokens: o,
+    totalTokens: t ?? ((i ?? 0) + (o ?? 0)),
+  };
+}
+
+function normalizeOpenAiUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  return normalizeUsage(raw.prompt_tokens, raw.completion_tokens, raw.total_tokens);
+}
+
+function normalizeGeminiUsage(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  return normalizeUsage(raw.promptTokenCount, raw.candidatesTokenCount, raw.totalTokenCount);
+}
+
+function sumNullableNumbers(values) {
+  const nums = values.filter((v) => typeof v === "number" && Number.isFinite(v));
+  if (nums.length === 0) return null;
+  return nums.reduce((a, b) => a + b, 0);
+}
+
+function sumUsages(usages) {
+  const arr = (usages || []).filter(Boolean);
+  if (arr.length === 0) return null;
+  const input = sumNullableNumbers(arr.map((u) => u.inputTokens));
+  const output = sumNullableNumbers(arr.map((u) => u.outputTokens));
+  let total = sumNullableNumbers(arr.map((u) => u.totalTokens));
+  if (total === null && (input !== null || output !== null)) total = (input ?? 0) + (output ?? 0);
+  return normalizeUsage(input, output, total);
+}
+
+function tokenCacheKey(token) {
+  return crypto.createHash("sha256").update(token).digest("hex");
+}
+
+async function authenticateSupabaseRequest(req) {
+  if (!AI_REQUIRE_AUTH) return null;
+  const header = String(req.headers["authorization"] || "").trim();
+  const token = header.replace(/^Bearer\s+/i, "").trim();
+  if (!token || token === SUPABASE_ANON_KEY) {
+    throw new HttpApiError(
+      401,
+      "login_required",
+      "Login Learnspace diperlukan untuk memakai AI. Gratis 10 kredit untuk akun baru.",
+    );
+  }
+
+  const cacheKey = tokenCacheKey(token);
+  const cached = authCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return { userId: cached.userId, email: cached.email, token };
+  }
+
+  let response;
+  try {
+    response = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      method: "GET",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${token}`,
+      },
+      signal: AbortSignal.timeout(8_000),
+    });
+  } catch (err) {
+    console.warn(`[AUTH] verify network error: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpApiError(502, "auth_unavailable", "Tidak bisa memverifikasi sesi akun. Coba lagi.");
+  }
+
+  if (!response.ok) {
+    throw new HttpApiError(
+      401,
+      "invalid_session",
+      "Sesi akun tidak valid atau sudah kedaluwarsa. Silakan masuk lagi.",
+    );
+  }
+  const user = await response.json();
+  if (!user?.id) {
+    throw new HttpApiError(401, "invalid_session", "Sesi akun tidak valid. Silakan masuk lagi.");
+  }
+  if (authCache.size > 1000) authCache.clear();
+  authCache.set(cacheKey, {
+    userId: user.id,
+    email: typeof user.email === "string" ? user.email : null,
+    expiresAt: Date.now() + 60_000,
+  });
+  return { userId: user.id, email: typeof user.email === "string" ? user.email : null, token };
+}
+
+async function supabaseRpc(name, payload, accessToken) {
+  let response;
+  try {
+    response = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${encodeURIComponent(name)}`, {
+      method: "POST",
+      headers: {
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(12_000),
+    });
+  } catch (err) {
+    console.warn(`[WALLET] rpc=${name} network error: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpApiError(502, "wallet_unavailable", "Layanan kredit tidak bisa dihubungi. Coba lagi.");
+  }
+
+  const rawText = await response.text();
+  let data = null;
+  try {
+    data = rawText ? JSON.parse(rawText) : null;
+  } catch {
+    // keep null; the message below still contains the raw response
+  }
+  if (response.ok) return data;
+
+  const message = String(data?.message || data?.error_description || data?.hint || rawText || "");
+  if (message.includes("insufficient_credits")) {
+    throw new HttpApiError(
+      402,
+      "insufficient_credits",
+      "Kredit AI kamu habis. Tunggu reset Senin 00:00 WIB atau top up kredit.",
+    );
+  }
+  if (message.includes("not_authenticated")) {
+    throw new HttpApiError(401, "login_required", "Login Learnspace diperlukan untuk memakai AI.");
+  }
+  if (message.includes("Could not find the function") || data?.code === "PGRST202") {
+    console.error(`[WALLET] RPC ${name} not found. Jalankan migration ai_wallet_usage.`);
+    throw new HttpApiError(500, "wallet_not_ready", "Wallet AI belum siap di server. Hubungi admin.");
+  }
+  console.warn(`[WALLET] rpc=${name} status=${response.status} msg=${message.slice(0, 240)}`);
+  throw new HttpApiError(502, "wallet_error", "Gagal memproses kredit AI. Coba lagi.");
+}
+
+function sendHttpApiError(res, error) {
+  if (error instanceof HttpApiError) {
+    return sendJson(res, error.status, { error: { message: error.message, code: error.code } });
+  }
+  const msg = error instanceof Error ? error.message : "Terjadi kesalahan pada server.";
+  return sendJson(res, 502, { error: { message: msg } });
+}
+
+function featureFromBody(body) {
+  for (const key of ["feature", "task", "clientFeature"]) {
+    const value = body?.[key];
+    if (typeof value === "string" && value.trim()) return value.trim().slice(0, 80);
+  }
+  return "ai_text";
+}
+
+async function recordCompletedUsage({
+  authUser,
+  requestId,
+  result,
+  ocrUsage,
+  startedAt,
+}) {
+  if (!authUser || !requestId) return;
+  const textUsage = result?.usage || null;
+  const totalUsage = sumUsages([ocrUsage?.usage, textUsage]);
+  const providerUsage = {
+    text: {
+      provider: result?.provider || null,
+      model: result?.model || null,
+      raw: result?.rawUsage ?? null,
+    },
+    ocr: ocrUsage?.rawUsages || [],
+  };
+  try {
+    await supabaseRpc(
+      "complete_ai_usage",
+      {
+        p_request_id: requestId,
+        p_provider: result?.provider || null,
+        p_model: result?.model || null,
+        p_input_tokens: totalUsage?.inputTokens ?? null,
+        p_output_tokens: totalUsage?.outputTokens ?? null,
+        p_total_tokens: totalUsage?.totalTokens ?? null,
+        p_provider_usage: providerUsage,
+        p_duration_ms: Math.max(0, Date.now() - startedAt),
+      },
+      authUser.token,
+    );
+  } catch (err) {
+    console.warn(`[WALLET] complete failed req=${requestId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+async function refundReservation(authUser, requestId, reason) {
+  if (!authUser || !requestId) return;
+  try {
+    await supabaseRpc(
+      "refund_ai_credit",
+      {
+        p_request_id: requestId,
+        p_reason: String(reason || "request failed").slice(0, 1000),
+      },
+      authUser.token,
+    );
+  } catch (err) {
+    console.warn(`[WALLET] refund failed req=${requestId}: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 function hasImageParts(payload) {
   const contents = Array.isArray(payload?.contents) ? payload.contents : [];
   for (const item of contents) {
@@ -375,7 +616,11 @@ async function ocrImageWithOpenAiCompatible(baseUrl, apiKey, model, mime, base64
   const msg0 = root?.choices?.[0]?.message;
   const rawContent = typeof msg0?.content === "string" ? msg0.content : "";
   const rawReasoning = typeof msg0?.reasoning_content === "string" ? msg0.reasoning_content : "";
-  return stripThinkTags(rawContent) || stripThinkTags(rawReasoning);
+  return {
+    text: stripThinkTags(rawContent) || stripThinkTags(rawReasoning),
+    usage: normalizeOpenAiUsage(root?.usage),
+    rawUsage: root?.usage ?? null,
+  };
 }
 
 async function ocrImageWithGemini(mime, base64Data, model) {
@@ -444,11 +689,16 @@ async function ocrImageWithGemini(mime, base64Data, model) {
 
   const root = await upstream.json();
   const partsArr = root?.candidates?.[0]?.content?.parts || [];
-  return partsArr
+  const text = partsArr
     .filter((p) => !p?.thought && typeof p?.text === "string")
     .map((p) => p.text)
     .join("\n")
     .trim();
+  return {
+    text,
+    usage: normalizeGeminiUsage(root?.usageMetadata),
+    rawUsage: root?.usageMetadata ?? null,
+  };
 }
 
 async function ocrImageCached(inlineData, requestedModel) {
@@ -459,7 +709,7 @@ async function ocrImageCached(inlineData, requestedModel) {
   const hash = crypto.createHash("sha256").update(mime).update(":").update(base64Data).digest("hex");
   const cached = getCachedOcr(hash);
   if (cached !== null) {
-    return { text: cached, provider: "ocr-cache" };
+    return { text: cached, provider: "ocr-cache", usage: null, rawUsage: null };
   }
 
   const providers = [];
@@ -508,10 +758,16 @@ function isOcrRefusal(text) {
   let lastErr = null;
   for (const p of orderCandidatesByCooldown(providers)) {
     try {
-      const extracted = await p.run();
+      const result = await p.run();
+      const extracted = typeof result === "string" ? result : String(result?.text || "");
       if (extracted && !isOcrRefusal(extracted)) {
         setCachedOcr(hash, extracted);
-        return { text: extracted, provider: p.name };
+        return {
+          text: extracted,
+          provider: p.name,
+          usage: typeof result === "object" ? result?.usage ?? null : null,
+          rawUsage: typeof result === "object" ? result?.rawUsage ?? null : null,
+        };
       }
       console.warn(`[OCR] provider=${p.name} returned empty or refusal text: ${String(extracted || "").slice(0, 80)}`);
     } catch (err) {
@@ -523,12 +779,14 @@ function isOcrRefusal(text) {
   }
 
   if (lastErr) throw lastErr;
-  return { text: "(Gambar kosong atau tidak terbaca)", provider: "none" };
+  return { text: "(Gambar kosong atau tidak terbaca)", provider: "none", usage: null, rawUsage: null };
 }
 
 async function rewritePayloadWithOcr(payload, requestedModel) {
   const contents = Array.isArray(payload?.contents) ? payload.contents : [];
   const usedProviders = new Set();
+  const ocrUsages = [];
+  const ocrRawUsages = [];
 
   const newContents = await Promise.all(
     contents.map(async (item) => {
@@ -537,9 +795,14 @@ async function rewritePayloadWithOcr(payload, requestedModel) {
         parts.map(async (part) => {
           const inline = part?.inline_data || part?.inlineData;
           if (inline?.data) {
-            const { text: ocrText, provider } = await ocrImageCached(inline, requestedModel);
+            const ocrResult = await ocrImageCached(inline, requestedModel);
+            const { text: ocrText, provider } = ocrResult;
             if (provider && provider !== "none") {
               usedProviders.add(provider);
+            }
+            if (provider && provider !== "none" && provider !== "ocr-cache") {
+              if (ocrResult.usage) ocrUsages.push(ocrResult.usage);
+              ocrRawUsages.push({ provider, usage: ocrResult.rawUsage ?? null });
             }
             return {
               text: `[Konten gambar/tulisan tangan yang terbaca]:\n${ocrText}`,
@@ -558,6 +821,10 @@ async function rewritePayloadWithOcr(payload, requestedModel) {
       contents: newContents,
     },
     visionProvider: Array.from(usedProviders).join(","),
+    ocrUsage: {
+      usage: sumUsages(ocrUsages),
+      rawUsages: ocrRawUsages,
+    },
   };
 }
 
@@ -621,7 +888,7 @@ async function tryOpenAiCompatible({
   const requestedMax = typeof genConfig.maxOutputTokens === "number" ? genConfig.maxOutputTokens : 4096;
   const maxTokens = isGroq ? Math.min(requestedMax, GROQ_MAX_TOKENS) : requestedMax;
   const reasoningEffort = isGroq ? getGroqReasoningEffort(model, false) : null;
-  const hasExtras = allowThinkingFlag || wantJson || Boolean(reasoningEffort);
+  const hasExtras = allowThinkingFlag || wantJson || Boolean(reasoningEffort) || stream;
 
   const extraHeaders = {
     ...(providerName ? { "X-AI-Text-Provider": providerName } : {}),
@@ -645,6 +912,9 @@ async function tryOpenAiCompatible({
       }
       if (wantJson) {
         reqBody.response_format = { type: "json_object" };
+      }
+      if (stream) {
+        reqBody.stream_options = { include_usage: true };
       }
     }
     return reqBody;
@@ -711,6 +981,8 @@ async function tryOpenAiCompatible({
     let buffer = "";
     let headersSent = false;
     let sentDone = false;
+    let streamUsage = null;
+    let streamRawUsage = null;
 
     const ensureStreamHeaders = () => {
       if (!headersSent) {
@@ -749,6 +1021,10 @@ async function tryOpenAiCompatible({
           }
           try {
             const parsed = JSON.parse(dataStr);
+            if (parsed?.usage && typeof parsed.usage === "object") {
+              streamRawUsage = parsed.usage;
+              streamUsage = normalizeOpenAiUsage(parsed.usage);
+            }
             const delta = parsed?.choices?.[0]?.delta;
             const textPiece = typeof delta?.content === "string" ? delta.content : "";
             if (textPiece) {
@@ -776,7 +1052,7 @@ async function tryOpenAiCompatible({
           res.write("data: [DONE]\n\n");
         }
         res.end();
-        return { ok: true };
+        return { ok: true, provider: providerName, model, usage: streamUsage, rawUsage: streamRawUsage };
       }
       throw err;
     }
@@ -793,7 +1069,7 @@ async function tryOpenAiCompatible({
       res.write("data: [DONE]\n\n");
     }
     res.end();
-    return { ok: true };
+    return { ok: true, provider: providerName, model, usage: streamUsage, rawUsage: streamRawUsage };
   }
 
   const upstreamJson = await upstream.json();
@@ -820,7 +1096,13 @@ async function tryOpenAiCompatible({
     ],
   };
   sendJson(res, 200, geminiResponse, extraHeaders);
-  return { ok: true };
+  return {
+    ok: true,
+    provider: providerName,
+    model,
+    usage: normalizeOpenAiUsage(upstreamJson?.usage),
+    rawUsage: upstreamJson?.usage ?? null,
+  };
 }
 
 async function tryGeminiText({ res, model, stream, payload, providerName = "", visionProvider = "" }) {
@@ -880,29 +1162,66 @@ async function tryGeminiText({ res, model, stream, payload, providerName = "", v
       Connection: "keep-alive",
     });
     const decoder = new TextDecoder();
+    let sseBuffer = "";
+    let streamUsage = null;
+    let streamRawUsage = null;
+    const inspectSseLine = (rawLine) => {
+      const line = String(rawLine || "").trim();
+      if (!line.startsWith("data:")) return;
+      const dataStr = line.slice(5).trim();
+      if (!dataStr || dataStr === "[DONE]") return;
+      try {
+        const parsed = JSON.parse(dataStr);
+        if (parsed?.usageMetadata && typeof parsed.usageMetadata === "object") {
+          streamRawUsage = parsed.usageMetadata;
+          streamUsage = normalizeGeminiUsage(parsed.usageMetadata);
+        }
+      } catch {
+        // Ignore partial/non-JSON SSE frames
+      }
+    };
     try {
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         if (value) {
-          res.write(decoder.decode(value, { stream: true }));
+          const textChunk = decoder.decode(value, { stream: true });
+          res.write(textChunk);
+          sseBuffer += textChunk;
+          const lines = sseBuffer.split("\n");
+          sseBuffer = lines.pop() ?? "";
+          for (const line of lines) inspectSseLine(line);
         }
       }
+      if (sseBuffer.trim()) inspectSseLine(sseBuffer);
     } finally {
       reader.releaseLock();
       res.end();
     }
-    return { ok: true };
+    return { ok: true, provider: providerName, model, usage: streamUsage, rawUsage: streamRawUsage };
   }
 
   const rawText = await upstream.text();
+  let parsedRoot = null;
+  try {
+    parsedRoot = JSON.parse(rawText);
+  } catch {
+    // keep raw text as-is
+  }
+  const geminiRawUsage = parsedRoot?.usageMetadata ?? null;
   res.writeHead(200, {
     ...CORS_HEADERS,
     ...extraHeaders,
     "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8",
   });
   res.end(rawText);
-  return { ok: true };
+  return {
+    ok: true,
+    provider: providerName,
+    model,
+    usage: normalizeGeminiUsage(geminiRawUsage),
+    rawUsage: geminiRawUsage,
+  };
 }
 
 function buildTextCandidates() {
@@ -962,9 +1281,10 @@ async function handleTextWithFallback({ res, stream, payload, visionProvider = "
   const candidates = buildTextCandidates();
 
   if (candidates.length === 0) {
-    return sendJson(res, 500, {
+    sendJson(res, 500, {
       error: { message: "No AI text provider configured (GROQ_API_KEY, SAMBANOVA_API_KEY, or GEMINI_API_KEY)." },
     });
+    return { ok: false, status: 500, errText: "No AI text provider configured." };
   }
 
   let lastFailure = null;
@@ -996,7 +1316,7 @@ async function handleTextWithFallback({ res, stream, payload, visionProvider = "
         console.log(
           `[AI] ok stream=${stream} text=${cfg.name} vision=${visionProvider || "none"} ms=${Date.now() - startedAt}`,
         );
-        return;
+        return result;
       }
       lastFailure = result;
       setProviderCooldown(cfg.name, result.status, result.retryAfter);
@@ -1019,6 +1339,7 @@ async function handleTextWithFallback({ res, stream, payload, visionProvider = "
     "Content-Type": "application/json; charset=utf-8",
   });
   res.end(lastFailure?.errText || JSON.stringify({ error: { message: "All AI providers failed." } }));
+  return lastFailure || { ok: false, status: 502, errText: "All AI providers failed." };
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1059,14 +1380,6 @@ const server = http.createServer(async (req, res) => {
   }
 
   if (req.method === "POST" && reqPath === "/v1/audio/transcriptions") {
-    if (PROXY_APP_TOKEN) {
-      const provided = String(req.headers["apikey"] || req.headers["authorization"] || "")
-        .replace(/^Bearer\s+/i, "")
-        .trim();
-      if (provided !== PROXY_APP_TOKEN) {
-        return sendJson(res, 401, { error: { message: "Unauthorized client token." } });
-      }
-    }
     const rateLimit = checkRateLimit(req);
     if (!rateLimit.allowed) {
       return sendJson(
@@ -1078,6 +1391,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (!GROQ_API_KEY) {
       return sendJson(res, 503, { error: { message: "Groq API key not configured for audio transcription." } });
+    }
+    let authUser;
+    try {
+      authUser = await authenticateSupabaseRequest(req);
+    } catch (err) {
+      return sendHttpApiError(res, err);
     }
     let body;
     try {
@@ -1092,6 +1411,27 @@ const server = http.createServer(async (req, res) => {
     const mimeType = String(body?.mimeType || "audio/mp4").trim();
     const fileName = String(body?.fileName || "lecture.m4a").trim();
     const language = String(body?.language || "").trim();
+    const startedAt = Date.now();
+
+    let requestId = null;
+    if (authUser) {
+      requestId = crypto.randomUUID();
+      try {
+        await supabaseRpc(
+          "reserve_ai_credit",
+          {
+            p_request_id: requestId,
+            p_endpoint: "audio",
+            p_feature: "audio_transcription",
+            p_credits: AI_AUDIO_CREDIT_COST,
+          },
+          authUser.token,
+        );
+      } catch (err) {
+        return sendHttpApiError(res, err);
+      }
+    }
+
     try {
       const audioBuf = Buffer.from(audioBase64, "base64");
       const form = new FormData();
@@ -1107,9 +1447,11 @@ const server = http.createServer(async (req, res) => {
           Authorization: `Bearer ${GROQ_API_KEY}`,
         },
         body: form,
+        signal: AbortSignal.timeout(120_000),
       });
       const rawText = await upstream.text();
       if (!upstream.ok) {
+        await refundReservation(authUser, requestId, `audio upstream HTTP ${upstream.status}`);
         return sendJson(res, upstream.status, { error: { message: rawText || "Groq Whisper error" } });
       }
       const parsed = JSON.parse(rawText);
@@ -1120,6 +1462,32 @@ const server = http.createServer(async (req, res) => {
             text: String(s?.text || "").trim(),
           })).filter((s) => s.text.length > 0)
         : [];
+
+      if (authUser && requestId) {
+        try {
+          await supabaseRpc(
+            "complete_ai_usage",
+            {
+              p_request_id: requestId,
+              p_provider: `groq:${GROQ_WHISPER_MODEL}`,
+              p_model: GROQ_WHISPER_MODEL,
+              p_input_tokens: null,
+              p_output_tokens: null,
+              p_total_tokens: null,
+              p_provider_usage: {
+                audio_seconds: Number.isFinite(Number(parsed?.duration)) ? Number(parsed.duration) : null,
+                language: String(parsed?.language || language || ""),
+                segment_count: segments.length,
+              },
+              p_duration_ms: Math.max(0, Date.now() - startedAt),
+            },
+            authUser.token,
+          );
+        } catch (err) {
+          console.warn(`[WALLET] complete audio failed req=${requestId}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
+
       return sendJson(res, 200, {
         text: String(parsed?.text || "").trim(),
         language: String(parsed?.language || language || ""),
@@ -1127,6 +1495,7 @@ const server = http.createServer(async (req, res) => {
         segments,
       });
     } catch (err) {
+      await refundReservation(authUser, requestId, `audio_error: ${err instanceof Error ? err.message : String(err)}`);
       const msg = err instanceof Error ? err.message : "Audio transcription failed.";
       return sendJson(res, 502, { error: { message: msg } });
     }
@@ -1134,15 +1503,6 @@ const server = http.createServer(async (req, res) => {
 
   if (req.method !== "POST" || (reqPath !== "/v1/ai" && reqPath !== "/")) {
     return sendJson(res, 404, { error: { message: "Not found." } });
-  }
-
-  if (PROXY_APP_TOKEN) {
-    const provided = String(req.headers["apikey"] || req.headers["authorization"] || "")
-      .replace(/^Bearer\s+/i, "")
-      .trim();
-    if (provided !== PROXY_APP_TOKEN) {
-      return sendJson(res, 401, { error: { message: "Unauthorized client token." } });
-    }
   }
 
   const rateLimit = checkRateLimit(req);
@@ -1153,6 +1513,13 @@ const server = http.createServer(async (req, res) => {
       { error: { message: "Too many AI requests. Please slow down and try again shortly." } },
       { "Retry-After": String(rateLimit.retryAfterSec) },
     );
+  }
+
+  let authUser;
+  try {
+    authUser = await authenticateSupabaseRequest(req);
+  } catch (err) {
+    return sendHttpApiError(res, err);
   }
 
   let body;
@@ -1171,23 +1538,60 @@ const server = http.createServer(async (req, res) => {
   }
 
   const startedAt = Date.now();
+  const feature = featureFromBody(body);
+  let requestId = null;
+  if (authUser) {
+    requestId = crypto.randomUUID();
+    try {
+      await supabaseRpc(
+        "reserve_ai_credit",
+        {
+          p_request_id: requestId,
+          p_endpoint: "text",
+          p_feature: feature,
+          p_credits: AI_TEXT_CREDIT_COST,
+        },
+        authUser.token,
+      );
+    } catch (err) {
+      return sendHttpApiError(res, err);
+    }
+  }
+
   try {
     let finalPayload = payload;
     let visionProvider = "";
+    let ocrUsage = null;
     if (hasImageParts(payload)) {
       const rewritten = await rewritePayloadWithOcr(payload, requestedModel);
       finalPayload = rewritten.payload;
       visionProvider = rewritten.visionProvider;
+      ocrUsage = rewritten.ocrUsage;
     }
 
-    return await handleTextWithFallback({
+    const result = await handleTextWithFallback({
       res,
       stream: isStream,
       payload: finalPayload,
       visionProvider,
       startedAt,
     });
+    if (result?.ok) {
+      await recordCompletedUsage({ authUser, requestId, result, ocrUsage, startedAt });
+    } else {
+      await refundReservation(
+        authUser,
+        requestId,
+        `provider_failed: ${String(result?.errText || result?.status || "unknown").slice(0, 300)}`,
+      );
+    }
+    return;
   } catch (err) {
+    await refundReservation(
+      authUser,
+      requestId,
+      `proxy_error: ${err instanceof Error ? err.message : String(err)}`,
+    );
     if (err instanceof UpstreamHttpError) {
       res.writeHead(err.status, {
         ...CORS_HEADERS,

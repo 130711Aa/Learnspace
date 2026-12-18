@@ -40,7 +40,14 @@ TOKENROUTER_API_KEY=PASTE_YOUR_TOKENROUTER_KEY_HERE
 TOKENROUTER_TEXT_MODEL=deepseek/deepseek-v4.1-flash-1017-free
 TOKENROUTER_VISION_MODEL=
 GEMINI_API_KEY=
-PROXY_APP_TOKEN=
+
+# Supabase Auth + wallet (AI calls now require a logged-in Supabase user)
+AI_REQUIRE_AUTH=1
+AI_TEXT_CREDIT_COST=1
+AI_AUDIO_CREDIT_COST=1
+# Defaults already point to the Learnspace Supabase project. Override if needed.
+SUPABASE_URL=https://bcmpfokmuegoomcnpxis.supabase.co
+# SUPABASE_ANON_KEY=<isi kalau memakai project Supabase lain>
 EOF
   sudo chmod 600 "${INSTALL_DIR}/.env"
 fi
