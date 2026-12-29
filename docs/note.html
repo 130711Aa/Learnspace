@@ -1,30 +1,15 @@
 <!doctype html>
 <html lang="id">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="referrer" content="no-referrer">
-<meta name="robots" content="noindex,nofollow">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Catatan bersama · Learnspace</title>
-<style>
-*{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;padding:20px;font:16px/1.55 system-ui,sans-serif;background:#f4f6f9;color:#1b2333}main{max-width:430px;background:white;padding:32px;border:1px solid #e1e5ec;border-radius:24px;box-shadow:0 12px 45px #1e33400a}strong{color:#345bc7}h1{font-size:25px;letter-spacing:-.6px;margin-bottom:0}p{color:#505a6c}a,button{font:inherit;display:block;text-align:center;text-decoration:none;width:100%;padding:12px;border-radius:12px;font-weight:650;cursor:pointer;background:#2458d9;color:white;border:0}button{background:#edf2ff;color:#224fbf;margin-top:10px}small{display:block;margin-top:20px;color:#60697a}[hidden]{display:none}
-</style>
-<main><strong>Learnspace</strong><h1>Catatan bersama</h1>
-<p id="message">Link ini tidak lengkap. Minta pengirim membagikan ulang link dari Learnspace.</p>
-<div id="actions" hidden>
-<a id="open">Buka di Learnspace</a>
-<button id="copy" type="button">Salin link</button>
-<small>Kalau aplikasi tidak terbuka, salin link dan tempel di Belajar → Bersama → Gabung pada Learnspace Android yang mendukung link. Jaga kerahasiaan link ini.</small></div></main>
-<script>
-const code=location.hash.slice(1);
-if (/^(?:[a-f0-9]{12}|[a-f0-9]{32})$/i.test(code)){
- document.querySelector('#message').textContent='Masuk ke Learnspace di Android untuk bergabung. Pemilik menentukan apakah kamu bisa melihat atau ikut mengedit.';
- document.querySelector('#open').href='learnspace://note/'+code;
- document.querySelector('#actions').hidden=false;
- document.querySelector('#copy').onclick=async function(){
-  try{await navigator.clipboard.writeText(location.href);this.textContent='Link disalin'}
-  catch{this.textContent='Salin link dari bilah alamat browser'}
- };
-}
-</script>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Unduh Learnspace</title>
+  <meta http-equiv="refresh" content="0;url=/Learnspace/#download">
+</head>
+<body>
+  <p><a href="/Learnspace/#download">Unduh Learnspace untuk Android</a>, lalu buka kembali undangan catatan.</p>
+</body>
 </html>
